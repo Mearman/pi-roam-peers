@@ -2,7 +2,7 @@
 import { spawn } from "node:child_process";
 import { cp, mkdtemp, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { dependencies } from "./plugin-dependencies.ts";
 
@@ -31,6 +31,15 @@ export default defineFacet((host, self) => {
 		await cp(join(root, dependency), join(plugin, dependency), { recursive: true });
 	}
 	await symlink(join(root, "node_modules"), join(temporary, "node_modules"), "dir");
+	// Exercise the registered tailnet source without consulting the machine's Tailscale installation.
+	await writeFile(
+		join(temporary, "tailscale"),
+		`#!/bin/sh
+test "$#" -eq 2 && test "$1" = status && test "$2" = --json || exit 2
+printf '%s\\n' '{"BackendState":"NeedsLogin","Peer":null}'
+`,
+		{ mode: 0o700 },
+	);
 	const child = spawn(
 		process.execPath,
 		[
@@ -42,7 +51,11 @@ export default defineFacet((host, self) => {
 			"--test-force-exit",
 			"test/*.test.tsx",
 		],
-		{ cwd: plugin, stdio: "inherit" },
+		{
+			cwd: plugin,
+			env: { ...process.env, PATH: [temporary, process.env.PATH].filter(Boolean).join(delimiter) },
+			stdio: "inherit",
+		},
 	);
 	const code = await new Promise<number>((resolve, reject) => {
 		child.once("error", reject);

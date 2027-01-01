@@ -1,5 +1,6 @@
 import { type FacetHost, keyedEntries, type PiRoamPrincipal, type TableItem } from "@earendil-works/pi-roam/v1";
 import { peersPlugin } from "../plugin.ts";
+import type { FailureReason } from "./contract.ts";
 
 /** A source's unverified suggestion. An address is a bare origin, and a directory entry has only a source-local id. */
 export type Candidate = { readonly source: string; readonly name: string } & (
@@ -9,7 +10,7 @@ export type Candidate = { readonly source: string; readonly name: string } & (
 
 /** A source that could not list its entries, with a safe reason for the search page. */
 export class SourceUnavailable extends Error {
-	readonly reason: "signed-out" | "not-offered" | "unreachable";
+	readonly reason: FailureReason;
 
 	constructor(reason: SourceUnavailable["reason"]) {
 		super(reason);

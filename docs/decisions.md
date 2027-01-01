@@ -115,3 +115,9 @@ Pi Roam 1.12.0 pins `ws` 8.23.2, which has two advisories fixed in 8.23.4. The p
 ### Each store checks itself for a restore
 
 R1 has a server end every link it holds when its records were put back. The receiver's links and the caller's live in two stores, and Pi runs no transaction across two stores. Each store keeps its own mark and ends its own links in one transaction of its own. That is enough, because every link is held by exactly one store, and both checks run before anything is sent, answered or placed.
+
+## Discovery
+
+### Tailnet suggestions use the peer's full DNS name
+
+The Tailscale source uses the same DNS name for the display and the HTTPS origin. It reads one local status snapshot during a search and passes only candidate names and origins to the shared search. A missing command, a stopped or unavailable local service, and a client that needs sign-in each have their own line. Other CLI failures use the generic source failure so unexpected output can never become a message. Reopen if Tailscale publishes a stable structured error for service availability or a way to list peers serving HTTPS.
