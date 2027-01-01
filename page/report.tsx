@@ -1,4 +1,3 @@
-import { imageLinks, Markdown } from "@earendil-works/elanor-markdown/react";
 import type { EntryRendererProps } from "@earendil-works/pi-roam/v1/web/transcript";
 import type { PeerReportData } from "../contract.ts";
 
@@ -9,7 +8,9 @@ export function ReportEntry({ entry: { data } }: EntryRendererProps<PeerReportDa
 			<p>{data.from}</p>
 			<p>{data.task}</p>
 			<p>{data.status}</p>
-			{data.text === undefined ? null : <Markdown text={data.text} components={imageLinks} />}
+			{data.text === undefined ? null : (
+				<div style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{data.text}</div>
+			)}
 		</section>
 	);
 }
