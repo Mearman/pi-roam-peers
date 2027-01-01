@@ -5,6 +5,7 @@ import { it } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/pi-roam/v1";
 import { componentPage } from "@earendil-works/pi-roam/v1/testing/component";
 import { ThingPart } from "@earendil-works/pi-roam/v1/web";
+import { waitFor } from "@testing-library/dom";
 import { DEFAULT_LIFE_DAYS, DEFAULT_LIMITS, IncomingKind, type IncomingLink, OutgoingKind } from "../contract.ts";
 import { IncomingDetails, IncomingMake } from "../page/incoming.tsx";
 import { inventoryThing } from "./incoming.node.ts";
@@ -37,9 +38,24 @@ for (const viewport of [
 		assert.equal(code.selectionStart, 0);
 		assert.equal(code.selectionEnd, code.value.length);
 		assert.ok(!location.href.includes(code.value));
+		await page.screen.findByText(/^Offer code expires in /);
+		const writeText = navigator.clipboard.writeText;
+		let copied = "";
+		try {
+			navigator.clipboard.writeText = async (value) => {
+				copied = value;
+			};
+			await page.user.click(page.screen.getByRole("button", { name: "Copy code" }));
+			await waitFor(() => assert.ok(copied === code.value));
+		} finally {
+			navigator.clipboard.writeText = writeText;
+		}
 		page.render(<div>Elsewhere</div>);
 		await page.screen.findByText("Elsewhere");
 		assert.ok(page.screen.queryByRole("textbox", { name: "Offer code" }) === null);
+		page.render(<ThingPart part="Settings" workspace={page.team} thing={thing} readOnly />);
+		await page.screen.findByText("Offer made, waiting to be used");
+		assert.ok(page.screen.queryByRole("button", { name: "Withdraw offer" }) === null);
 		page.render(settings);
 		const withdraw = await page.screen.findByRole("button", { name: "Withdraw offer" });
 		assert.ok(page.screen.queryByRole("textbox", { name: "Offer code" }) === null);
