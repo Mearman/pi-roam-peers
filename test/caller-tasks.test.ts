@@ -185,7 +185,7 @@ async function caller(t: TestContext, peer: Peer) {
 					assert.ok(ref.tasks);
 					return until(
 						ref.tasks,
-						(tasks) => tasks.some((row) => row.task === task && row.state === state),
+						(tasks) => tasks.rows.some((row) => row.task === task && row.state === state),
 						withAbortSignal(AbortSignal.timeout(15_000), ctx),
 					);
 				});
@@ -210,7 +210,7 @@ async function caller(t: TestContext, peer: Peer) {
 	};
 }
 
-it("T6, T13 and T20: starts, follows up on and stops work through the real receiver route", async (t) => {
+it("V1, V4 and T20: reads both sides of a task and stops it at the receiver", async (t) => {
 	const copy = await pluginCopy();
 	const server = await testServer({ plugins: [copy.path, TEST_MODEL_PROVIDER] }, context);
 	t.after(async () => {
@@ -243,17 +243,29 @@ it("T6, T13 and T20: starts, follows up on and stops work through the real recei
 		const receiver = await ctx.get(IncomingKind.contract, { workspace, thing: incoming });
 		const caller = await ctx.get(OutgoingKind.contract, { workspace, thing });
 		assert.ok(
-			receiver.offer && caller.redeem && caller.link && caller.start && caller.send && caller.stop && caller.tasks,
+			receiver.offer &&
+				receiver.stop &&
+				receiver.tasks &&
+				receiver.taskDetails &&
+				caller.redeem &&
+				caller.link &&
+				caller.start &&
+				caller.send &&
+				caller.tasks &&
+				caller.taskDetails,
 		);
 		const { code } = await receiver.offer({}, ctx);
 		await caller.redeem({ code }, ctx);
 		await until(caller.link, (link) => link.state === "in-use", within("the formed link", ctx));
 
 		const task = randomUUID();
-		assert.deepEqual(await caller.start({ task, text: "First input" }, ctx), { task, state: "waiting" });
+		assert.deepEqual(await caller.start({ task, name: "History", text: "First input" }, ctx), {
+			task,
+			state: "waiting",
+		});
 		await until(
 			caller.tasks,
-			(rows) => rows.some((row) => row.task === task && row.state === "answered"),
+			({ rows }) => rows.some((row) => row.task === task && row.state === "answered"),
 			within("the first answer", ctx),
 		);
 		const store = await ctx.get(OutgoingStore, {});
@@ -266,12 +278,27 @@ it("T6, T13 and T20: starts, follows up on and stops work through the real recei
 			return after !== undefined && after.number > afterStart.number ? after : undefined;
 		});
 		assert.equal(afterFollowUp.number, afterStart.number + 1);
-		assert.deepEqual(await caller.stop({ task }, ctx), { task, state: "stopping" });
-		await until(
+		const incomingTasks = await until(
+			receiver.tasks,
+			({ rows }) => rows.some((row) => row.task === task && row.state === "answered"),
+			within("the receiver task", ctx),
+		);
+		const received = incomingTasks.rows.find((row) => row.task === task);
+		assert.ok(received?.session);
+		assert.ok(received.askedAt > 0);
+		for (const details of [await caller.taskDetails({ task }, ctx), await receiver.taskDetails({ task }, ctx)]) {
+			assert.equal(details?.name, "History");
+			assert.equal(details.first.text, "First input");
+			assert.equal(details.lastAnswer?.answer, "Follow-up answer");
+			assert.equal(details.followUps[0]?.text, "Follow-up input");
+		}
+		await receiver.stop({ task }, ctx);
+		const stopped = await until(
 			caller.tasks,
-			(rows) => rows.some((row) => row.task === task && row.state === "stopped"),
+			({ rows }) => rows.some((row) => row.task === task && row.state === "stopped"),
 			within("the confirmed stop", ctx),
 		);
+		assert.equal(stopped.rows.find((row) => row.task === task)?.stoppedBy, "receiver");
 		assert.deepEqual(server.errors, []);
 	});
 });
@@ -440,7 +467,7 @@ it("T9, T14 and T20: a stop overtakes an in-flight start and repeats until repor
 	});
 	poll.answer({ ok: true, reports: [stopped] });
 	const end = await live.state(task, "stopped");
-	const handedOn = end?.find((row) => row.task === task)?.handedOn;
+	const handedOn = end?.rows.find((row) => row.task === task)?.handedOn;
 	assert.ok(handedOn !== undefined && "pending" in handedOn);
 	assert.equal(handedOn.pending, 1);
 	const waitingForOnward = await peer.take("reports");

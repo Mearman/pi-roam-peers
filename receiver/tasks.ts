@@ -2,16 +2,20 @@ import { createHash, randomUUID } from "node:crypto";
 import {
 	and,
 	arr,
+	bool,
 	type Ctx,
 	eq,
+	evolveTable,
 	gt,
 	int,
 	json,
+	ne,
 	obj,
 	oneOf,
 	opt,
 	type PiRoamPrincipal,
 	query,
+	SessionId,
 	type Static,
 	type StoreSelf,
 	str,
@@ -20,7 +24,15 @@ import {
 	type Tx,
 	WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
-import type { IncomingEnd } from "../contract.ts";
+import { compile } from "@earendil-works/pi-schema";
+import {
+	type IncomingEnd,
+	type IncomingTask,
+	TASK_PAGE_SIZE,
+	type TaskDetails,
+	type TaskDetailsRequest,
+	type TaskInput,
+} from "../contract.ts";
 import { PAGE_MAX_BYTES } from "../core/limits.ts";
 import {
 	nextWork,
@@ -32,7 +44,7 @@ import {
 } from "../core/receiver-task.ts";
 import { type Report, ReportSchema, type TaskRequestSchema, type Terms, TermsSchema, VERSIONS } from "../core/wire.ts";
 import { peersPlugin } from "../plugin.ts";
-import { type IncomingRow, Links } from "./store.ts";
+import type { IncomingRow, Links } from "./store.ts";
 import {
 	DeliveryState,
 	HeldInput,
@@ -53,7 +65,7 @@ const Tallies = peersPlugin.table("incoming-tallies", {
 	columns: { ...ThingField, ids: int(), unfinished: int(), reports: int() },
 	key: ["thing"],
 });
-const Tasks = peersPlugin.table("incoming-tasks", {
+const TasksV1 = peersPlugin.table("incoming-tasks", {
 	version: 1,
 	columns: {
 		...TaskKeyFields,
@@ -62,7 +74,23 @@ const Tasks = peersPlugin.table("incoming-tasks", {
 	},
 	key: ["thing", "task"],
 });
-const Inputs = peersPlugin.table("incoming-inputs", {
+const Tasks = evolveTable(TasksV1, (edit) =>
+	edit
+		.add("recorded", bool({ default: false }))
+		.add("askedAt", int({ default: 0 }))
+		.add("endedAt", opt(int()))
+		.add("revision", int({ default: 0 }))
+		.rows(({ metadata }) => ({ recorded: metadata.kind === "task" }))
+		.index("by_asked", ["thing", "recorded", "askedAt"]),
+);
+
+/** Uses by_asked to read accepted tasks, newest first, with the task key breaking ties. */
+export const newestIncomingTasks = ({ thing }: { thing: ThingId }) =>
+	query(Tasks)
+		.where((row) => and(eq(row.thing, thing), eq(row.recorded, true)))
+		.orderBy((row) => row.askedAt, "desc");
+
+const InputsV1 = peersPlugin.table("incoming-inputs", {
 	version: 1,
 	columns: {
 		...TaskKeyFields,
@@ -74,6 +102,12 @@ const Inputs = peersPlugin.table("incoming-inputs", {
 	key: ["thing", "task", "position"],
 	indexes: { by_id: ["thing", "id"] },
 });
+const Inputs = evolveTable(InputsV1, (edit) =>
+	edit
+		.add("answered", bool({ default: false }))
+		.rows(({ input }) => ({ answered: input?.phase === "answered" }))
+		.index("by_answered", ["thing", "task", "answered"]),
+);
 const Reports = peersPlugin.table("incoming-reports", {
 	version: 1,
 	columns: { ...ThingField, number: int(), id: str(), report: json(ReportSchema, { version: 1 }) },
@@ -111,10 +145,59 @@ type TaskAddress = Static<typeof TaskKey>;
 type Metadata = Static<typeof TaskMetadata>;
 type InputRefusal = Static<typeof RefusedInput>;
 type LocalEvent = Static<typeof LaneEvent>;
+const isSession = compile(SessionId).check;
+
+function viewTask({
+	task,
+	metadata,
+	askedAt,
+	endedAt,
+	revision,
+}: {
+	task: string;
+	metadata: Metadata;
+	askedAt: number;
+	endedAt?: number;
+	revision: number;
+}): IncomingTask {
+	if (metadata.kind !== "task") throw new Error("An incoming task view needs an accepted start.");
+	const { state, asker, ending, session, handedOn, awaitingSettlement } = metadata;
+	const shownState = ending?.kind === "stopped" && state !== "stopped" ? "stopping" : state;
+	const left = handedOn.pending + handedOn.left.length;
+	return {
+		task,
+		state: shownState,
+		claimedAsker: asker,
+		askedAt,
+		revision,
+		...(endedAt === undefined ? {} : { endedAt }),
+		...(session.phase === "made" && isSession(session.id) ? { session: session.id } : {}),
+		...(ending?.kind === "stopped" && state === "stopped" ? { stoppedBy: ending.by } : {}),
+		...(ending?.kind === "failed" && state === "failed" ? { failure: ending.reason } : {}),
+		...(endedAt !== undefined && left > 0
+			? { handedOn: awaitingSettlement ? { pending: left, at: endedAt } : { left, at: endedAt } }
+			: {}),
+	};
+}
+
+function shownInput({ id, text, ...input }: Static<typeof HeldInput>): TaskInput {
+	if (input.phase === "answered") {
+		const reply = input.outcome;
+		return "answer" in reply
+			? { id, text, state: "answered", answer: reply.answer, cut: reply.cut }
+			: { id, text, state: "answered", silent: true };
+	}
+	return {
+		id,
+		text,
+		state: input.phase === "cut-short" || input.phase === "dropped" ? input.phase : "accepted",
+	};
+}
 
 export function taskRecords(
 	self: StoreSelf<PiRoamPrincipal>,
 	links: TableOf<typeof Links>,
+	linkTable: typeof Links,
 	linkEnded: (thing: IncomingRow["thing"]) => void,
 	endLink: EndLink,
 ) {
@@ -201,12 +284,12 @@ export function taskRecords(
 		const previousInputs = before?.kind === "task" ? before.inputs : [];
 		for (const [position, input] of accepted.entries()) {
 			if (input === previousInputs[position]) continue;
-			tx.put(inputs, { ...key, position, id: input.id, input });
+			tx.put(inputs, { ...key, position, id: input.id, input, answered: input.phase === "answered" });
 		}
 		// Accepted inputs grow from zero. Refusals use negative positions so neither grows over the other.
 		for (const [index, [id, refusal]] of refusedInputs.entries()) {
 			if (before?.refusedInputs[id] !== undefined) continue;
-			tx.put(inputs, { ...key, position: -index - 1, id, refusal });
+			tx.put(inputs, { ...key, position: -index - 1, id, refusal, answered: false });
 		}
 		const { refusedInputs: _refusedInputs, ...state } = task;
 		let metadata: Metadata;
@@ -216,7 +299,16 @@ export function taskRecords(
 		} else {
 			metadata = state;
 		}
-		tx.put(tasks, { ...key, metadata, delivery });
+		const finish = emitted.find(({ kind }) => kind === "stopped" || kind === "failed");
+		tx.put(tasks, {
+			...key,
+			metadata,
+			delivery,
+			recorded: metadata.kind === "task",
+			askedAt: existing?.askedAt ?? now,
+			endedAt: finish?.at ?? existing?.endedAt,
+			revision: (existing?.revision ?? 0) + 1,
+		});
 		const counted = (item: ReceiverTask | undefined) =>
 			item?.state === "accepted" || item?.state === "working" ? 1 : 0;
 		const newTask = Number(before === undefined);
@@ -256,6 +348,21 @@ export function taskRecords(
 
 	return {
 		stopTasks,
+		restoreTaskTimes: async (tx: Tx, thing: ThingId): Promise<void> => {
+			const legacy = newestIncomingTasks({ thing }).where((row) => eq(row.askedAt, 0));
+			if ((await tx.page(tasks, legacy, 1)).items.length === 0) return;
+			for await (const { report } of tx.rows(
+				reports,
+				query(Reports).where((row) => eq(row.thing, thing)),
+			)) {
+				if (report.kind !== "accepted" && report.kind !== "stopped" && report.kind !== "failed") continue;
+				const key = { thing, task: report.task };
+				const row = await tx.get(tasks, key);
+				if (row === undefined || !row.recorded) continue;
+				if (report.kind === "accepted" && row.askedAt === 0) tx.put(tasks, { ...row, askedAt: report.at });
+				if (report.kind !== "accepted" && row.endedAt === undefined) tx.put(tasks, { ...row, endedAt: report.at });
+			}
+		},
 		remove(tx: Tx, thing: IncomingRow["thing"]): void {
 			tx.delete(tallies, { thing });
 			tx.deleteWhere(tasks, (row) => eq(row.thing, thing));
@@ -263,6 +370,38 @@ export function taskRecords(
 			tx.deleteWhere(reports, (row) => eq(row.thing, thing));
 		},
 		methods: {
+			taskViews: self.queries(
+				tasks,
+				{ map: viewTask, reads: ["task", "metadata", "askedAt", "endedAt", "revision"] },
+				{ at: newestIncomingTasks },
+			),
+			taskDetails: ({ after, ...key }: TaskAddress & TaskDetailsRequest, ctx: Ctx): Promise<TaskDetails | null> =>
+				self.tx(async (tx) => {
+					const row = await tx.get(tasks, key);
+					if (row?.metadata.kind !== "task") return null;
+					const { metadata } = row;
+					const first = (await tx.get(inputs, { ...key, position: 0 }))?.input;
+					if (first === undefined) throw new Error("An incoming task has no first input.");
+					const records = query(Inputs).where(({ thing, task }) => and(eq(thing, key.thing), eq(task, key.task)));
+					const answer = records.where((row) => eq(row.answered, true)).orderBy((row) => row.position, "desc");
+					const newest = (await tx.page(inputs, answer, 1)).items[0]?.input;
+					// The wire keeps refused inputs separately and has no text or timestamp for them.
+					const followUps = records.where((row) => ne(row.position, 0));
+					const remaining = after === undefined ? followUps : followUps.where((row) => gt(row.position, after));
+					const { items, next } = await tx.page(inputs, remaining, TASK_PAGE_SIZE);
+					const last = items.at(-1);
+					return {
+						first: shownInput(first),
+						followUps: items.map(({ id, input, refusal }): TaskInput => {
+							if (input !== undefined) return shownInput(input);
+							if (refusal === undefined) throw new Error("An incoming input has no record.");
+							return { id, state: "refused", refusal: refusal.reason };
+						}),
+						...(metadata.name === undefined ? {} : { name: metadata.name }),
+						...(newest === undefined ? {} : { lastAnswer: shownInput(newest) }),
+						...(next !== undefined && last !== undefined ? { moreAfter: last.position } : {}),
+					};
+				}, ctx),
 			taskRequest: (
 				{
 					thing,
@@ -337,7 +476,7 @@ export function taskRecords(
 					const places = new Set<IncomingRow["place"]>();
 					const sessions: string[] = [];
 					const work: TaskAddress[] = [];
-					for await (const row of tx.rows(links, query(Links))) places.add(row.place);
+					for await (const row of tx.rows(links, query(linkTable))) places.add(row.place);
 					for await (const { thing, task, metadata } of tx.rows(tasks, query(Tasks))) {
 						if (metadata.kind !== "task") continue;
 						if (metadata.session.phase === "made") sessions.push(metadata.session.id);

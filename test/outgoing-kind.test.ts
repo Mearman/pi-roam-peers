@@ -7,16 +7,29 @@ import { type KindServer, refused, within } from "@earendil-works/pi-roam/v1/tes
 import { OutgoingKind } from "../contract.ts";
 import { AGENTS, made, peersServer, personAs, ROLES, SESSION } from "./parties.ts";
 
-const READ = ["agentsMayUse", "link", "read", "tasks"];
-const USE = ["agentsMayUse", "link", "read", "send", "start", "stop", "tasks", "use"];
-const AGENT_READ = ["agentsMayUse", "link", "read", "stop", "stopOwn", "tasks"];
-const AGENT_USE = ["agentsMayUse", "link", "read", "send", "start", "stop", "stopOwn", "tasks", "use"];
+const READ = ["agentsMayUse", "link", "moreTasks", "read", "taskDetails", "tasks"];
+const USE = ["agentsMayUse", "link", "moreTasks", "read", "send", "start", "stop", "taskDetails", "tasks", "use"];
+const AGENT_READ = ["agentsMayUse", "link", "moreTasks", "read", "stop", "stopOwn", "taskDetails", "tasks"];
+const AGENT_USE = [
+	"agentsMayUse",
+	"link",
+	"moreTasks",
+	"read",
+	"send",
+	"start",
+	"stop",
+	"stopOwn",
+	"taskDetails",
+	"tasks",
+	"use",
+];
 const MANAGE = [
 	"agentsMayUse",
 	"close",
 	"giveUp",
 	"link",
 	"manage",
+	"moreTasks",
 	"read",
 	"readCode",
 	"redeem",
@@ -25,6 +38,7 @@ const MANAGE = [
 	"setAgentsMayUse",
 	"start",
 	"stop",
+	"taskDetails",
 	"tasks",
 	"use",
 ];
@@ -94,7 +108,7 @@ describe("who is given what of a link to another server", () => {
 	it("shows a new link with no tasks, which the agents of its place may use", async () => {
 		await k.holding(await personAs(k, place, "viewer"), place, thing, async (ref, ctx) => {
 			await until(ref.link!, (link) => link?.state === "new", within("the link", ctx));
-			await until(ref.tasks!, (tasks) => tasks?.length === 0, within("the tasks", ctx));
+			await until(ref.tasks!, (tasks) => tasks?.rows.length === 0, within("the tasks", ctx));
 			await until(ref.agentsMayUse!, (allowed) => allowed === true, within("the agents' switch", ctx));
 		});
 	});

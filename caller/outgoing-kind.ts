@@ -2,8 +2,7 @@
 
 import type { FacetHost, PiRoamPrincipal } from "@earendil-works/pi-roam/v1";
 import { ServerRuntime, thingServer } from "@earendil-works/pi-roam/v1/server";
-import { OutgoingKind } from "../contract.ts";
-import { LINK_MAX_INPUTS } from "../core/limits.ts";
+import { OutgoingKind, TASK_PAGE_SIZE } from "../contract.ts";
 import { actor, claimedAsker } from "./act.ts";
 import { CallerLinks, readCode } from "./redeem.ts";
 import { newRecord, OutgoingStore, serveOutgoingStore } from "./store.ts";
@@ -25,11 +24,13 @@ export function serveOutgoingKind(host: FacetHost<PiRoamPrincipal>): void {
 			const store = self.get(OutgoingStore, {});
 			const runtime = self.registry(ServerRuntime);
 			const view = self.liveQuery(store.view.at, { thing }, { first: 1 });
-			const tasks = self.liveQuery(store.taskViews.at, { thing }, { first: LINK_MAX_INPUTS });
+			const tasks = self.list("tasks", [[store.taskViews.at, { thing }]], { first: TASK_PAGE_SIZE });
 			const asker = actor(caller, granted);
 			return {
 				link: () => self.derive([view], ([{ rows }]) => rows[0]?.link ?? { state: "new" }),
-				tasks: () => self.derive([tasks], ([{ rows }]) => rows),
+				tasks: () => tasks.value,
+				moreTasks: (ctx) => tasks.more(ctx),
+				taskDetails: (request, ctx) => store.taskDetails({ thing, ...request }, ctx),
 				agentsMayUse: () => self.derive([view], ([{ rows }]) => rows[0]?.agentsMayUse ?? true),
 				readCode: async ({ code }) => readCode(code),
 				redeem: ({ code }, ctx) => links.redeem(thing, workspace, code, runtime.value.machine.hostname, ctx),

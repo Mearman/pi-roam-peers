@@ -29,7 +29,7 @@ function refusal(code: "gone_back" | "revoked", terms: Terms): Answer<"reports">
 	};
 }
 
-/** Registers the task requests. Returns the callback for a link end committed by the store. */
+/** Registers the task requests. Returns local stop and link-end hooks for the kind and store. */
 export function serveReceiverRequests(
 	host: FacetHost<PiRoamPrincipal>,
 	route: ReturnType<typeof serveReceiverRoute>,
@@ -126,9 +126,19 @@ export function serveReceiverRequests(
 		}
 	});
 
-	return (thing: ThingId): void => {
-		notifyReports(thing);
-		live?.endLink(thing);
+	return {
+		ended(thing: ThingId): void {
+			notifyReports(thing);
+			live?.endLink(thing);
+		},
+		async stop(key: { thing: ThingId; task: string }, ctx: Ctx): Promise<null> {
+			const lane = await liveLane(ctx);
+			const incoming = await ctx.get(IncomingStore, {});
+			await lane.serial(key, () => incoming.taskEvent({ ...key, event: { op: "ended" } }, ctx));
+			notifyReports(key.thing);
+			lane.wake(key, true);
+			return null;
+		},
 	};
 }
 
