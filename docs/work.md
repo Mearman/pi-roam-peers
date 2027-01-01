@@ -119,7 +119,7 @@ depends: W7 W11 W15
 implements: T3 T4 T7 T8 T12 T18 T19 T22 L5 V3
 care: deep
 verify: server tests with a stop of the process forced between every two recorded steps
-`receiver/store.ts` (tasks, inputs, reports), `receiver/lane.ts`, the `start`, `input`, `stop` and `reports` requests.
+`receiver/store.ts` (tasks, inputs, reports), `receiver/lane.ts`, the `start`, `input`, `stop` and `reports` requests. It checks the link's state, limits and expiry as W11 records them. What changes them is W13's.
 
 ### W17 The caller sends and follows
 depends: W8 W12
@@ -129,7 +129,7 @@ verify: server tests against a scripted receiver with the same forced stops
 `caller/store.ts` (tasks, inputs, stops, reports), `caller/link.ts`.
 
 ### W18 Answers reach who asked
-depends: W17
+depends: W16 W17
 implements: T15 V3
 care: routine
 verify: server test that a session gets each report once across a forced restart, and a page test of the entry
