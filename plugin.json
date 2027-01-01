@@ -1,0 +1,8 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "mearman.peers",
+	"version": "0.1.0",
+	"title": "Linked Pis",
+	"description": "A Pi Roam plugin that links Pi servers, so an agent on one can hand work to another, follow it and stop it",
+	"icon": "lan"
+}
