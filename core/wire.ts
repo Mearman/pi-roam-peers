@@ -154,7 +154,8 @@ const ReportSchema = union([
 /** One numbered fact about a task, tagged by `kind`. */
 export type Report = Static<typeof ReportSchema>;
 
-const TermsSchema = obj({
+/** The link terms carried in a redemption answer and in every answer over the link. */
+export const TermsSchema = obj({
 	limits: LimitsSchema,
 	expiresAt: TimeSchema,
 	/** Grows with every change of the limits or the expiry (L6). */
