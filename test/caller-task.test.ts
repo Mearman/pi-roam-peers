@@ -250,6 +250,25 @@ describe("stopping", () => {
 });
 
 describe("reports and link failure", () => {
+	it("R2 treats a report for a refused start as evidence that the refusal was lost", () => {
+		const task = advance(waiting(), {
+			kind: "refused",
+			request: start,
+			code: "expired",
+			forNow: false,
+			text: "Expired",
+		});
+		assert.equal(task.state, "refused");
+		for (const value of [
+			accepted,
+			answered,
+			stopped,
+			failed,
+			{ ...head(4), kind: "handed-on-settled", left: 0 },
+		] satisfies Report[]) {
+			assert.deepEqual(step(task, report(value), localTime), { task, tell: [], linkEnd: "gone-back" });
+		}
+	});
 	it("T13 T14 uses the stored cursor after restarting and immediately follows an empty page", () => {
 		const tasks = new Map([[TASK, waiting()]]);
 		assert.deepEqual(nextReports(tasks.values(), undefined, false), { op: "reports", wait: WAIT_MAX_MS });
