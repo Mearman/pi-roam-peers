@@ -29,6 +29,7 @@ import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi
 import { newRecord, OutgoingStore } from "../caller/store.ts";
 import { DEFAULT_LIMITS, OutgoingKind, TOOL_SWITCHES, ToolsKind } from "../contract.ts";
 import { randomBytes, toBase64url } from "../core/bytes.ts";
+import type { Request } from "../core/wire.ts";
 import { pluginCopy } from "./plugin-copy.ts";
 
 const verb = (name: (typeof TOOL_SWITCHES)[number]) => agentTool(ToolsKind.name, name);
@@ -286,7 +287,7 @@ it("each switch removes its tool from the main conversation", async (t) => {
 		const result = await ask(h, `return await ${call(tool, {})};`);
 		assert.match(
 			result.text,
-			/not a function|unknown tool|not available|does not exist|is not defined/i,
+			/not a function|unknown tool|not available|does not exist|is not defined|switched off/i,
 			result.text,
 		);
 	}
@@ -300,7 +301,7 @@ async function parkAfterTool(path: string): Promise<void> {
 		part.contribute(HarnessPlugins, [defineExtension({
 			name: peersPlugin.id("park-test"),
 			hooks: [hook(ToolTask, { afterTool: async (call, _result, _api, context) => {
-				if (!${JSON.stringify(["start", "send", "stop"].map(agentToolName))}.includes(call.name)) return;
+				if (!${JSON.stringify((["start", "send", "stop"] as const).map(verb))}.includes(call.name)) return;
 				const marker = ${JSON.stringify(path)} + "/parked-" + call.name;
 				if (existsSync(marker)) return;
 				writeFileSync(marker, "");
@@ -318,14 +319,17 @@ async function parkAfterTool(path: string): Promise<void> {
 	);
 }
 
-function agentToolName(name: string): string {
-	return agentTool(ToolsKind.name, name);
-}
-
 it("T10: restarts between each recorded ask and its tool answer, reusing the task, follow-up and stop", async (t) => {
 	const f = await fixture(t, parkAfterTool);
 	const h = await f.harness();
 	const link = await f.link();
+
+	const pending = () =>
+		f.out(async (store, ctx) => {
+			const work = await store.work({ thing: link.thing, run: link.run }, ctx);
+			assert.ok(work);
+			return work.send;
+		});
 
 	async function replay(tool: "start" | "send" | "stop", args: object) {
 		const waiting = within(`the ${tool} replay`, context);
@@ -337,10 +341,13 @@ it("T10: restarts between each recorded ask and its tool answer, reusing the tas
 			waiting,
 		);
 		while (!existsSync(join(f.path, `parked-${verb(tool)}`))) await sleep(10, waiting);
+		const before = await pending();
+		assert.equal(before.length, 1);
 		await h.restart(waiting);
 		const resumed = await (await h.harness(waiting)).durable.submission(id, waiting);
 		assert.ok(resumed);
 		assert.equal((await resumed.wait(waiting)).status, "done");
+		assert.deepEqual(await pending(), before);
 		const result = h.results().at(-1);
 		assert.ok(result);
 		return result;
@@ -350,25 +357,57 @@ it("T10: restarts between each recorded ask and its tool answer, reusing the tas
 	assert.deepEqual(json(await ask(h, `return { tasks: await ${call("tasks", {})} };`)), {
 		tasks: [{ link: link.thing, task, state: "waiting" }],
 	});
-	const start = await f.out(async (store, ctx) => {
-		const work = await store.work({ thing: link.thing, run: link.run }, ctx);
-		return work?.send.find((row) => row.op === "start" && row.task === task);
-	});
-	assert.ok(start?.op === "start");
-	await f.out((store, ctx) =>
-		store.taskReply(
-			{
-				thing: link.thing,
-				run: link.run,
-				request: start,
-				reply: {
-					address: link.address,
-					answer: { ok: true, recorded: true, terms: link.remoteTerms },
+	async function finish(input: Extract<Request, { op: "start" | "input" }>, number: number): Promise<void> {
+		await f.out(async (store, ctx) => {
+			await store.taskReply(
+				{
+					thing: link.thing,
+					run: link.run,
+					request: input,
+					reply: { address: link.address, answer: { ok: true, recorded: true, terms: link.remoteTerms } },
 				},
-			},
-			ctx,
-		),
-	);
+				ctx,
+			);
+			await store.reportReply(
+				{
+					thing: link.thing,
+					run: link.run,
+					reply: {
+						address: link.address,
+						answer: {
+							ok: true,
+							terms: link.remoteTerms,
+							reports: [
+								{
+									kind: "ended",
+									task,
+									input: input.op === "start" ? task : input.input,
+									id: randomUUID(),
+									number,
+									at: Date.now(),
+									silent: true,
+								},
+							],
+						},
+					},
+				},
+				ctx,
+			);
+		});
+	}
+
+	const [start] = await pending();
+	assert.ok(start?.op === "start");
+	assert.equal(start.task, task);
+	await finish(start, 1);
+
 	assert.equal(taskId(await replay("send", { task, text: "Followed up once" })), task);
+	const [followUp] = await pending();
+	assert.ok(followUp?.op === "input");
+	assert.match(followUp.input, /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+	await finish(followUp, 2);
+	assert.deepEqual(await pending(), []);
+
 	assert.deepEqual(json(await replay("stop", { task })), { task, state: "stopping" });
+	assert.deepEqual(await pending(), [{ op: "stop", task }]);
 });
