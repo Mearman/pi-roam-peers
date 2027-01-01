@@ -1,0 +1,71 @@
+# Decisions
+
+Each entry is a choice made while designing or building, with its reason and what would reopen it. The design's requirement ids (L1, Q3, T7, ...) are in [design.md](design.md).
+
+## Shape
+
+### Installed on both servers
+
+Pi Roam has no server-to-server layer. A plugin's server code can serve its own HTTP routes, start sessions, send them inputs and stop them, so a plugin on each side gives both ends of a link without a change to Pi. Reopen if Pi ships a linking layer of its own.
+
+### Pi Roam only, not the `pi` terminal agent
+
+`pi` has a different extension system and no server that stays up, so it cannot receive work. Reopen if somebody wants `pi` as a caller only: the protocol allows it, and it would be a separate client.
+
+### Its own routes, not Pi's page connection
+
+Pi's page connection signs its user in as a whole person. A link has to be narrower than any person (L5), so the plugin never uses that connection or a Pi sign-in, and authenticates requests itself on public routes of its own.
+
+### Requests and long polling, not a socket
+
+Every request is a read or repeatable by id (Q3), so a dropped connection is repaired by asking again. A socket would need the same records for recovery and add a second state to keep right. A read that waits for the next report gives T13 without an interval. Reopen if many idle links make the waiting requests a measurable cost.
+
+## Security
+
+### Sealed messages instead of a bearer token
+
+One carrier Pi supports can read and impersonate, and a bearer token sent to a wrong address is a token lost. So no secret is ever sent: each message is encrypted and authenticated with a key the two servers made together, and the offer code only proves itself (F3, Q1). The cost is that the receiver keeps the key itself, not a hash of it. Both sides keep it in Pi's vault.
+
+### Standard primitives from Node, no new dependency
+
+Key agreement, key derivation and authenticated encryption come from `node:crypto`. The construction is small, described in the plan, reviewed on its own and tested against fixed vectors.
+
+### No replay table and no clock in the protocol
+
+Replay protection by time needs clocks that agree, and a table of seen messages needs pruning. Because no request has an effect on its second delivery and none undoes another (Q3), a replay is harmless, and ids are remembered for the life of the link (T6).
+
+### No forward secrecy after the link is formed
+
+A stolen stored key opens recorded traffic of that link. Rotating keys would need a step that survives a lost answer and a restored backup on either side. Transport encryption covers everybody but the carrier. Reopen if links live much longer than the limit in L4.
+
+### Expiry stops new work, not control
+
+Refusing everything at expiry would leave a caller unable to stop or read what it started. Revoking is the act that cuts everything (L6, L7).
+
+## Tasks
+
+### One session per task
+
+It makes the answer, the failure and the stop of a task those of its session, and keeps one caller's tasks apart. Follow-ups go to the same session.
+
+### Delegated work runs as the person who made the offer
+
+Pi checks a session maker's rights when a session is made. Making the session in that person's name means a link can never do more than they can at that moment (L3), and it stops working when they lose the place.
+
+### An empty session may be left by a crash
+
+Pi 1.12 offers no way to make a workspace under a chosen id, so a crash between making a session and recording it leaves a session with no input. It never runs anything. The plugin removes such sessions on its next start. The gap is recorded as an issue in this repository.
+
+### A model request in flight may be repeated by Pi
+
+After a hard crash Pi resumes a session from its store and asks the model again for the step it was in. That was seen in a trial with a killed server: one input, one answer, two model requests. It is Pi's recovery of its own sessions, not a second delivery.
+
+## Delivery
+
+### Built against published Pi Roam 1.12
+
+The source repository is ahead of the release, and a few helpers in its docs are not in the release. Only what `@earendil-works/pi-roam` 1.12.0 exports is used.
+
+### Names
+
+The repository and npm name are `pi-roam-peers`; the plugin's name inside Pi is `mearman.peers`. "Link" alone already means a sign-in or invite link in Pi, so people read "Linked Pi" and "peer".
