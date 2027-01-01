@@ -52,6 +52,10 @@ A stolen stored key opens recorded traffic of that link. Rotating keys would nee
 
 Refusing everything at expiry would leave a caller unable to stop or read what it started. Revoking is the act that cuts everything (L6, L7).
 
+### Chaining checks have an evidence budget
+
+A new agent start or follow-up is refused with `not_allowed` if its session and the sessions that wrote to it have more than 10,000 transcript inputs in total, or if recording all report ancestry would examine more than 100,000 task-to-recipient transfers. The input limit covers one link's full allowance of starts and follow-ups. The second limit bounds the work of recording each origin when many tasks reach the same sessions. Refusing the ask keeps an incomplete history from granting onward work (C1 to C3, Q7). Stops and retries of recorded asks can proceed without a new ancestry check. Reopen when Pi provides bounded provenance queries or legitimate delegation reaches these limits.
+
 ## Tasks
 
 ### One session per task

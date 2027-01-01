@@ -84,111 +84,222 @@ type Reach = TaskOrigin | "unknown";
 export const ReachedSession = obj({ session: SessionId, roots: arr(SessionId), unknown: bool() });
 export type ReachedSession = Static<typeof ReachedSession>;
 
-type Reached = ReadonlyMap<SessionId | "unknown", Reach>;
 export type Permission = { crossed: number; parent?: SessionId };
+
+export const MAX_CHAIN_INPUTS = 10_000;
+const MAX_CHAIN_REACH_TRANSFERS = 100_000;
+
+type Batch = { origins: TaskOrigin[]; inputs: [SessionId, Input][] };
+
+function evidenceLimit(): never {
+	throw new PluginError("not_allowed", "There is too much transcript evidence to check onward work.");
+}
 
 /** Classifies a genuinely new ask using the receiving server's transcript and task facts. */
 export function permission(evidence: Evidence, facts: Facts, session: SessionId, now: number): Permission {
-	const tasks = reached(evidence, facts, session, now);
-	if (tasks.size === 0) return { crossed: 1 };
-	const task = tasks.values().next().value;
-	if (
-		tasks.size !== 1 ||
-		task === undefined ||
-		task === "unknown" ||
-		task.ended ||
-		helperRoot(evidence, facts, session, now) !== task.session ||
-		!onlyFamily(evidence, facts, session, now, task.session)
-	) {
-		throw new PluginError("not_allowed", "A received task has reached this session.");
-	}
-	const link = facts.link(task.thing);
-	if (link?.onward !== true || link.until <= now) {
-		throw new PluginError("not_allowed", "The received task's link does not allow onward work.");
-	}
-	const crossed = task.crossed + 1;
-	if (crossed > MAX_LINKS_CROSSED) throw new PluginError("too_many_links", "The task has crossed too many links.");
-	return { crossed, parent: task.session };
+	return analyseChain(evidence, facts, session, now, false).permission();
 }
 
-/** Keeps the tasks known to have reached each scanned session for report delivery. */
-export function observedReaches(evidence: Evidence, facts: Facts, now: number): ReachedSession[] {
-	const observations: ReachedSession[] = [];
-	for (const session of evidence.keys()) {
-		const tasks = reached(evidence, facts, session, now);
-		if (tasks.size === 0) continue;
-		const roots = Array.from(tasks.values()).flatMap((task) => (task === "unknown" ? [] : [task.session]));
-		observations.push({ session, roots, unknown: tasks.has("unknown") });
-	}
-	return observations;
+/** Classifies an ask and its report ancestry from the same snapshot of the receiving server's facts. */
+export function inspectChain(evidence: Evidence, facts: Facts, session: SessionId, now: number) {
+	return analyseChain(evidence, facts, session, now, true);
 }
 
-function reached(
-	evidence: Evidence,
-	facts: Facts,
-	session: SessionId,
-	before: number,
-	path: ReadonlySet<SessionId> = new Set(),
-): Reached {
-	const tasks = new Map<SessionId | "unknown", Reach>();
-	if (path.has(session)) return tasks;
-	const origin = facts.origin(session);
-	if (origin !== undefined && origin.at <= before) tasks.set(session, origin);
-	const transcript = evidence.get(session);
-	const next = new Set(path).add(session);
-	for (const input of transcript?.inputs ?? []) {
-		if (input.at > before) continue;
-		if (input.kind === "unknown" && facts.first !== undefined && facts.first <= input.at) {
-			tasks.set("unknown", "unknown");
+function analyseChain(evidence: Evidence, facts: Facts, session: SessionId, now: number, observe: boolean) {
+	const origins = new Map<SessionId, TaskOrigin | undefined>();
+	const batches = new Map<number, Batch>();
+	const reached = new Map<SessionId, Set<Reach>>();
+	let inputCount = 0;
+	let transfers = 0;
+
+	function batch(at: number): Batch {
+		const existing = batches.get(at);
+		if (existing !== undefined) return existing;
+		const created: Batch = { origins: [], inputs: [] };
+		batches.set(at, created);
+		return created;
+	}
+
+	function readOrigin(session: SessionId): void {
+		if (origins.has(session)) return;
+		const origin = facts.origin(session);
+		origins.set(session, origin);
+		if (origin !== undefined && origin.at <= now) batch(origin.at).origins.push(origin);
+	}
+
+	function add(session: SessionId, task: Reach): boolean {
+		const tasks = reached.get(session);
+		if (tasks === undefined) reached.set(session, new Set([task]));
+		else {
+			// Two distinct facts already rule out onward permission, here and for every subsequent recipient.
+			if ((!observe && tasks.size === 2) || tasks.has(task)) return false;
+			tasks.add(task);
 		}
-		if (input.writer !== undefined) {
-			for (const [key, task] of reached(evidence, facts, input.writer, input.at, next)) tasks.set(key, task);
+		return true;
+	}
+
+	readOrigin(session);
+	if (evidence.size > MAX_CHAIN_INPUTS + 1) evidenceLimit();
+	for (const [recipient, transcript] of evidence) {
+		inputCount += transcript.inputs.length;
+		if (inputCount > MAX_CHAIN_INPUTS) evidenceLimit();
+		readOrigin(recipient);
+		for (const input of transcript.inputs) {
+			const { at, writer } = input;
+			if (at > now) continue;
+			if (writer !== undefined) readOrigin(writer);
+			batch(at).inputs.push([recipient, input]);
 		}
 	}
-	if (transcript?.present === false && tasks.size === 0 && facts.first !== undefined && facts.first <= before) {
-		tasks.set("unknown", "unknown");
+	const ordered = Array.from(batches).sort(([left], [right]) => left - right);
+	const first = facts.first;
+	for (const [at, { origins, inputs }] of ordered) {
+		const afterFirst = first !== undefined && first <= at;
+		for (const origin of origins) add(origin.session, origin);
+		const recipients = new Map<SessionId, Set<SessionId>>();
+		for (const [recipient, input] of inputs) {
+			if (input.kind === "unknown" && afterFirst) add(recipient, "unknown");
+			if (input.writer === undefined) continue;
+			const targets = recipients.get(input.writer);
+			if (targets === undefined) recipients.set(input.writer, new Set([recipient]));
+			else targets.add(recipient);
+		}
+		const pending = new Map(recipients);
+		function queueWriter(session: SessionId): void {
+			const targets = recipients.get(session);
+			if (targets !== undefined) pending.set(session, targets);
+		}
+		function propagate(): void {
+			for (const [writer, targets] of pending) {
+				pending.delete(writer);
+				const tasks = reached.get(writer);
+				if (tasks === undefined) continue;
+				for (const recipient of targets) {
+					for (const task of tasks) {
+						if (observe && ++transfers > MAX_CHAIN_REACH_TRANSFERS) evidenceLimit();
+						if (add(recipient, task)) queueWriter(recipient);
+					}
+				}
+			}
+		}
+
+		// Inputs with the same timestamp can carry one another's evidence. A newly reached task is queued only for this timestamp.
+		propagate();
+		if (afterFirst) {
+			const missing = Array.from(recipients).filter(
+				([writer]) => evidence.get(writer)?.present === false && !reached.has(writer),
+			);
+			for (const [, targets] of missing) {
+				for (const target of targets) {
+					if (add(target, "unknown")) queueWriter(target);
+				}
+			}
+			// Missing authors supply unknown evidence at the write. It is not a permanent fact about the author.
+			propagate();
+		}
 	}
-	return tasks;
+
+	function tasksOf(session: SessionId): ReadonlySet<Reach> | undefined {
+		return (
+			reached.get(session) ??
+			(evidence.get(session)?.present === false && first !== undefined && first <= now
+				? new Set<Reach>(["unknown"])
+				: undefined)
+		);
+	}
+
+	return {
+		permission(): Permission {
+			const tasks = tasksOf(session);
+			if (tasks === undefined) return { crossed: 1 };
+			const task = tasks.values().next().value;
+			const rootOf = helperRoots(evidence, { origin: (session) => origins.get(session) });
+			if (
+				tasks.size !== 1 ||
+				task === undefined ||
+				task === "unknown" ||
+				task.ended ||
+				rootOf(session, now) !== task.session ||
+				!onlyFamily(evidence, ordered, rootOf, session, task.session)
+			) {
+				throw new PluginError("not_allowed", "A received task has reached this session.");
+			}
+			const link = facts.link(task.thing);
+			if (link?.onward !== true || link.until <= now) {
+				throw new PluginError("not_allowed", "The received task's link does not allow onward work.");
+			}
+			const crossed = task.crossed + 1;
+			if (crossed > MAX_LINKS_CROSSED)
+				throw new PluginError("too_many_links", "The task has crossed too many links.");
+			return { crossed, parent: task.session };
+		},
+		observations(): ReachedSession[] {
+			const observations: ReachedSession[] = [];
+			for (const session of evidence.keys()) {
+				const tasks = tasksOf(session);
+				if (tasks === undefined) continue;
+				const roots = Array.from(tasks).flatMap((task) => (task === "unknown" ? [] : [task.session]));
+				observations.push({ session, roots, unknown: tasks.has("unknown") });
+			}
+			return observations;
+		},
+	};
 }
 
-/** A helper starts with an input from the task's session or from one of its helpers. Pi exposes no session maker. */
-export function helperRoot(
-	evidence: Evidence,
-	facts: Pick<Facts, "origin">,
-	session: SessionId,
-	before: number,
-	path = new Set<SessionId>(),
-): SessionId | undefined {
-	if (path.has(session)) return undefined;
-	const root = facts.origin(session);
-	if (root !== undefined && root.at <= before) return root.session;
-	path.add(session);
-	const first = evidence.get(session)?.inputs[0];
-	return first?.writer === undefined || first.at > before
-		? undefined
-		: helperRoot(evidence, facts, first.writer, first.at, path);
+/** Resolves helpers by their first input. Pi exposes no session maker. */
+export function helperRoots(evidence: Evidence, facts: Pick<Facts, "origin">) {
+	const inherited = new Map<SessionId, SessionId | undefined>();
+	return (session: SessionId, before: number): SessionId | undefined => {
+		const path = new Set<SessionId>();
+		let root: SessionId | undefined;
+		while (!path.has(session)) {
+			const origin = facts.origin(session);
+			if (origin !== undefined && origin.at <= before) {
+				root = origin.session;
+				break;
+			}
+			const first = evidence.get(session)?.inputs[0];
+			if (first?.writer === undefined || first.at > before) break;
+			if (inherited.has(session)) {
+				root = inherited.get(session);
+				break;
+			}
+			// Following the first input fixes the cutoff for this lookup, so its result can be shared.
+			path.add(session);
+			session = first.writer;
+			before = first.at;
+		}
+		for (const session of path) inherited.set(session, root);
+		return root;
+	};
 }
 
 function onlyFamily(
 	evidence: Evidence,
-	facts: Pick<Facts, "origin">,
+	ordered: readonly [number, Batch][],
+	rootOf: ReturnType<typeof helperRoots>,
 	session: SessionId,
-	before: number,
 	root: SessionId,
-	seen: ReadonlySet<SessionId> = new Set(),
 ): boolean {
-	if (seen.has(session)) return true;
-	const path = new Set(seen).add(session);
-	const transcript = evidence.get(session);
-	if (transcript?.present !== true) return false;
-	return transcript.inputs.every(({ kind, at, writer }) => {
-		if (at > before || kind === "local") return true;
-		return (
-			writer !== undefined &&
-			helperRoot(evidence, facts, writer, at) === root &&
-			onlyFamily(evidence, facts, writer, at, root, path)
-		);
-	});
+	if (evidence.get(session)?.present !== true) return false;
+	const active = new Set([session]);
+	// Going backwards visits each writer at its latest relevant cutoff, which also covers all earlier writes.
+	for (const [at, { inputs }] of ordered.toReversed()) {
+		const byRecipient = Map.groupBy(inputs, ([recipient]) => recipient);
+		const pending = new Map(Array.from(byRecipient).filter(([recipient]) => active.has(recipient)));
+		for (const records of pending.values()) {
+			for (const [, { kind, writer }] of records) {
+				if (kind === "local") continue;
+				if (writer === undefined || evidence.get(writer)?.present !== true || rootOf(writer, at) !== root) {
+					return false;
+				}
+				active.add(writer);
+				const earlier = byRecipient.get(writer);
+				if (earlier !== undefined) pending.set(writer, earlier);
+			}
+		}
+	}
+	return true;
 }
 
 type SavedTranscript = {
@@ -196,7 +307,13 @@ type SavedTranscript = {
 	inputs: Static<typeof AuthoredInput>[];
 };
 
-async function readTranscript(session: SessionId, previous: SavedTranscript | undefined, ctx: Ctx<PiRoamPrincipal>) {
+async function readTranscript(
+	session: SessionId,
+	previous: SavedTranscript | undefined,
+	maxInputs: number,
+	ctx: Ctx<PiRoamPrincipal>,
+) {
+	if (previous !== undefined && previous.inputs.length > maxInputs) evidenceLimit();
 	const things = await ctx.get(Things, {});
 	try {
 		const [status] = await things.archivedOf({ workspaces: [session] }, ctx);
@@ -228,7 +345,10 @@ async function readTranscript(session: SessionId, previous: SavedTranscript | un
 				for (const raw of page.items) {
 					const { id, input } = transcriptInput(raw);
 					upTo = id;
-					if (input !== undefined) inputs.set(id, input);
+					if (input !== undefined) {
+						inputs.set(id, input);
+						if (inputs.size > maxInputs) evidenceLimit();
+					}
 				}
 				if (!page.more) break;
 			}
@@ -289,25 +409,30 @@ function afterEntry(upTo: number) {
 export function chainTranscripts(self: Pick<StoreSelf<PiRoamPrincipal>, "table" | "tx">) {
 	const transcripts = self.table(Transcript);
 	let previousScan = Promise.resolve();
-	return async (sessions: readonly SessionId[], ctx: Ctx<PiRoamPrincipal>): Promise<Evidence> => {
+	return async (
+		sessions: readonly SessionId[],
+		ctx: Ctx<PiRoamPrincipal>,
+		maxInputs = Infinity,
+	): Promise<Evidence> => {
 		const done = Promise.withResolvers<void>();
 		const previous = previousScan;
 		previousScan = done.promise;
 		try {
 			await previous;
 			const evidence = new Map<SessionId, { present: boolean; inputs: readonly Input[] }>();
-			const pending = [...sessions];
+			const pending = new Set(sessions);
+			let remaining = maxInputs;
 			for (const session of pending) {
-				if (evidence.has(session)) continue;
 				const saved = await self.tx((tx) => tx.get(transcripts, { session }), ctx);
-				const latest = await readTranscript(session, saved, ctx);
+				const latest = await readTranscript(session, saved, remaining, ctx);
 				const inputs = (latest?.saved.inputs ?? saved?.inputs ?? []).map(({ input }) => input);
+				remaining -= inputs.length;
 				evidence.set(session, { present: latest !== undefined, inputs });
 				if (latest?.changed === true) {
 					await self.tx(async (tx: Tx) => tx.put(transcripts, latest.saved), ctx);
 				}
 				for (const { writer } of inputs) {
-					if (writer !== undefined && !evidence.has(writer)) pending.push(writer);
+					if (writer !== undefined) pending.add(writer);
 				}
 			}
 			return evidence;
