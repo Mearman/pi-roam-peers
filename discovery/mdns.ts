@@ -318,9 +318,10 @@ export async function announceLan(config: Announcement, signal: AbortSignal, ope
 	let advertised = false;
 	ownInstances.add(instance);
 	const stopped = Promise.withResolvers<void>();
+	const stop = () => stopped.resolve();
 	try {
 		if (signal.aborted) return;
-		signal.addEventListener("abort", stopped.resolve, { once: true });
+		signal.addEventListener("abort", stop, { once: true });
 		await socket.send(reply);
 		advertised = true;
 		respond = () => {
@@ -329,7 +330,7 @@ export async function announceLan(config: Announcement, signal: AbortSignal, ope
 		const failure = await Promise.race([stopped.promise, failedSend.promise, socket.failure]);
 		if (failure !== undefined) throw failure;
 	} finally {
-		signal.removeEventListener("abort", stopped.resolve);
+		signal.removeEventListener("abort", stop);
 		try {
 			if (advertised) await socket.send(goodbye);
 		} finally {

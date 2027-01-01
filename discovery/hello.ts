@@ -40,7 +40,7 @@ export function serveHello(host: FacetHost<PiRoamPrincipal>): void {
 		const addresses = self.registry(PublicAddresses);
 		return {
 			announcement: setting,
-			lanAddressReady: () => self.derive([addresses], ([current]) => lanOrigin(current) !== ""),
+			lanAddressReady: self.derive([addresses], ([current]) => lanOrigin(current) !== ""),
 			setAnnouncement: async ({ enabled, name }, ctx) => {
 				const chosen = name?.trim();
 				if (enabled && !chosen) throw invalid("args", "Choose a name to announce.");
