@@ -22,6 +22,7 @@ export type ReceiverLink = {
 	readonly terms: Terms;
 	readonly state: "active" | "waiting" | "revoked" | "gone_back";
 	readonly access: "allowed" | "not_allowed" | "unavailable";
+	readonly expired?: boolean;
 	readonly unfinished: number;
 	readonly idCount: number;
 	readonly nextReportNumber: number;
@@ -33,7 +34,7 @@ export type ReceiverEvent =
 	| Extract<TaskRequest, { op: "stop" }>
 	| { op: "making-session" }
 	| { op: "session-made"; session: string; conversation: string }
-	| { op: "placing"; input: string; answeredAt: number | undefined }
+	| { op: "placing"; input: string; answeredAt?: number }
 	| { op: "placed"; input: string }
 	| { op: "came-to-rest"; input: string; outcome: Rest }
 	| { op: "placement-unknown"; input: string }
@@ -51,8 +52,8 @@ type Input = { readonly id: string; readonly text: string; readonly digest: stri
 export type ReceiverInput = Input &
 	(
 		| { phase: "held" }
-		| { phase: "placing"; answeredAt: number | undefined }
-		| { phase: "placed"; answeredAt: number | undefined }
+		| { phase: "placing"; answeredAt?: number }
+		| { phase: "placed"; answeredAt?: number }
 		| { phase: "answered"; outcome: Reply }
 		| { phase: "cut-short" | "dropped" }
 	);
@@ -101,6 +102,7 @@ type Change = { task: ReceiverTask | undefined; reports?: readonly ReportBody[];
 
 const REFUSAL_TEXT: Record<RefusalCode, string> = {
 	busy: "The link is at its task limit.",
+	no_room: "There is no room for the work handed on.",
 	unavailable: "The receiver cannot check access right now.",
 	waiting: "The link is waiting for confirmation.",
 	expired: "The link has expired.",
@@ -132,7 +134,7 @@ function recorded({ terms }: ReceiverLink): Extract<Answer<"start">, { ok: true 
 }
 
 function accessRefusal(link: ReceiverLink, now: number): "expired" | "not_allowed" | "unavailable" | undefined {
-	if (now >= link.terms.expiresAt) return "expired";
+	if (link.expired || now >= link.terms.expiresAt) return "expired";
 	if (link.access !== "allowed") return link.access;
 }
 
@@ -160,7 +162,10 @@ function start(
 	}
 	if (link.idCount >= LINK_MAX_INPUTS) return { task, answer: refuse(link, "full") };
 
-	const reason = crossed > MAX_LINKS_CROSSED ? "too_many_links" : accessRefusal(link, now);
+	const reason =
+		crossed > MAX_LINKS_CROSSED
+			? "too_many_links"
+			: (accessRefusal(link, now) ?? (crossed > 1 && atTaskLimit(link) ? "no_room" : undefined));
 	if (reason === "unavailable") return { task, answer: refuse(link, reason) };
 	if (reason !== undefined) {
 		return {
@@ -220,10 +225,13 @@ function input(
 		return refuseInput(link, task, id, digest, "ended");
 	}
 	if (full) return { task, answer: refuse(link, "full") };
-	const reason = link.terms.limits.followUps ? accessRefusal(link, now) : "not_allowed";
+	const needsSlot = task.state === "answered" && atTaskLimit(link);
+	const reason = link.terms.limits.followUps
+		? (accessRefusal(link, now) ?? (needsSlot && task.crossed > 1 ? "no_room" : undefined))
+		: "not_allowed";
 	if (reason === "unavailable") return { task, answer: refuse(link, reason) };
 	if (reason !== undefined) return refuseInput(link, task, id, digest, reason);
-	if (task.state === "answered" && atTaskLimit(link)) return { task, answer: refuse(link, "busy") };
+	if (needsSlot) return { task, answer: refuse(link, "busy") };
 	return {
 		task: {
 			...task,

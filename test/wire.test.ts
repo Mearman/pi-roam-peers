@@ -76,6 +76,22 @@ const ANSWERS = [
 	["close", { ok: true, closed: true, terms }],
 ] as const;
 
+it("T3 T7 no_room is permanent and can be returned as a recorded stop outcome", () => {
+	assert.deepEqual(readAnswer("start", { ok: false, forNow: false, code: "no_room", text: "No room", terms }), {
+		ok: false,
+		forNow: false,
+		code: "no_room",
+		text: "No room",
+		terms,
+	});
+	assert.deepEqual(readAnswer("stop", { ok: true, outcome: "refused", reason: "no_room", terms }), {
+		ok: true,
+		outcome: "refused",
+		reason: "no_room",
+		terms,
+	});
+});
+
 const OPS = ["confirm", "start", "input", "stop", "reports", "close"] as const;
 
 const start = { op: "start", task: TASK, crossed: 1, asker: "Ada", text: "do it" };
@@ -208,6 +224,7 @@ describe("refusals", () => {
 		not_allowed: { forNow: false, recorded: true },
 		ended: { forNow: false, recorded: true },
 		too_many_links: { forNow: false, recorded: true },
+		no_room: { forNow: false, recorded: true },
 		invalid: { forNow: false, recorded: true },
 		full: { forNow: false, recorded: false },
 		conflict: { forNow: false, recorded: false },
@@ -292,7 +309,7 @@ describe("answers", () => {
 	});
 	it("answers a stop with a refusal only if that refusal was recorded", () => {
 		const outcome = (reason: string) => ({ ok: true, outcome: "refused", reason, terms });
-		for (const reason of ["expired", "not_allowed", "ended", "too_many_links", "invalid"]) {
+		for (const reason of ["expired", "not_allowed", "ended", "too_many_links", "no_room", "invalid"]) {
 			assert.doesNotThrow(() => readAnswer("stop", outcome(reason)));
 		}
 		for (const reason of ["busy", "waiting", "full", "conflict", "unknown_task", "revoked", "gone_back", "other"]) {
