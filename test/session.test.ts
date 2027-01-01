@@ -62,17 +62,25 @@ async function task(script?: readonly string[], open?: () => number) {
 
 it("T1 V1: makes separate shared sessions with a recoverable name and removes an empty stray", async () => {
 	const { person, place, sessions, session } = await task();
-	const stray = await sessions.make({ place, person: person.person, name: LINK.name, task: randomUUID() });
+	const strayTask = randomUUID();
+	const stray = await sessions.make({ place, person: person.person, name: LINK.name, task: strayTask });
 	assert.notEqual(session, stray);
-	assert.deepEqual(new Set(await sessions.strays(place)), new Set([session, stray]));
-	await sessions.named(session);
-	await sessions.remove(stray);
-	assert.deepEqual(await sessions.strays(place), []);
+	const intents = new Set([LINK.task, strayTask]);
+	assert.deepEqual(
+		new Set(await sessions.strays(place, intents)),
+		new Set([
+			{ place, session, task: LINK.task },
+			{ place, session: stray, task: strayTask },
+		]),
+	);
+	await sessions.named(session, LINK.task);
+	await sessions.remove({ place, session: stray, task: strayTask });
+	assert.deepEqual(await sessions.strays(place, intents), []);
 	const row = await server.host.root(async (ctx) => {
 		const workspace = await ctx.get(Workspace, { workspace: session });
 		return until(workspace.info, () => true, ctx);
 	}, context);
-	assert.equal(row.name, LINK.name);
+	assert.equal(row.name, `From another server via ${LINK.name}`);
 	assert.ok(row.present);
 	assert.equal(row.private, false);
 });
@@ -83,14 +91,16 @@ it("T1 V1: fits the longest link and task names without cutting the recovery suf
 	const taskName = "t".repeat(80);
 	const session = await sessions.make({ place, person: person.person, name, taskName, task: LINK.task });
 	const suffix = ` [handed-over: ${LINK.task}]`;
-	const readable = `${name}: ${taskName.slice(0, 200 - suffix.length - name.length - 2)}`;
+	const frame = `From another server via ${name} (caller title: `;
+	const title = taskName.slice(0, 200 - suffix.length - frame.length - '"")'.length);
+	const readable = `${frame}${JSON.stringify(title)})`;
 	const readName = () =>
 		server.host.root(async (ctx) => {
 			const workspace = await ctx.get(Workspace, { workspace: session });
 			return (await until(workspace.info, () => true, ctx)).name;
 		}, context);
 	assert.equal(await readName(), `${readable}${suffix}`);
-	await sessions.named(session);
+	await sessions.named(session, LINK.task);
 	assert.equal(await readName(), readable);
 });
 

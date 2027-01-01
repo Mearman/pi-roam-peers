@@ -106,6 +106,22 @@ export function receiverLane(
 		return (await store()).laneRow(key, ctx);
 	}
 
+	async function linkName(thing: ThingId): Promise<string> {
+		const things = await ctx.get(Things, {});
+		const name = await things.nameOf({ thing }, ctx);
+		if (name === null) throw new Error("The incoming task's link has no name");
+		return name;
+	}
+
+	async function discard(candidate: Parameters<Sessions["remove"]>[0]): Promise<void> {
+		try {
+			await sessions.remove(candidate);
+		} catch (error) {
+			ctx.abortSignal?.throwIfAborted();
+			reportError("mearman.peers: cannot remove a stray task session", error, ctx);
+		}
+	}
+
 	async function make(key: Key, row: Row, task: Started): Promise<void> {
 		if (task.session.phase === "none") {
 			await record(key, { op: "making-session" });
@@ -113,13 +129,10 @@ export function receiverLane(
 		}
 		let session: SessionId;
 		try {
-			const things = await ctx.get(Things, {});
-			const name = await things.nameOf({ thing: key.thing }, ctx);
-			if (name === null) throw new Error("The incoming task's link has no name");
 			session = await sessions.make({
 				place: row.place,
 				person: row.person,
-				name,
+				name: await linkName(key.thing),
 				task: key.task,
 				taskName: task.name,
 			});
@@ -134,7 +147,7 @@ export function receiverLane(
 		await record(key, { op: "session-made", session, conversation });
 		const current = await load(key);
 		if (current?.metadata.kind !== "task" || current.metadata.session.phase !== "made") {
-			await sessions.remove(session);
+			await discard({ place: row.place, session, task: key.task });
 		}
 	}
 
@@ -149,7 +162,6 @@ export function receiverLane(
 
 	async function place(
 		key: Key,
-		row: Row,
 		target: Target,
 		input: Extract<Row["inputs"][number], { phase: "held" | "placing" }>,
 	): Promise<string | undefined> {
@@ -185,7 +197,7 @@ export function receiverLane(
 					...target,
 					input: input.id,
 					text: input.text,
-					from: { link: row.link, task: key.task, name: row.name },
+					from: { link: current.link, task: key.task, name: await linkName(key.thing) },
 				});
 			} catch (error) {
 				ctx.abortSignal?.throwIfAborted();
@@ -285,12 +297,12 @@ export function receiverLane(
 			}
 			const target = sessionTarget(task);
 			if (named !== target.session && (await sessions.missing(target.session)) === undefined) {
-				await sessions.named(target.session);
+				await sessions.named(target.session, key.task);
 				named = target.session;
 			}
 			switch (work.kind) {
 				case "place":
-					knownUnplaced = await place(key, row, target, work.input);
+					knownUnplaced = await place(key, target, work.input);
 					break;
 				case "wait":
 					await wait(key, row, task, target, worker);
@@ -349,9 +361,10 @@ export function receiverLane(
 		async recover(): Promise<void> {
 			const index = await (await store()).laneIndex(ctx);
 			const kept = new Set(index.sessions);
-			for (const place of index.places) {
-				for (const session of await sessions.strays(place)) {
-					if (!kept.has(session)) await sessions.remove(session);
+			for (const [place, intents] of Map.groupBy(index.making, ({ place }) => place)) {
+				const tasks = new Set(intents.map(({ task }) => task));
+				for (const candidate of await sessions.strays(place, tasks)) {
+					if (!kept.has(candidate.session)) await discard(candidate);
 				}
 			}
 			for (const key of index.tasks) wake(key);

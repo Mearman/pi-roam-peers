@@ -147,7 +147,11 @@ export const ReportPage = obj({
 	terms: TermsSchema,
 	reports: arr(ReportSchema),
 });
-export const LaneIndex = obj({ places: arr(WorkspaceId), sessions: arr(str()), tasks: arr(TaskKey) });
+export const LaneIndex = obj({
+	making: arr(obj({ place: WorkspaceId, task: str() })),
+	sessions: arr(str()),
+	tasks: arr(TaskKey),
+});
 /** Terms are taken from the link row read by the deciding transaction. */
 function termsOf(row: IncomingRow, link: NonNullable<IncomingRow["link"]>): Terms {
 	return { limits: row.limits, expiresAt: link.expiresAt, revision: link.revision, versions: [...VERSIONS] };
@@ -567,25 +571,27 @@ export function taskRecords(
 						place: row.place,
 						person: row.link.person,
 						link: row.link.id,
-						name: row.link.claimedName,
 						ended: row.link.ended !== undefined,
 						delivery: task.delivery,
 					};
 				}, ctx),
 			laneIndex: (ctx: Ctx) =>
 				mark.read(async (tx) => {
-					const places = new Set<IncomingRow["place"]>();
+					const places = new Map<ThingId, WorkspaceId>();
+					const making: { place: WorkspaceId; task: string }[] = [];
 					const sessions: string[] = [];
 					const work: TaskAddress[] = [];
-					for await (const row of tx.rows(links, query(linkTable))) places.add(row.place);
+					for await (const row of tx.rows(links, query(linkTable))) places.set(row.thing, row.place);
 					for await (const { thing, task, metadata } of tx.rows(tasks, query(Tasks))) {
 						if (metadata.kind !== "task") continue;
 						if (metadata.session.phase === "made") sessions.push(metadata.session.id);
+						const place = places.get(thing);
+						if (metadata.session.phase === "making" && place !== undefined) making.push({ place, task });
 						// nextWork only needs the task's terminal and cleanup flags to decide whether to start a lane.
 						if (nextWork({ ...metadata, inputs: [], refusedInputs: {} }).kind !== "nothing")
 							work.push({ thing, task });
 					}
-					return { places: [...places], sessions, tasks: work };
+					return { making, sessions, tasks: work };
 				}, ctx),
 			reportPage: async (
 				{ thing, id, after }: { thing: IncomingRow["thing"]; id: string; after?: Static<typeof ReportCursor> },
