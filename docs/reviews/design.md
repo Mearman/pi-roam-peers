@@ -242,3 +242,41 @@ Not upheld by the second reader:
 - Nothing says how the receiver answers a follow-up for a task it holds that has already Failed or Stopped. (T22 now says it)
 - T22 says the caller learns how a task ended from reports alone, but Refused and Lost are ends that no report carries. (T22 now names Failed and Stopped only)
 - The failure table says the other side ends the link, but under two of R2's three triggers the side that went back ends it itself. (the row now says it)
+
+## Round 5
+
+Several findings came from two readers at once: the 30 days that end an unanswered closing were missing from Q6. The check of the fixes found one more rule to settle, which the code also had wrong: what the caller makes of the refusal of a start that was overtaken by its own stop (T18).
+
+Confirmed:
+
+| Read | Weight | Finding | Changed |
+| --- | --- | --- | --- |
+| whole document | minor | Q6 forbids the automatic closure that L8 and L10 require after a caller’s place is removed. | Q6 now names the 30 days of L10 |
+| whole document | major | An allowed delegation chain can wait indefinitely for a task slot it already holds. | T3 (work that has crossed more than one link is refused for good at the limit) |
+| sections 1 to 3 | major | L8 lets a 30-day lapse end the closing and mark tasks Lost, but Q6's list of grounds for recording an end leaves this out and says the caller never gives a link up by itself. | Q6 |
+| sections 1 to 3 | major | L10's "on no list" and "each side keeps for 30 days" do not say whether they also apply to the side whose place still exists, or when the 30 days start. | L10 |
+| sections 1 to 3 | minor | L5 says no request changes anything on the receiver except the link's tasks and what they set off, but confirming and closing change the link itself. | L5 |
+| sections 4 and 5 | major | Q6 says the caller never gives a link up by itself and lists what lets it record an end, but L8 and L10 have the caller stop asking after 30 days and mark the tasks Lost. | Q6, L10 |
+| sections 4 and 5 | major | Q8 gives a necessary condition for a link to move to a higher version but never says that it must move. | Q8 (it moves as soon as it can) |
+| section 6 | major | A follow-up whose confirmation is lost but whose outcome arrives by report is never confirmed, so no later follow-up on that task can ever be sent. | T4 |
+| section 6 | major | T15 delivers news of handed-on work to the agent that asked even when that agent's task has been stopped or is resting, which starts new work that no task state or stop covers. | T15 (for helpers as well) |
+| section 6 | major | Nothing says what the receiver answers or records when a start arrives after the stop for the same task has been recorded. | T18, T22 |
+| section 6 | minor | T5 waits for "the agent" to be told the outcome of handed-on work, although a helper may have handed it on and T15 tells only whoever asked. | T5 |
+| section 6 | minor | T14's last sentence no longer follows the sentence about reports that it refers to. | T14 |
+| section 6 | minor | T19 says "Both numbers" before it has introduced either number. | T19 |
+| sections 7 to 11 | major | R1 does not say that a restored server must not resume its restored task sessions before it has stopped them, so work that already ran can run again. | R1 |
+| sections 7 to 11 | major | V4 keeps a link's task record until an administrator takes the link off the list, but L10 takes a link whose place is removed off every list with no administrator doing so. | V4 |
+| sections 7 to 11 | minor | "No outcome depends on the caller's" clock is false for the caller's own time limits, which end a forming and make tasks Lost. | the row now says what each clock measures |
+| sections 7 to 11 | major | V5 protects codes and keys but not the offer's secret, on which the protection against impersonating the receiver rests. | V5 |
+
+Not upheld by the second reader:
+
+- L6 leaves open whether a start or follow-up submitted during expiry may take effect after an extension. (L6 now says that such a refusal is for good)
+- A receiver can lose the ability to authenticate revocation while L7 still requires it to do so. (L7 now says for how long the key is of use)
+- The design leaves open whether a requester who loses access to a place can still receive a task’s answer. (T15 now says what an asker who lost the place is not told)
+- T14’s delivery deadline omits the later requests needed when reports exceed one page. (T14 now speaks of the first page)
+- A receiver’s answer reaches a caller agent without a defined boundary on how it can direct that agent’s existing permissions.
+- The design leaves admission after a backwards receiver clock correction undefined. (L6 now says that an expiry once met stays met)
+- R2 leaves it unclear whether place administrators receive a server-wide list of links. (R2 now says who gets the list)
+- T19 does not say whether the second, "how many are left" report is sent when the first count is zero or nothing was handed on. (T19 now says when there is a second number)
+- The row "The caller is off for days" says the receiver keeps reports "until the link is removed", which does not match how long T13 and V4 keep them. (the row now refers to V4)
