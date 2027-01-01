@@ -13,6 +13,7 @@ const coded = (code: CoreErrorCode) => (error: unknown) => error instanceof Core
 const offer: Offer = {
 	id: randomBytes(16),
 	secret: randomBytes(32),
+	key: randomBytes(32),
 	addresses: [parseAddress("https://pi.example"), parseAddress("http://127.0.0.1:8080")],
 	receiver: "Workstation",
 	limits: DEFAULT_LIMITS,
@@ -25,6 +26,7 @@ const offer: Offer = {
 const payload = {
 	i: toBase64url(offer.id),
 	s: toBase64url(offer.secret),
+	k: toBase64url(offer.key),
 	a: ["https://pi.example", "http://127.0.0.1:8080"],
 	n: "Workstation",
 	l: { followUps: true, tasksAtOnce: 3, onward: false },
@@ -118,6 +120,11 @@ describe("F2: the offer code", () => {
 		["a padded id", { i: `${toBase64url(randomBytes(16))}==` }],
 		["an id that is no text", { i: 1 }],
 		["a secret that is no text", { s: null }],
+		["no receiver public key", { k: undefined }],
+		["a short receiver public key", { k: toBase64url(randomBytes(31)) }],
+		["a long receiver public key", { k: toBase64url(randomBytes(33)) }],
+		["a padded receiver public key", { k: `${payload.k}=` }],
+		["a receiver public key that is no text", { k: 1 }],
 		["no address", { a: [] }],
 		["nine addresses", { a: Array.from({ length: 9 }, (_, at) => `https://a${at}.example`) }],
 		["a refused address", { a: ["https://pi.example", "http://pi.example"] }],
@@ -198,6 +205,7 @@ describe("F2: the offer code", () => {
 		for (const wrong of [
 			{ id: randomBytes(15) },
 			{ secret: randomBytes(16) },
+			{ key: randomBytes(31) },
 			{ addresses: [] },
 			{ receiver: "" },
 			{ lifeDays: 366 },

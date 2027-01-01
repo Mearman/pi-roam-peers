@@ -22,6 +22,8 @@ export interface Offer {
 	id: Uint8Array;
 	/** 32 random bytes. */
 	secret: Uint8Array;
+	/** The receiver's 32-byte X25519 public key, made for this offer. */
+	key: Uint8Array;
 	/** 1 to 8. */
 	addresses: Address[];
 	/** The receiver's name for itself, as `NameSchema` bounds it. */
@@ -42,6 +44,7 @@ const Payload = compile(
 	obj({
 		i: str(),
 		s: str(),
+		k: str(),
 		a: arr(str(), { minItems: 1, maxItems: MAX_ADDRESSES }),
 		n: NameSchema,
 		l: LimitsSchema,
@@ -56,6 +59,7 @@ export function encodeCode(offer: Offer): string {
 	const payload = {
 		i: toBase64url(offer.id),
 		s: toBase64url(offer.secret),
+		k: toBase64url(offer.key),
 		a: offer.addresses.map((address) => address.origin),
 		n: offer.receiver,
 		l: offer.limits,
@@ -86,6 +90,7 @@ export function decodeCode(text: string): Offer {
 		return {
 			id: fromBase64url(payload.i, 16),
 			secret: fromBase64url(payload.s, 32),
+			key: fromBase64url(payload.k, 32),
 			addresses: payload.a.map(parseAddress),
 			receiver: payload.n,
 			limits: payload.l,
