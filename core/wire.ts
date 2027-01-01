@@ -24,6 +24,7 @@ import {
 	LINK_MAX_INPUTS,
 	LimitsSchema,
 	NameSchema,
+	ONE_LINE_PATTERN,
 	PAGE_MAX_BYTES,
 	REASON_MAX_LENGTH,
 	TEXT_MAX_BYTES,
@@ -165,7 +166,8 @@ const TermsSchema = obj({
 export type Terms = Static<typeof TermsSchema>;
 
 // The words are the receiver's and untrusted (V3).
-const refusal = { ok: lit(false), text: str({ maxLength: REASON_MAX_LENGTH }), terms: TermsSchema } as const;
+const words = str({ maxLength: REASON_MAX_LENGTH, pattern: ONE_LINE_PATTERN });
+const refusal = { ok: lit(false), text: words, terms: TermsSchema } as const;
 const RefusedForNow = obj({ ...refusal, code: oneOf(FOR_NOW), forNow: lit(true) });
 const RefusedForGood = obj({ ...refusal, code: oneOf(FOR_GOOD), forNow: lit(false) });
 

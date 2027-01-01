@@ -253,6 +253,13 @@ describe("refusals", () => {
 		}
 		assert.throws(() => readAnswer("start", { ...refusal("busy", true), text: "x".repeat(201) }), refused);
 	});
+	it("refuses words that reorder or break a line, as in a name", () => {
+		for (const character of ["\n", "\u0000", "\u202e", "\u2028", "\u2066", "\ud800"]) {
+			const text = `a${character}b`;
+			assert.throws(() => readAnswer("start", { ...refusal("busy", true), text }), refused, JSON.stringify(text));
+		}
+		assert.doesNotThrow(() => readAnswer("start", { ...refusal("busy", true), text: "\u{1f469}\u200d\u{1f4bb}" }));
+	});
 	it("R2 says in one way that a link ended because a side went back", () => {
 		assert.throws(() => readAnswer("reports", { ok: true, outcome: "gone-back", terms }), refused);
 		for (const op of OPS) assert.doesNotThrow(() => readAnswer(op, refusal("gone_back", false)));
