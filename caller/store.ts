@@ -4,6 +4,7 @@ import {
 	bool,
 	type Ctx,
 	eq,
+	evolveTable,
 	type FacetHost,
 	int,
 	isChordError,
@@ -22,13 +23,24 @@ import {
 	ThingPlace,
 	type Tx,
 	union,
+	unknown,
 	WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import { Sealed } from "@earendil-works/pi-roam/v1/server/secrets";
-import { OutgoingEnd, OutgoingLink, ReachFailure, Terms, Time } from "../contract.ts";
-import { TermsSchema } from "../core/wire.ts";
+import { Asked, Id, OutgoingEnd, OutgoingLink, OutgoingTask, ReachFailure, Terms, Time } from "../contract.ts";
+import {
+	applyReports,
+	type CallerEvent,
+	type CallerTask,
+	type LinkEnd,
+	nextReports,
+	nextToSend,
+	step,
+} from "../core/caller-task.ts";
+import { readAnswer, type Terms as WireTerms, TermsSchema, VERSIONS } from "../core/wire.ts";
 import { peersPlugin } from "../plugin.ts";
-import { endTasks } from "./tasks.ts";
+import { Actor, recordAsk } from "./act.ts";
+import { ReportCursor, ReportRequest, TaskRequest, Tasks, taskTables, viewTask } from "./tasks.ts";
 
 const forming = { terms: Terms, failure: opt(ReachFailure) } as const;
 const linked = {
@@ -74,15 +86,19 @@ const fields = {
 	run: opt(str()),
 	progress,
 } as const;
-const RecordSchema = obj(fields);
+const RecordSchema = obj({ ...fields, after: opt(ReportCursor) });
 
 /** What is kept for one outgoing thing. */
 export type LinkRecord = Static<typeof RecordSchema>;
 
 const View = obj({ link: OutgoingLink, agentsMayUse: bool() });
 const AtThing = obj({ thing: ThingId });
-const Run = obj({ thing: ThingId, run: str() });
+const runFields = { thing: ThingId, run: str() };
+const Run = obj(runFields);
 type Run = Static<typeof Run>;
+const ReadyTask = obj({ ...runFields, task: Id });
+const Work = obj({ send: arr(TaskRequest), follow: opt(ReportRequest), lastAnswerAt: Time });
+const Reply = union([obj({ failure: ReachFailure }), obj({ answer: unknown(), address: str() })]);
 const Resume = peersPlugin.job("outgoing-resume", {
 	version: 1,
 	args: Run,
@@ -95,21 +111,29 @@ export const OutgoingStore = peersPlugin.local("outgoing-store", {
 	params: {},
 	members: {
 		view: queries(View, { at: AtThing }),
+		taskViews: queries(OutgoingTask, { at: AtThing }),
 		read: method(AtThing, union([RecordSchema, nul()])),
 		write: method(obj({ row: RecordSchema, start: bool() })),
 		markConfirmPending: method(RecordSchema, bool()),
 		endLink: method(obj({ thing: ThingId, end: End, expectedRun: opt(str()) }), bool()),
 		all: method(obj({}), arr(RecordSchema)),
+		ask: method(obj({ thing: ThingId, request: TaskRequest, actor: Actor }), Asked),
+		work: method(Run, union([Work, nul()])),
+		prepareTask: method(ReadyTask, union([TaskRequest, nul()])),
+		taskReply: method(obj({ ...runFields, request: TaskRequest, reply: Reply }), bool()),
+		reportReply: method(obj({ ...runFields, reply: Reply }), bool()),
 	},
 });
 
 class PlaceGone extends Error {}
 
-const Links = peersPlugin.table("outgoing-links", {
+const LinksV1 = peersPlugin.table("outgoing-links", {
 	version: 1,
 	columns: { ...fields, progress: json(progress, { version: 1 }) },
 	key: ["thing"],
 });
+
+const Links = evolveTable(LinksV1, (edit) => edit.add("after", opt(json(ReportCursor, { version: 1 }))));
 
 const NO_CONNECTION = { reason: "no-connection" } as const;
 const REACHABLE = { reason: "reachable" } as const;
@@ -153,6 +177,40 @@ function viewOf(progress: Progress): OutgoingLink {
 	}
 }
 
+type FormedLink = LinkRecord & { progress: Extract<Linked, { step: "formed" }> };
+
+/** Applies link terms and reachability from an authenticated answer (L6). */
+export function answered(progress: Linked, terms: WireTerms, address: string, now: number) {
+	const higher = VERSIONS.find((version) => version > progress.version && terms.versions.includes(version));
+	return {
+		lastAddress: address,
+		lastAnswerAt: now,
+		remoteTerms: terms.revision > progress.remoteTerms.revision ? terms : progress.remoteTerms,
+		version: higher ?? progress.version,
+		failure: undefined,
+	};
+}
+
+/** Correlates the retry of a single ask, also when a stop replaces an input. */
+export function requestKey(request: TaskRequest): string {
+	return request.op === "input" ? `input:${request.input}` : request.op;
+}
+
+function taskEvent(request: TaskRequest, answer: unknown): { event: CallerEvent; terms: WireTerms } {
+	if (request.op === "stop") {
+		const read = readAnswer("stop", answer);
+		const event: CallerEvent = read.ok
+			? { kind: "stop-confirmed", result: read }
+			: { kind: "refused", request, ...read };
+		return { event, terms: read.terms };
+	}
+	const read = readAnswer(request.op, answer);
+	const event: CallerEvent = read.ok
+		? { kind: "confirmed", input: request.op === "start" ? request.task : request.input }
+		: { kind: "refused", request, ...read };
+	return { event, terms: read.terms };
+}
+
 type Closing = Extract<Progress, { step: "closing" }>;
 type Linked = Extract<Progress, { step: "key-stored" | "confirm-pending" | "formed" | "closing" }>;
 
@@ -184,19 +242,28 @@ export function serveOutgoingStore(
 ): void {
 	host.serve(OutgoingStore, (_params, self) => {
 		const table = self.table(Links);
+		const tasks = taskTables(self);
 		const retry = self.job(Resume, {
 			run: async (args, ctx) => {
 				await resume(args, ctx);
 				return {};
 			},
 		});
-		async function endLink(tx: Tx, thing: ThingId, why: End, expectedRun?: string): Promise<boolean> {
+		async function formed(tx: Tx, { thing, run }: Run): Promise<FormedLink | undefined> {
+			const row = await tx.get(table, { thing });
+			if (row?.run !== run || row.progress.step !== "formed") return undefined;
+			return { ...row, progress: row.progress };
+		}
+
+		async function endLink(
+			tx: Tx, thing: ThingId, why: End, expectedRun?: string, applied?: ReadonlyMap<string, CallerTask>,
+		): Promise<boolean> {
 			const row = await tx.get(table, { thing });
 			if (row === undefined || (expectedRun !== undefined && row.run !== expectedRun)) return false;
 			const progress = row.progress;
 			const retained = "forgetAt" in progress && progress.forgetAt !== undefined;
 			let next: Progress;
-			let loseTasks = false;
+			let loss: LinkEnd | undefined;
 			switch (why.kind) {
 				case "close":
 					if (
@@ -213,14 +280,14 @@ export function serveOutgoingStore(
 							confirmed: false,
 							forgetAt: progress.step === "closing" ? progress.forgetAt : undefined,
 						};
-						loseTasks = true;
+						loss = "given-up";
 					} else if (
 						progress.step === "key-stored" ||
 						progress.step === "confirm-pending" ||
 						progress.step === "formed"
 					) {
 						next = closing(progress, why.why);
-						loseTasks = why.why === "restored" || why.why === "gone-back";
+						if (why.why === "restored" || why.why === "gone-back") loss = why.why;
 					} else if (progress.step === "redeeming" || progress.step === "failed") {
 						next = { step: "abandoned", terms: progress.terms };
 					} else {
@@ -260,7 +327,7 @@ export function serveOutgoingStore(
 						confirmed: why.kind === "confirmed",
 						forgetAt: progress.forgetAt,
 					};
-					loseTasks = true;
+					loss = why.kind === "confirmed" ? "closed" : "given-up";
 					break;
 				case "revoked":
 					if (progress.step !== "confirm-pending" && progress.step !== "formed" && progress.step !== "closing")
@@ -270,26 +337,33 @@ export function serveOutgoingStore(
 						step: "revoked",
 						forgetAt: progress.step === "closing" ? progress.forgetAt : undefined,
 					};
-					loseTasks = true;
+					loss = "revoked";
 					break;
 				case "forget":
 					if (!retained) return false;
-					if (progress.step === "closing" && progress.why !== "restored" && progress.why !== "gone-back") {
-						await endTasks(tx, thing);
-					}
+					tasks.forget(tx, thing);
 					tx.delete(table, { thing });
 					return true;
 			}
 			if (
-				loseTasks &&
+				loss !== undefined &&
 				!(progress.step === "closing" && (progress.why === "restored" || progress.why === "gone-back"))
 			) {
-				await endTasks(tx, thing);
+				await tasks.endTasks(tx, thing, loss, Date.now(), applied);
 			}
 			const run = randomUUID();
 			tx.put(table, { ...row, progress: next, run });
 			tx.start(retry, { thing, run }, { key: run });
 			return true;
+		}
+
+		async function endFromReply(tx: Tx, row: FormedLink, reason: LinkEnd, applied?: ReadonlyMap<string, CallerTask>): Promise<void> {
+			const { thing, run, progress } = row;
+			const end: End = reason === "revoked"
+				? { kind: "revoked", answer: linkFields(progress) }
+				: { kind: "close", why: "gone-back" };
+			tx.put(table, row);
+			await endLink(tx, thing, end, run, applied);
 		}
 
 		self.onLive(recover);
@@ -301,6 +375,11 @@ export function serveOutgoingStore(
 					reads: ["progress", "agentsMayUse"],
 				},
 				{ at: ({ thing }) => query(Links).where((row) => eq(row.thing, thing)) },
+			),
+			taskViews: self.queries(
+				tasks.tasks,
+				{ map: viewTask, reads: ["task", "askedAt", "endedAt", "record"] },
+				{ at: ({ thing }) => query(Tasks).where((row) => eq(row.thing, thing)) },
 			),
 			read: (key, ctx) => self.tx(async (tx) => (await tx.get(table, key)) ?? null, ctx),
 			write: ({ row, start }, ctx) =>
@@ -335,6 +414,104 @@ export function serveOutgoingStore(
 				}
 			},
 			endLink: ({ thing, end, expectedRun }, ctx) => self.tx((tx) => endLink(tx, thing, end, expectedRun), ctx),
+			ask: ({ thing, request, actor }, ctx) =>
+				self.tx(async (tx) => {
+					const row = await tx.get(table, { thing });
+					if (row?.progress.step !== "formed" || row.run === undefined) {
+						throw invalid("args", "This link is not in use.");
+					}
+					const result = await recordAsk(tx, tasks, row, request, actor, Date.now());
+					tx.start(retry, { thing, run: row.run }, { key: row.run });
+					return result;
+				}, ctx),
+			work: (key, ctx) =>
+				self.tx(async (tx) => {
+					const link = await formed(tx, key);
+					if (link === undefined) return null;
+					const rows = await tasks.all(tx, key.thing);
+					const send = Array.from(rows.values()).flatMap(({ record }) => nextToSend(record) ?? []);
+					const follow = nextReports(
+						Array.from(rows.values(), ({ record }) => record),
+						link.after,
+						false,
+					);
+					return { send, follow, lastAnswerAt: link.progress.lastAnswerAt };
+				}, ctx),
+			prepareTask: (key, ctx) =>
+				self.tx(async (tx) => {
+					if ((await formed(tx, key)) === undefined) return null;
+					const row = await tasks.read(tx, key.thing, key.task);
+					if (row === undefined) return null;
+					const request = nextToSend(row.record);
+					if (request === undefined) return null;
+					const now = Date.now();
+					const change = step(row.record, { kind: "sent", request }, now);
+					tasks.save(tx, { ...row, attempts: row.attempts + 1 }, change.task, now, row.record);
+					return request;
+				}, ctx),
+			taskReply: ({ thing, run, request, reply }, ctx) =>
+				self.tx(async (tx) => {
+					const link = await formed(tx, { thing, run });
+					if (link === undefined) return false;
+					const row = await tasks.read(tx, thing, request.task);
+					if (row === undefined) throw new Error("A reply arrived for an unrecorded request.");
+					const now = Date.now();
+					const received = "answer" in reply ? taskEvent(request, reply.answer) : undefined;
+					const event = received?.event ?? { kind: "no-answer" };
+					const change = step(row.record, event, now);
+					const fields =
+						"answer" in reply && received !== undefined
+							? answered(link.progress, received.terms, reply.address, now)
+							: { failure: "failure" in reply ? reply.failure : undefined };
+					const updated = { ...link, progress: { ...link.progress, ...fields } };
+					if (change.linkEnd !== undefined) {
+						await endFromReply(tx, updated, change.linkEnd);
+						return false;
+					}
+					tx.put(table, updated);
+					if (row.record !== change.task) tasks.save(tx, row, change.task, now, row.record);
+					tasks.tell(tx, thing, change.tell);
+					const next = nextToSend(change.task);
+					return next !== undefined && requestKey(next) === requestKey(request);
+				}, ctx),
+			reportReply: ({ thing, run, reply }, ctx) =>
+				self.tx(async (tx) => {
+					const link = await formed(tx, { thing, run });
+					if (link === undefined) return false;
+					const now = Date.now();
+					if ("failure" in reply) {
+						tx.put(table, { ...link, progress: { ...link.progress, failure: reply.failure } });
+						return true;
+					}
+					const answer = readAnswer("reports", reply.answer);
+					const rows = await tasks.all(tx, thing);
+					const current = new Map(Array.from(rows, ([id, { record }]) => [id, record]));
+					let change: ReturnType<typeof applyReports>;
+					try {
+						change = applyReports(current, link.after, answer, now);
+					} catch (error) {
+						if (!(error instanceof Error) || error.message !== "Gap in the link's report page") throw error;
+						tx.put(table, { ...link, progress: { ...link.progress, failure: { reason: "bad-answer" } } });
+						return true;
+					}
+					tasks.recordReports(tx, thing, change.reports);
+					tasks.tell(tx, thing, change.tell);
+					const updated = {
+						...link,
+						after: change.after,
+						progress: { ...link.progress, ...answered(link.progress, answer.terms, reply.address, now) },
+					};
+					if (change.linkEnd !== undefined) {
+						await endFromReply(tx, updated, change.linkEnd, change.tasks);
+						return false;
+					}
+					for (const [id, row] of rows) {
+						const task = change.tasks.get(id);
+						if (task !== undefined && task !== row.record) tasks.save(tx, row, task, now, row.record);
+					}
+					tx.put(table, updated);
+					return !answer.ok;
+				}, ctx),
 			all: (_args, ctx) =>
 				self.tx(async (tx) => {
 					const rows: LinkRecord[] = [];

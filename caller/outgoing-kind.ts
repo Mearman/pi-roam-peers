@@ -1,15 +1,12 @@
 // Links to other servers on the server facet. Formation and closing are backed by the caller store.
 
-import { constant, type FacetHost, invalid, type PiRoamPrincipal } from "@earendil-works/pi-roam/v1";
+import { type FacetHost, type PiRoamPrincipal } from "@earendil-works/pi-roam/v1";
 import { ServerRuntime, thingServer } from "@earendil-works/pi-roam/v1/server";
 import { OutgoingKind } from "../contract.ts";
-import { NOT_BUILT } from "../messages.ts";
+import { LINK_MAX_INPUTS } from "../core/limits.ts";
+import { actor, claimedAsker } from "./act.ts";
 import { CallerLinks, readCode } from "./redeem.ts";
 import { OutgoingStore, serveOutgoingStore } from "./store.ts";
-
-const notBuilt = (): never => {
-	throw invalid("args", NOT_BUILT);
-};
 
 /** Registers the outgoing link kind on `host`. */
 export function serveOutgoingKind(host: FacetHost<PiRoamPrincipal>): void {
@@ -21,13 +18,15 @@ export function serveOutgoingKind(host: FacetHost<PiRoamPrincipal>): void {
 	);
 	thingServer(host, OutgoingKind, {
 		deleted: (thing, ctx) => links.remove(thing, ctx),
-		implement: ({ thing, workspace, self }) => {
+		implement: ({ thing, workspace, self, caller, granted }) => {
 			const store = self.get(OutgoingStore, {});
 			const runtime = self.registry(ServerRuntime);
 			const view = self.liveQuery(store.view.at, { thing }, { first: 1 });
+			const tasks = self.liveQuery(store.taskViews.at, { thing }, { first: LINK_MAX_INPUTS });
+			const asker = actor(caller, granted);
 			return {
 				link: () => self.derive([view], ([{ rows }]) => rows[0]?.link ?? { state: "new" }),
-				tasks: () => constant([]),
+				tasks: () => self.derive([tasks], ([{ rows }]) => rows),
 				agentsMayUse: () => self.derive([view], ([{ rows }]) => rows[0]?.agentsMayUse ?? true),
 				readCode: async ({ code }) => readCode(code),
 				redeem: ({ code }, ctx) => links.redeem(thing, workspace, code, runtime.value.machine.hostname, ctx),
@@ -35,9 +34,10 @@ export function serveOutgoingKind(host: FacetHost<PiRoamPrincipal>): void {
 				setAgentsMayUse: ({ allowed }, ctx) => links.setAgentsMayUse(thing, workspace, allowed, ctx),
 				close: (ctx) => links.close(thing, ctx),
 				giveUp: (ctx) => links.giveUp(thing, ctx),
-				start: notBuilt,
-				send: notBuilt,
-				stop: notBuilt,
+				start: (args, ctx) =>
+					links.ask(thing, { ...args, op: "start", asker: claimedAsker(ctx.principal), crossed: 1 }, asker, ctx),
+				send: (args, ctx) => links.ask(thing, { ...args, op: "input" }, asker, ctx),
+				stop: (args, ctx) => links.ask(thing, { ...args, op: "stop" }, asker, ctx),
 			};
 		},
 	});
