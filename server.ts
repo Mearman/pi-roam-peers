@@ -3,14 +3,15 @@
 import { defineFacet } from "@earendil-works/pi-roam/v1";
 import { serveOutgoingKind } from "./caller/outgoing-kind.ts";
 import { serveIncomingKind } from "./receiver/incoming-kind.ts";
+import { serveReceiverRequests } from "./receiver/requests.ts";
 import { serveReceiverRoute } from "./receiver/route.ts";
 import { serveIncomingStore } from "./receiver/store.ts";
 import { serveToolsKind } from "./tools/kind.ts";
 
 export default defineFacet((host) => {
-	serveIncomingStore(host);
+	const ended = serveReceiverRequests(host, serveReceiverRoute(host));
+	serveIncomingStore(host, ended);
 	serveIncomingKind(host);
-	serveReceiverRoute(host);
 	serveOutgoingKind(host);
 	serveToolsKind(host);
 });

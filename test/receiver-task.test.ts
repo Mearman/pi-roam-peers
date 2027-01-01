@@ -133,6 +133,20 @@ describe("receiver task transitions", () => {
 		assert.equal(tick(working, input, busy).answer?.ok, true);
 	});
 
+	it("T3 records no_room for a multi-hop start and follow-up that need a slot", () => {
+		const busy = { ...link, unfinished: 1 };
+		const forwarded = { ...start, crossed: 2 };
+		const refused = tick(undefined, forwarded, busy);
+		assert.equal(refused.answer?.ok === false && refused.answer.code, "no_room");
+		assert.deepEqual(tick(refused.task, forwarded).answer, refused.answer);
+
+		const answered = through(forwarded, making, made, placing, placed, rest);
+		const followUp = tick(answered, input, busy);
+		assert.equal(followUp.answer?.ok === false && followUp.answer.code, "no_room");
+		assert.deepEqual(tick(followUp.task, input).answer, followUp.answer);
+		assert.equal(tick(through(forwarded), input, busy).answer?.ok, true);
+	});
+
 	it("T7, Q3, Q4 replay recorded starts and inputs in every later state and refuse changed content", () => {
 		const states: ReceiverEvent[][] = [
 			[],

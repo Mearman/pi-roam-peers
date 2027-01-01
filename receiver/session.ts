@@ -53,6 +53,8 @@ type Helpers = (session: SessionId, ctx: Context) => readonly SessionId[] | Prom
 type Transcript = NonNullable<ReturnType<typeof sessionTranscript>>;
 
 /** The input's outcome in the lane. Pi's diagnostic text stays in its own server log. */
+export type RestLook = "after-first-look" | "after-session-look";
+
 export type SessionOutcome =
 	| { kind: "answer"; text: string }
 	| { kind: "no-reply" }
@@ -110,6 +112,9 @@ export function taskSessions(
 		/** Lists sessions in `place` whose recovery suffix is still present. */
 		strays: (place: WorkspaceId): Promise<SessionId[]> =>
 			host.root(async (ctx) => {
+				const things = await ctx.get(Things, {});
+				const [status] = await things.archivedOf({ workspaces: [place] }, ctx);
+				if (status === undefined || status.archived) return [];
 				const parent = await ctx.get(Workspace, { workspace: place });
 				const { rows } = await until(parent.children, () => true, ctx);
 				return rows
@@ -161,35 +166,71 @@ export function taskSessions(
 				return wroteSince(reader, since, await helpers(session, ctx), ctx);
 			}, context),
 
+		/** Detects an ended session or a takeover since this dedicated session was made. */
+		takeover: (target: Target): Promise<Takeover | undefined> =>
+			host.root(
+				async (ctx) =>
+					withRow<Takeover | undefined>(target.session, ctx, async (row) => {
+						const current = row();
+						if (current === undefined) return ended(target.session, ctx);
+						const reader = sessionTranscript(await ctx.get(AgentConversation, target));
+						if (await wroteSince(reader, NO_TIME, await helpers(target.session, ctx), ctx)) {
+							return { kind: "taken-over", reason: "written" };
+						}
+						if (rowSummary(current)?.run === "stopped" && !stoppedHere.has(target.session)) {
+							return { kind: "taken-over", reason: "stopped" };
+						}
+						return undefined;
+					}),
+				context,
+			),
+
+		/** Reads whether an archived or removed session is now beyond the lane's control. */
+		missing: (session: SessionId): Promise<Takeover | undefined> => host.root((ctx) => gone(session, ctx), context),
+
 		/** Follows the place's children until the input and its onward work settle or the session is taken over. */
-		rest: (args: Target & { since: EpochMs }, waiting: Context): Promise<SessionOutcome> =>
+		rest: (
+			args: Target & { since: EpochMs },
+			waiting: Context,
+			unchanged: () => Promise<boolean> = async () => true,
+			looked?: (look: RestLook) => Promise<void>,
+		): Promise<SessionOutcome | { kind: "changed" }> =>
 			host.root(async (ctx) => {
 				const { session, conversation, since } = args;
-				return withRow<SessionOutcome>(session, ctx, async (row) => {
+				return withRow<SessionOutcome | { kind: "changed" }>(session, ctx, async (row) => {
 					const control = await ctx.get(SessionControl, { session });
 					const reader = sessionTranscript(await ctx.get(AgentConversation, { session, conversation }));
 					const things = await ctx.get(Things, {});
 					for (;;) {
+						if (!(await unchanged())) return { kind: "changed" };
+						const outstanding = await open(session, ctx);
+						await looked?.("after-first-look");
 						const current = row();
 						if (current === undefined) return ended(session, ctx);
+						const ownHelpers = await helpers(session, ctx);
+						if (await wroteSince(reader, NO_TIME, ownHelpers, ctx)) {
+							return { kind: "taken-over", reason: "written" };
+						}
 						const summary = rowSummary(current);
 						if (summary !== undefined && isResting(summary)) {
-							const ownHelpers = await helpers(session, ctx);
 							const helperRows =
 								ownHelpers.length === 0 ? [] : await things.factsOf({ rows: [...ownHelpers] }, ctx);
 							// Pi can still show the old idle row after `send` commits. The worker's run and queue expose the work before its row report arrives.
 							const first = await control.answer({ conversation, entries: ANSWER_ENTRIES }, ctx);
 							const docs = await workerDocs(reader, ctx);
 							if (first.state === "idle" && workerAtRest(docs, summary)) {
-								if (await wroteSince(reader, since, ownHelpers, ctx))
+								if (await wroteSince(reader, NO_TIME, ownHelpers, ctx))
 									return { kind: "taken-over", reason: "written" };
 								// Pi's Stop report has no author. Only the receiver's own call is known here.
 								if (summary.run === "stopped" && !stoppedHere.has(session))
 									return { kind: "taken-over", reason: "stopped" };
 								if (
 									helperRows.every(({ summary }) => summary !== null && isResting(sessionSummary(summary))) &&
-									(await open(session, ctx)) === 0
+									outstanding === 0
 								) {
+									await looked?.("after-session-look");
+									if (!(await unchanged())) return { kind: "changed" };
+									if ((await open(session, ctx)) !== 0) continue;
 									const last = await control.answer({ conversation, entries: ANSWER_ENTRIES }, ctx);
 									const answer = last.answers.at(-1);
 									if (
@@ -197,7 +238,7 @@ export function taskSessions(
 										last.state === "idle" &&
 										(answer === undefined || answer.at <= summary.answeredAt)
 									) {
-										if (await wroteSince(reader, since, ownHelpers, ctx))
+										if (await wroteSince(reader, NO_TIME, ownHelpers, ctx))
 											return { kind: "taken-over", reason: "written" };
 										if (summary.run === "failed") {
 											reportError("mearman.peers: task session failed", docs.live?.runFailure, ctx);

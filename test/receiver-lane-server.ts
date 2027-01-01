@@ -1,0 +1,208 @@
+// The receiver crash tests run Pi in this process and keep its folder across SIGKILL.
+
+import assert from "node:assert/strict";
+import {
+	type Context,
+	BACKGROUND_CONTEXT as context,
+	type SessionId,
+	ThingId,
+	until,
+	Workspace,
+	withTicks,
+} from "@earendil-works/pi-roam/v1";
+import { ConversationKey, drawnInput } from "@earendil-works/pi-roam/v1/harness";
+import { FileVaultKind } from "@earendil-works/pi-roam/v1/secrets";
+import { makeThing, OneThing, ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
+import { AgentConversation, SessionDefaultsKind } from "@earendil-works/pi-roam/v1/sessions";
+import {
+	ids,
+	owner,
+	person,
+	TEST_MODEL_PROVIDER,
+	testModelProvider,
+	testServer,
+	within,
+} from "@earendil-works/pi-roam/v1/testing";
+import { compile } from "@earendil-works/pi-schema";
+import { IncomingKind } from "../contract.ts";
+import { taskSessions } from "../receiver/session.ts";
+import { IncomingStore } from "../receiver/store.ts";
+
+const plugins = process.argv[2];
+const dataDir = process.argv[3];
+assert.ok(plugins);
+const server = await testServer({ plugins: [plugins, TEST_MODEL_PROVIDER], dataDir }, context);
+const principal = await owner(server, context);
+const place = await server.host.root(async (ctx) => {
+	const things = await ctx.get(Things, {});
+	return things.pi({}, ctx);
+}, context);
+
+function send(value: object): void {
+	assert.ok(process.send);
+	process.send(value);
+}
+
+const isThing = compile(ThingId).check;
+const isConversation = compile(ConversationKey).check;
+const sessions = taskSessions(server.host, () => 0, context);
+const realTime = Date.now;
+
+async function setup(useOtherPerson: boolean, followUps: boolean) {
+	const provider = await testModelProvider(
+		server,
+		{
+			workspace: place,
+			by: principal,
+			script: ["First answer", "Follow-up answer", "Another answer", "A fourth answer"],
+		},
+		context,
+	);
+	const maker = useOtherPerson ? await person(server, { name: "Offer maker", in: [place] }, context) : principal;
+	return server.host.root(async (ctx) => {
+		const defaults = await ctx.get(OneThing, { kind: SessionDefaultsKind.name });
+		const setting = await until(defaults.thing, (value) => value !== "", within("session defaults", ctx));
+		const editor = withTicks(
+			await ctx.get(SessionDefaultsKind.contract, { workspace: place, thing: setting }),
+			"edit",
+		);
+		assert.ok(editor);
+		await editor.setFields({ model: { provider, model: ids.model("faux-1"), thinking: "off" } }, ctx);
+		const vault = await ctx.get(OneThing, { kind: FileVaultKind.name });
+		await until(vault.thing, (value) => value !== "", within("the file vault", ctx));
+
+		const incoming = await ctx.get(IncomingStore, {});
+		const things = await ctx.get(Things, {});
+		const links = [];
+		for (const name of ["First peer", "Second peer"]) {
+			const { thing } = await makeThing(
+				things,
+				IncomingKind,
+				{
+					workspace: place,
+					name,
+					input: { limits: { tasksAtOnce: 3, followUps, onward: false }, lifeDays: 5 },
+					by: { kind: "person", person: principal.person },
+				},
+				ctx,
+			);
+			const { code } = await incoming.publish(
+				{
+					thing,
+					person: maker.person,
+					receiver: "Receiver",
+					origins: [`http://127.0.0.1:${server.port}`],
+				},
+				ctx,
+			);
+			links.push({ thing, code });
+		}
+		return { links, person: maker.person };
+	}, context);
+}
+
+async function transcript(session: SessionId, conversation: ConversationKey, ctx: Context) {
+	return server.host.root(async (call) => {
+		const reader = withTicks(await call.get(AgentConversation, { session, conversation }), "read");
+		assert.ok(reader);
+		const page = await reader.entries({ limit: 100 }, call);
+		return page.items.flatMap((entry) => {
+			assert.ok(entry !== null && typeof entry === "object" && "kind" in entry && typeof entry.kind === "string");
+			const input = drawnInput({ kind: entry.kind, data: "data" in entry ? entry.data : undefined });
+			return input === undefined ? [] : [{ input, model: "model" in entry ? entry.model : null }];
+		});
+	}, ctx);
+}
+
+async function command(value: unknown): Promise<unknown> {
+	assert.ok(value !== null && typeof value === "object" && "op" in value);
+	if (value.op === "setup")
+		return setup("other" in value && value.other === true, !("followUps" in value) || value.followUps === true);
+	if (value.op === "clock") {
+		assert.ok("advance" in value && typeof value.advance === "number");
+		const advance = value.advance;
+		Date.now = () => realTime() + advance;
+		return null;
+	}
+	if (value.op === "strays") return sessions.strays(place);
+	assert.ok("thing" in value && isThing(value.thing) && "task" in value && typeof value.task === "string");
+	const key = { thing: value.thing, task: value.task };
+	if (value.op === "revoke-person") {
+		assert.ok("person" in value && typeof value.person === "string");
+		const member = ids.person(value.person);
+		await server.host.root(async (ctx) => {
+			const share = withTicks(await ctx.get(Workspace, { workspace: place }), "share");
+			assert.ok(share);
+			await share.unsetRole({ party: { kind: "person", person: member } }, ctx);
+		}, context);
+		return null;
+	}
+	const row = await server.host.root(async (ctx) => (await ctx.get(IncomingStore, {})).laneRow(key, ctx), context);
+	if (value.op === "task-state") return row?.metadata ?? null;
+	assert.ok(row?.metadata.kind === "task" && row.metadata.session.phase === "made");
+	const { id, conversation } = row.metadata.session;
+	assert.ok(isConversation(conversation));
+	const session = ids.session(id);
+	if (value.op === "inspect") {
+		const name = await server.host.root(async (ctx) => {
+			const workspace = await ctx.get(Workspace, { workspace: session });
+			return (await until(workspace.info, () => true, ctx)).name;
+		}, context);
+		return { session, name, inputs: await transcript(session, conversation, context) };
+	}
+	if (value.op === "delivery") {
+		assert.ok("input" in value && typeof value.input === "string");
+		const input = value.input;
+		return server.host.root(async (ctx) => {
+			const store = await ctx.get(IncomingStore, {});
+			const wanted = { ...key, input, delivery: "test-notice" };
+			const held = await store.take(wanted, ctx);
+			if (held) await store.releaseDelivery(wanted, ctx);
+			return held;
+		}, context);
+	}
+	await server.host.root(
+		async (ctx) => {
+			if (value.op === "remove") {
+				const parent = withTicks(await ctx.get(Workspace, { workspace: place }), "move");
+				assert.ok(parent);
+				await parent.removeWorkspace({ workspace: session }, ctx);
+			} else {
+				assert.equal(value.op, "write");
+				const control = withTicks(await ctx.get(AgentConversation, { session, conversation }), "send");
+				assert.ok(control);
+				await control.submit({ parts: ["Local takeover"], whenBusy: "followUp", requestId: "local-input" }, ctx);
+			}
+		},
+		context,
+		{ principal },
+	);
+	return null;
+}
+
+const runtime = (await server.host.registry(ServerRuntime, context)).value;
+const runner = await runtime.runner(context);
+assert.ok(runner);
+process.on("peers-test-crash", () => {
+	// Pi forks each worker in its own process group. Only terminate the children of this fixture's runner.
+	for (const pid of runner.pids()) {
+		try {
+			process.kill(pid, "SIGKILL");
+		} catch (error) {
+			if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) throw error;
+		}
+	}
+	process.kill(process.pid, "SIGKILL");
+});
+
+process.on("message", (value: unknown) => {
+	if (value === "close") {
+		void server.close(context).then(() => process.disconnect());
+	} else if (value !== null && typeof value === "object" && "id" in value) {
+		void command(value).then(
+			(result) => send({ id: value.id, result }),
+			(error: unknown) => send({ id: value.id, error: error instanceof Error ? error.stack : String(error) }),
+		);
+	}
+});
+send({ port: server.port, dataDir: server.dataDir });

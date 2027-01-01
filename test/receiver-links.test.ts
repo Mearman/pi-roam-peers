@@ -181,7 +181,7 @@ it("L2 L4 F1 F6 F7: offers configured terms, waits without recording work, and c
 		await assert.rejects(secrets.get({ thing: local.thing, token: waitingOffer.privateKey }, ctx));
 	});
 	const answer = await request(remote, { op: "reports", wait: 0 });
-	assert.equal(!answer.ok && answer.code, "unavailable");
+	assert.deepEqual(answer.ok && "reports" in answer && answer.reports, []);
 });
 
 it("F2 Q5 Q7: unsuccessful proofs and all stranger cases have the same response", async () => {
@@ -360,7 +360,7 @@ it("F5 F6 L6: retries past offer expiry, ends unconfirmed links, and latches the
 	const stillExpired = await request(link, start);
 	assert.equal(!stillExpired.ok && stillExpired.code, "expired");
 	const reports = await request(link, { op: "reports", wait: 0 });
-	assert.equal(!reports.ok && reports.code, "unavailable");
+	assert.deepEqual(reports.ok && "reports" in reports && reports.reports, []);
 });
 
 it("F7 Q7: includes the longest prefix that fits and reports omitted addresses", () => {

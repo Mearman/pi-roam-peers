@@ -29,6 +29,7 @@ import {
 	str,
 	ThingId,
 	type Tx,
+	unknown as Unknown,
 	union,
 	until,
 	WorkspaceId,
@@ -40,10 +41,11 @@ import { IncomingEnd, IncomingLink, LifeDays, Limits } from "../contract.ts";
 import { fromBase64url, randomBytes, toBase64url } from "../core/bytes.ts";
 import { CoreError } from "../core/error.ts";
 import { answerRedemption, readRedemption, sameRedemption } from "../core/pairing.ts";
-import { VERSION, VERSIONS } from "../core/wire.ts";
+import { TaskRequestSchema, VERSION, VERSIONS } from "../core/wire.ts";
 import { peersPlugin } from "../plugin.ts";
 import { CONFIRM_LIFETIME_MS, makeOffer, redemptionOffer } from "./offer.ts";
-import { stopTasks } from "./tasks.ts";
+import { LaneEvent, LaneRow, TaskKey, TaskKeyFields } from "./task-records.ts";
+import { Access, DeliveryKey, LaneIndex, ReportCursor, ReportPage, taskRecords } from "./tasks.ts";
 
 const SealedFields = { v: lit(VERSION), salt: str(), box: str() };
 const Sealed = obj(SealedFields);
@@ -92,7 +94,7 @@ const Row = obj({ ...Columns, ...Settings, offer: opt(Offer), link: opt(Link) })
 export type IncomingRow = Static<typeof Row>;
 type Row = IncomingRow;
 type Link = Static<typeof Link>;
-const Links = peersPlugin.table("incoming-links", {
+export const Links = peersPlugin.table("incoming-links", {
 	version: 1,
 	columns: {
 		...Columns,
@@ -138,6 +140,14 @@ export const IncomingStore = peersPlugin.local("incoming-store", {
 			obj({ ...ThingField, id: str(), op: Ops, goneBack: bool(), taskHandler: opt(bool()) }),
 			nullable(Checked),
 		),
+		taskRequest: method(obj({ ...ThingField, id: str(), request: TaskRequestSchema, access: Access }), Unknown()),
+		taskEvent: method(obj({ ...TaskKeyFields, event: LaneEvent, generation: opt(int()) }), bool()),
+		laneRow: method(TaskKey, nullable(LaneRow)),
+		laneIndex: method(undefined, LaneIndex),
+		reportPage: method(obj({ ...ThingField, id: str(), after: opt(ReportCursor) }), nullable(ReportPage)),
+		take: method(DeliveryKey, bool()),
+		releaseDelivery: method(DeliveryKey),
+		firstTaskAt: method(undefined, nullable(int())),
 		recover: method(),
 		sweep: method(),
 	},
@@ -184,9 +194,13 @@ function supported(link: Link): boolean {
 	return VERSIONS.some((version) => version === (link.version ?? 1));
 }
 
-export function serveIncomingStore(host: FacetHost<PiRoamPrincipal>): void {
+export function serveIncomingStore(
+	host: FacetHost<PiRoamPrincipal>,
+	linkEnded: (thing: Row["thing"]) => void = () => {},
+): void {
 	host.serve(IncomingStore, (_params, self) => {
 		const links = self.table(Links);
+		const tasks = taskRecords(self, links, linkEnded, endLink);
 		let recovered: Promise<void> | undefined;
 
 		async function endLink(
@@ -198,7 +212,7 @@ export function serveIncomingStore(host: FacetHost<PiRoamPrincipal>): void {
 			const row = await tx.get(links, { thing });
 			const link = row?.link;
 			if (row === undefined || link === undefined || link.ended !== undefined) return row;
-			await stopTasks(tx, thing);
+			await tasks.stopTasks(tx, thing);
 			const next = { ...withoutOffer(row), link: { ...link, pending: undefined, ended: why, closedByCaller } };
 			tx.put(links, next);
 			return next;
@@ -231,6 +245,7 @@ export function serveIncomingStore(host: FacetHost<PiRoamPrincipal>): void {
 								? await self.tx((tx) => endLink(tx, row.thing, "version"), ctx)
 								: row;
 						if (current === undefined) continue;
+						if (current !== row && current.link?.ended !== undefined) linkEnded(row.thing);
 						const secrets = await ctx.get(Secrets, {});
 						const tokens = [
 							...(current.offer === undefined ? [] : [current.offer.secret, current.offer.privateKey]),
@@ -252,6 +267,7 @@ export function serveIncomingStore(host: FacetHost<PiRoamPrincipal>): void {
 		};
 
 		return {
+			...tasks.methods,
 			links: self.queries(
 				links,
 				{ map: shown, reads: ["offer", "link", "limits", "lifeDays"] },
@@ -278,6 +294,7 @@ export function serveIncomingStore(host: FacetHost<PiRoamPrincipal>): void {
 				}, ctx);
 				const link = row?.link;
 				if (link === undefined || link.sealedKey !== undefined) return null;
+				linkEnded(thing);
 				// Pi retires the thing's vault tokens after its deleted hook completes.
 				const secrets = await ctx.get(Secrets, {});
 				const sealedKey = await withSecret(
@@ -306,6 +323,7 @@ export function serveIncomingStore(host: FacetHost<PiRoamPrincipal>): void {
 					else await endLink(tx, thing, why);
 					return row;
 				}, ctx);
+				if (previous?.link !== undefined) linkEnded(thing);
 				if (previous?.offer !== undefined) await retire(await ctx.get(Secrets, {}), previous, ctx);
 				return null;
 			},
@@ -570,6 +588,7 @@ export function serveIncomingStore(host: FacetHost<PiRoamPrincipal>): void {
 					return { decision, row: next } as const;
 				}, ctx);
 				if (result === null) return null;
+				if (result.row.link?.ended !== undefined) linkEnded(thing);
 				if (result.retire !== undefined) await retire(await ctx.get(Secrets, {}), result.retire, ctx);
 				return { decision: result.decision, row: result.row };
 			},
@@ -587,13 +606,16 @@ export function serveIncomingStore(host: FacetHost<PiRoamPrincipal>): void {
 							)
 						).items[0];
 						if (row !== undefined) {
-							if (row.link?.sealedKey !== undefined) tx.delete(links, { thing: row.thing });
-							else if (row.link === undefined) tx.put(links, withoutOffer(row));
+							if (row.link?.sealedKey !== undefined) {
+								tx.delete(links, { thing: row.thing });
+								tasks.remove(tx, row.thing);
+							} else if (row.link === undefined) tx.put(links, withoutOffer(row));
 							else await endLink(tx, row.thing, "unconfirmed");
 						}
 						return row;
 					}, ctx);
 					if (expired === undefined) return null;
+					if (expired.link !== undefined) linkEnded(expired.thing);
 					await retire(await ctx.get(Secrets, {}), expired, ctx);
 				}
 			},

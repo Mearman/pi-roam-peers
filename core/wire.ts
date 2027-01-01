@@ -46,6 +46,7 @@ export const UNSUPPORTED_VERSION = { versions: [...VERSIONS] };
 /** For each refusal, whether it is for now, so that the same request may be taken later, and whether the receiver records it against the id of the start or input it refuses (T7). */
 const REFUSALS = {
 	busy: { forNow: true, recorded: false },
+	no_room: { forNow: false, recorded: true },
 	unavailable: { forNow: true, recorded: false },
 	/** A request other than `confirm` and `close` over a link that is not confirmed yet (F6). */
 	waiting: { forNow: true, recorded: false },
@@ -76,7 +77,7 @@ type CodesWith<Field extends "forNow" | "recorded", Value extends boolean> = {
 const CODES = Object.keys(REFUSALS) as RefusalCode[];
 const FOR_NOW = CODES.filter((code): code is CodesWith<"forNow", true> => REFUSALS[code].forNow);
 const FOR_GOOD = CODES.filter((code): code is CodesWith<"forNow", false> => !REFUSALS[code].forNow);
-const RECORDED = CODES.filter((code): code is CodesWith<"recorded", true> => REFUSALS[code].recorded);
+export const RECORDED = CODES.filter((code): code is CodesWith<"recorded", true> => REFUSALS[code].recorded);
 
 /** Whether a refusal with `code` is for now: the same request may be taken later. */
 export function isForNow(code: RefusalCode): boolean {
@@ -91,8 +92,7 @@ export function isRecorded(code: RefusalCode): boolean {
 const CountSchema = int({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER });
 const ordinal = () => int({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER });
 
-const RequestSchema = union([
-	obj({ op: lit("confirm") }),
+export const TaskRequestSchema = union([
 	obj({
 		op: lit("start"),
 		/** Also the id of the task's first input, which is `text`. */
@@ -107,6 +107,11 @@ const RequestSchema = union([
 	}),
 	obj({ op: lit("input"), task: IdSchema, input: IdSchema, text: TextSchema }),
 	obj({ op: lit("stop"), task: IdSchema }),
+]);
+
+const RequestSchema = union([
+	obj({ op: lit("confirm") }),
+	TaskRequestSchema,
 	obj({
 		op: lit("reports"),
 		/** The last report the caller holds, absent while it holds none. */
@@ -130,7 +135,7 @@ const left = {
 	handedOn: CountSchema,
 } as const;
 
-const ReportSchema = union([
+export const ReportSchema = union([
 	obj({ kind: lit("accepted"), ...head }),
 	// Two shapes of one kind, so that an answer and silence cannot both be said. A task's first input has the task's id.
 	union([
