@@ -1,3 +1,4 @@
+import { dependencies } from "../test/plugin-dependencies.ts";
 // Real Pi Roam servers for the end to end tests: each is the installed `pi-roam` command on a folder and a port of its own, with this plugin installed, and an environment that holds nothing of the person's.
 
 import { execFile } from "node:child_process";
@@ -155,7 +156,7 @@ export async function startServer({ name, model }: { name: string; model: Server
 			filter: (path) => !["node_modules", ".git"].includes(basename(path)),
 		});
 		// The plugin's own dependencies, which Pi takes from beside its source and does not install for a folder; copied from this checkout, so that no test asks a registry.
-		for (const dependency of await dependencies()) {
+		for (const dependency of await dependencies(REPOSITORY)) {
 			await cp(join(REPOSITORY, dependency), join(source, dependency), { recursive: true });
 		}
 		const port = await freePort();
@@ -213,19 +214,6 @@ export async function startServer({ name, model }: { name: string; model: Server
 		});
 		throw cause;
 	}
-}
-
-/** The folders, relative to the repository, of the packages `npm install --omit=dev` puts there. */
-async function dependencies(): Promise<readonly string[]> {
-	const lock: unknown = JSON.parse(await readFile(join(REPOSITORY, "package-lock.json"), "utf8"));
-	if (typeof lock !== "object" || lock === null || !("packages" in lock) || typeof lock.packages !== "object") {
-		throw new Error("no packages in package-lock.json");
-	}
-	return Object.entries(lock.packages ?? {}).flatMap(([path, entry]: [string, unknown]) =>
-		path === "" || (typeof entry === "object" && entry !== null && "dev" in entry && entry.dev === true)
-			? []
-			: [path],
-	);
 }
 
 function listedPlugins(json: string): readonly ListedPlugin[] {
