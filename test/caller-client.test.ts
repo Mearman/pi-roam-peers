@@ -67,3 +67,30 @@ it("Q7 and Q9: aborts a stalled body at the deadline and cuts off an oversized b
 		assert.equal(result.kind, "unreachable");
 	}
 });
+
+it("Q2 and Q8: prefers the last authenticated address and treats an unsealed version list as a hint", async (t) => {
+	let visits = 0;
+	const hint = await serve(t, (_req, res) => {
+		visits++;
+		res.end(JSON.stringify({ versions: [9, 2] }));
+	});
+	const live = await serve(t, async (req, res) => {
+		const chunks: Uint8Array[] = [];
+		for await (const chunk of req) chunks.push(chunk);
+		const envelope: unknown = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+		const { salt } = openRequest(key, envelope);
+		res.end(JSON.stringify(sealAnswer(key, link, salt, { ok: true, closed: true, terms })));
+	});
+	const deadline = Date.now() + 3000;
+	assert.deepEqual(await send({ key, link, addresses: [hint], version: 1 }, { op: "close" }, { deadline }), {
+		kind: "unreachable",
+		failure: { reason: "other-version", versions: [9, 2] },
+	});
+	const result = await send(
+		{ key, link, addresses: [hint, live], lastAddress: live, version: 1 },
+		{ op: "close" },
+		{ deadline },
+	);
+	assert.equal(result.kind, "answer");
+	assert.equal(visits, 1);
+});
