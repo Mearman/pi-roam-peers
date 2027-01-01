@@ -8,7 +8,9 @@ Commit: `a527020595e2aeb8ce6b600adb25903b5855fa74`. Model: claude-opus-5-5 (high
 
 At that commit main did not compile (`inputNoticeId` exported twice in `core/caller-task.ts`). https://github.com/Mearman/pi-roam-peers/pull/93 removed the duplicate. The cause was two pull requests merged green on bases that had since moved; the merge gate now refuses a head that its base has moved past.
 
-Restore detection (R1 and R2, https://github.com/Mearman/pi-roam-peers/issues/35) had no code at that commit, so a revoked link could work again after a store restore (L7). That is built in https://github.com/Mearman/pi-roam-peers/pull/83, not repeated below.
+Restore detection (R1 and R2, https://github.com/Mearman/pi-roam-peers/issues/35) had no code at that commit, so a revoked link could work again after a store restore (L7). Detecting a restore is that issue's work, so it is not repeated below.
+
+The Breaks column names requirement ids from [the design](../design.md).
 
 | Id | Severity | Finding | Breaks | Tracked in |
 | --- | --- | --- | --- | --- |
@@ -24,7 +26,7 @@ Restore detection (R1 and R2, https://github.com/Mearman/pi-roam-peers/issues/35
 | S10 | low | The marked block's closing tag can be imitated with format or fullwidth characters | V3 | https://github.com/Mearman/pi-roam-peers/issues/98 |
 | S11 | low | A replayed old `reports` request supersedes the live poll and moves "last asked" | Q3 | https://github.com/Mearman/pi-roam-peers/issues/97 |
 
-S4: the duplicate export is fixed (https://github.com/Mearman/pi-roam-peers/pull/93) and the merge tooling used for this repository refuses a head its base has moved past. A ruleset on the default branch requiring the `ci-ok` check on an up-to-date head is a repository setting, which the owner applies; the README's install line names a released version rather than the default branch, as part of https://github.com/Mearman/pi-roam-peers/issues/37.
+S4: the duplicate export is fixed (https://github.com/Mearman/pi-roam-peers/pull/93) and the merge tooling used for this repository refuses a head its base has moved past. A ruleset on the default branch requiring the `ci-ok` check on an up-to-date head is a repository setting, which the owner applies; making the README's install line name a released version, so a server never installs whatever is on the default branch, is part of https://github.com/Mearman/pi-roam-peers/issues/37.
 
 ### Checked and sound
 
