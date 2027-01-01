@@ -21,7 +21,7 @@ import {
 	Things,
 } from "@earendil-works/pi-roam/v1/server";
 import { Secrets } from "@earendil-works/pi-roam/v1/server/secrets";
-import { ids, owner, type TestServer, testServer, within } from "@earendil-works/pi-roam/v1/testing";
+import { ids, owner, type TestServer, testServer, thingsStore, within } from "@earendil-works/pi-roam/v1/testing";
 import { IncomingKind } from "../contract.ts";
 import { randomBytes, toBase64url } from "../core/bytes.ts";
 import { decodeCode } from "../core/code.ts";
@@ -488,9 +488,7 @@ it("L7 L10: a removed thing leaves an authenticated refusal for 30 days", async 
 	const local = await makeLink();
 	const remote = await redeem(local);
 	await request(remote, { op: "confirm" });
-	await onServer(async (ctx) => {
-		await (await ctx.get(Things, {})).remove({ workspace: local.workspace, thing: local.thing }, ctx);
-	});
+	await onServer(async (ctx) => (await ctx.get(Things, {})).remove({ thing: local.thing }, ctx));
 	await waitForRetention(remote.link);
 	const retained = await inspectLink(remote.link);
 	assert.equal(retained?.link?.ended, "revoked");
@@ -529,7 +527,7 @@ it("L10: removing a place revokes its formed links and withdraws unused offers",
 	await request(formed, { op: "confirm" });
 	const unused = await offer(await makeLink(workspace));
 	const unusedRedemption = beginRedemption(decodeCode(unused.code), randomBytes, CALLER);
-	await onServer(async (ctx) => (await ctx.get(Things, {})).removeWorkspace({ parent, workspace }, ctx));
+	await (await thingsStore(server.host, context)).removeWorkspace({ parent, workspace }, context);
 	await waitForRetention(formed.link);
 	const answer = await request(formed, { op: "confirm" });
 	assert.equal(!answer.ok && answer.code, "revoked");
@@ -539,16 +537,10 @@ it("L10: removing a place revokes its formed links and withdraws unused offers",
 it("L3: taking away the offerer's right to make sessions refuses new work without ending the link", async () => {
 	const { workspace } = await makePlace();
 	const source = { kind: "plugin", plugin: ids.plugin("test.maker") } as const;
-	const person = await onServer(async (ctx) =>
-		(await ctx.get(Things, {})).createPerson({ name: "Offerer", madeBy: source }, ctx),
-	);
+	const things = await thingsStore(server.host, context);
+	const person = await things.createPerson({ name: "Offerer", madeBy: source }, context);
 	const role = (role: "admin" | "none") =>
-		onServer(async (ctx) =>
-			(await ctx.get(Things, {})).setRole(
-				{ workspace, party: { kind: "person", person }, role, source, by: source },
-				ctx,
-			),
-		);
+		things.setRole({ workspace, party: { kind: "person", person }, role, source, by: source }, context);
 	await role("admin");
 	const remote = await redeem(await makeLink(workspace, { kind: "person", person, name: "Offerer" }));
 	await request(remote, { op: "confirm" });
