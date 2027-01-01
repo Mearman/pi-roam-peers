@@ -169,6 +169,10 @@ function refuse(task: CallerTask, event: Extract<CallerEvent, { kind: "refused" 
 	if (code === "unknown_task" && task.confirmed) {
 		return { ...unchanged(task), linkEnd: "gone-back" };
 	}
+	// The receiver can refuse a start as ended only if it recorded a stop before the start arrived.
+	if (request.op === "start" && code === "ended" && task.stop === undefined) {
+		return { ...unchanged(task), linkEnd: "gone-back" };
+	}
 	if (forNow) return unchanged(task);
 	if (request.op === "stop") {
 		if (task.stop?.phase !== "waiting") return unchanged(task);
@@ -220,6 +224,9 @@ function applyReport(task: CallerTask, report: Report, now: number): Change {
 		}
 		case "failed":
 		case "stopped": {
+			if (report.kind === "stopped" && report.by === "caller" && task.stop === undefined) {
+				return { ...unchanged(task), linkEnd: "gone-back" };
+			}
 			const cutShort = new Set(report.cutShort);
 			const known = new Set(task.inputs.map((input) => input.id));
 			if (report.cutShort.some((id) => !known.has(id)) || report.dropped.some((id) => !known.has(id))) {
