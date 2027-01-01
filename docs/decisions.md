@@ -60,6 +60,10 @@ Pi checks a session maker's rights when a session is made. Making the session in
 
 After a restore the two sides remember different things, and nothing in the restored records tells a link revoked since from a live one, or an input that ran since from one that did not. Merging the two histories needs a rule for each kind of record and still leaves cases open. Forming a link again takes one code. Reopen if people restore often enough for that to matter.
 
+### A restore is noticed by a count, not by a mark that stays the same
+
+A random mark kept both in the store and beside it only shows that the file is gone. An older copy of the same store holds the same mark, so putting it back while the file stays would go unnoticed, and work done since would run again. A count raised by every transaction, with the file always brought up to it before anything leaves the server, shows any copy that is behind. It costs at most one small file write per transaction, and writes that come together are joined.
+
 ### A person who writes in a task's session takes it over
 
 Otherwise the agent's next answer to the caller could repeat what that person wrote, and nobody could say which answer belongs to whom. Allowing or refusing a step the agent asks about is not writing. The caller can start a new task.
