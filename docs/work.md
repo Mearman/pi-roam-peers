@@ -94,9 +94,9 @@ verify: server tests against a scripted receiver that loses, alters, delays and 
 
 ### W13 Limits, expiry and every end of a link
 depends: W11 W12
-implements: L3 L4 L5 L6 L7 L8 L10
+implements: L4 L5 L6 L7 L8 L10
 care: deep
-verify: server tests per end: revoke, close while unreachable, expiry, the person losing the place, the place or thing removed
+verify: server tests per end: revoke, close while unreachable, expiry, the place or thing removed
 One function per side through which a link ends.
 
 ### W14 Two servers form and end a link
@@ -118,8 +118,8 @@ verify: tests on Pi's test server with a scripted model: answer, error, silence,
 depends: W7 W11 W15
 implements: T3 T4 T7 T8 T12 T18 T19 T22 L3 L5 V3
 care: deep
-verify: server tests with a stop of the process forced between every two recorded steps
-`receiver/store.ts` (tasks, inputs, reports), `receiver/lane.ts`, the `start`, `input`, `stop` and `reports` requests. It checks the link's state, limits and expiry as W11 records them, and the offering person's right to start sessions there (L3). What changes them is W13's.
+verify: server tests with a stop of the process forced between every two recorded steps, and with the offering person losing the place
+`receiver/store.ts` (tasks, inputs, reports), `receiver/lane.ts`, the `start`, `input`, `stop` and `reports` requests. It checks the link's state, limits and expiry as W11 records them, and with every start and follow-up the offering person's right to start sessions there (L3). What changes them is W13's.
 
 ### W17 The caller sends and follows
 depends: W8 W12
