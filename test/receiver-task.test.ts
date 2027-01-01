@@ -322,6 +322,29 @@ describe("receiver task transitions", () => {
 		);
 	});
 
+	it("T18 stops while a session is being made and ignores a late session-made event", () => {
+		const creating = through(start, making);
+		const result = tick(creating, stop);
+		assert.deepEqual(result.reports, [
+			{
+				kind: "stopped",
+				number: 1,
+				id: id(101),
+				at: now,
+				task: taskId,
+				by: "caller",
+				cutShort: [],
+				dropped: [taskId],
+				handedOn: 0,
+			},
+		]);
+		assert.deepEqual(result.next, { kind: "nothing" });
+		const late = tick(result.task, made);
+		assert.strictEqual(late.task, result.task);
+		assert.deepEqual(late.reports, []);
+		assert.deepEqual(late.next, { kind: "nothing" });
+	});
+
 	it("T21 leaves the session and its helpers running after writing, and stops all work for other takeovers", () => {
 		const working = through(start, input, making, made, placing, placed, handedOn);
 		const writing = tick(working, written);
@@ -378,5 +401,41 @@ describe("receiver task transitions", () => {
 		const refusedStop = tick(refused.task, stop);
 		assert.deepEqual(refusedStop.answer, { ok: true, outcome: "refused", reason: "expired", terms: link.terms });
 		assert.strictEqual(refusedStop.task, refused.task);
+	});
+
+	it("T21 and T22 preserve a recorded end when writing takes over the session", () => {
+		const working = through(start, making, made, placing, placed, handedOn);
+		const stopping = tick(working, stop);
+		const taken = tick(stopping.task, written);
+		assert.deepEqual(taken.reports, [
+			{
+				kind: "stopped",
+				number: 1,
+				id: id(101),
+				at: now,
+				task: taskId,
+				by: "caller",
+				cutShort: [taskId],
+				dropped: [],
+				handedOn: 2,
+			},
+		]);
+		assert.deepEqual(taken.next, { kind: "stop-session", scope: "handed-on" });
+		const failing = tick(working, { ...rest, outcome: { kind: "error", reason: "error" } });
+		const takenAfterFailure = tick(failing.task, written);
+		assert.deepEqual(takenAfterFailure.reports, [
+			{
+				kind: "failed",
+				number: 1,
+				id: id(101),
+				at: now,
+				task: taskId,
+				reason: "error",
+				cutShort: [taskId],
+				dropped: [],
+				handedOn: 2,
+			},
+		]);
+		assert.deepEqual(takenAfterFailure.next, { kind: "stop-session", scope: "handed-on" });
 	});
 });

@@ -354,7 +354,12 @@ function sessionStep(task: StartedTask, event: Exclude<ReceiverEvent, TaskReques
 		if (terminal(task)) return { task: task.stopHandedOn ? { ...task, stopHandedOn: undefined } : task };
 		return task.ending ? finish(task, task.ending, event.unplaced) : { task };
 	}
-	if (terminal(task) || task.ending?.kind === "failed") return { task };
+	if (terminal(task)) return { task };
+	if (event.op === "taken-over" && event.cause === "written") {
+		const ending = task.ending ?? { kind: "stopped", by: "receiver" };
+		return finish({ ...task, stopHandedOn: true }, ending, event.unplaced);
+	}
+	if (task.ending?.kind === "failed") return { task };
 	const item = nextInput(task);
 	switch (event.op) {
 		case "making-session":
@@ -384,8 +389,7 @@ function sessionStep(task: StartedTask, event: Exclude<ReceiverEvent, TaskReques
 		case "failed":
 			return endAfterCleanup(task, { kind: "failed", reason: event.reason });
 		case "taken-over":
-			if (event.cause !== "written") return askStop(task, "receiver");
-			return finish({ ...task, stopHandedOn: true }, { kind: "stopped", by: "receiver" }, event.unplaced);
+			return askStop(task, "receiver");
 		case "ended":
 			return askStop(task, "receiver");
 	}
