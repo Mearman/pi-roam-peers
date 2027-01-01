@@ -20,9 +20,9 @@ A task runs with the tools, files, credentials and instructions the project give
 ## Form a link
 
 1. Set up the receiver's address first. Use the [tailnet guide](tailnet.md) or the [local network guide](local-network.md) and check it from the caller's machine.
-2. On the receiving project, open **More to make** and choose **New Link from a peer**. Name the link and set **Follow-ups**, **Tasks at once**, **Onward delegation** and **Link life in days**. The defaults allow follow-ups and three tasks at once, leave onward delegation off, and allow 30 days from forming.
+2. On the receiving project, open **More to make**, choose **New thing…**, then choose **Link from a peer**. Name the link and set **Follow-ups**, **Tasks at once**, **Onward delegation** and **Link life in days**. The defaults allow follow-ups and three tasks at once, leave onward delegation off, and allow 30 days from forming.
 3. Open the new link's **Settings** and select **Make offer**. Select **Copy code** and give the code to the calling project's administrator through a route you already trust. The code can be used once, expires after ten minutes and can only be seen when made. To cancel an unused offer, select **Withdraw offer**.
-4. On the calling project, open **More to make** and choose **New Linked Pi**. Name it and open its **Settings**. Enter the code in **Paste offer code** and select **Read offer code**. Review **Receiver addresses**, the receiver's claimed name, the limits and the lifetime before selecting **Form link**.
+4. On the calling project, open **More to make**, choose **New thing…**, then choose **Linked Pi**. Name it and open its **Settings**. Enter the code in **Paste offer code** and select **Read offer code**. Review **Receiver addresses**, the receiver's claimed name, the limits and the lifetime before selecting **Form link**.
 5. Check for **In use** on the calling Pi. If it says **Forming the link, not finished**, it is still waiting for a reply. If it says **The link could not be formed**, check that the receiver is reachable and get a fresh code. If you want to abandon a link that is still forming, select **Give up**.
 
 ## Change a link
