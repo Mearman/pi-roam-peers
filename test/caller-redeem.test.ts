@@ -98,13 +98,21 @@ async function receiver(t: TestContext) {
 		if (envelope.kind === "redemption") {
 			requests.push(raw);
 			answer ??= answerRedemption(
-				{ ...offer, privateKey: pair.privateKey },
+				{ ...offer, receiver: "Authenticated Lab", privateKey: pair.privateKey },
 				readRedemption(offer, parsed),
 				randomBytes,
 				{ redeemedAt: Date.now(), revision: 0, versions: [1] },
 			);
-			if (redemptions++ === 0) res.destroy();
-			else res.end(JSON.stringify(answer.answer));
+			redemptions++;
+			if (redemptions === 1) {
+				res.destroy();
+			} else if (redemptions === 2) {
+				const { box } = answer.answer;
+				const first = box.startsWith("A") ? "B" : "A";
+				res.end(JSON.stringify({ ...answer.answer, box: first + box.slice(1) }));
+			} else {
+				res.end(JSON.stringify(answer.answer));
+			}
 			return;
 		}
 		const linked = answer;
@@ -209,10 +217,10 @@ it("F3, F5, F6, F7 and V5: resumes the exact redemption and then the durable con
 		const formed = await until(ref.link, (link) => link.state === "in-use", within("confirmed", ctx));
 		assert.equal(formed?.state, "in-use");
 		assert.ok(formed);
-		assert.equal(formed.claimedName, "Lab");
+		assert.equal(formed.claimedName, "Authenticated Lab");
 	});
 	assert.equal(new Set(peer.requests).size, 1);
-	assert.ok(peer.requests.length >= 2);
+	assert.ok(peer.requests.length >= 3);
 	const observed = JSON.stringify([redemption, pending, await stored(live.server, thing), live.server.errors]);
 	for (const secret of [peer.code, toBase64url(peer.offer.secret), ...peer.secrets]) {
 		assert.equal(observed.includes(secret), false);
