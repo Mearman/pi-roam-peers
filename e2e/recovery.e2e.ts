@@ -157,13 +157,21 @@ describe("peer tasks recover between two Pi Roam processes", () => {
 
 	it("T13, T20: an answer already in transit is delivered before the stop", async (t) => {
 		const pair = await taskPair(t, servers, "Stop after answer");
+		const offset = servers.network.seen().length;
 		const { task } = await pair.start("answer on its way HOLD:answerInTransit");
 		await pair.running("HOLD:answerInTransit");
 		await pair.callerTask(task, "running");
 		const [remote] = await pair.receiverSessions();
 		assert.ok(remote);
 
-		const release = servers.network.holdAnswers();
+		const reads = await observe(
+			"an open report read after the start and accepted report have been answered",
+			() => servers.network.seen().slice(offset),
+			(entries) =>
+				entries.filter(({ status }) => status === 200).length >= 2 && entries.at(-1)?.status === undefined,
+		);
+		const poll = offset + reads.length - 1;
+		const release = servers.network.holdAnswer(poll);
 		try {
 			servers.model.release("answerInTransit");
 			await observe(
@@ -173,8 +181,8 @@ describe("peer tasks recover between two Pi Roam processes", () => {
 			);
 			await observe(
 				"the proxy holds an answer",
-				() => servers.network.seen(),
-				(entries) => entries.some(({ answerHeld }) => answerHeld),
+				() => servers.network.seen()[poll],
+				(entry) => entry?.answerHeld === true,
 			);
 			assert.deepEqual(await pair.reports(), []);
 			assert.deepEqual(await pair.stop(task), { task, state: "stopping" });
