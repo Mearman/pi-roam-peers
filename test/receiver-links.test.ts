@@ -7,7 +7,7 @@ import { FileVaultKind } from "@earendil-works/pi-roam/v1/secrets";
 import { makeThing, OneThing, ServerRuntime, ThingRecords, Things } from "@earendil-works/pi-roam/v1/server";
 import { Secrets } from "@earendil-works/pi-roam/v1/server/secrets";
 import { ids, owner, type TestServer, testServer, within } from "@earendil-works/pi-roam/v1/testing";
-import { type IncomingId, IncomingKind } from "../contract.ts";
+import { IncomingKind } from "../contract.ts";
 import { randomBytes, toBase64url } from "../core/bytes.ts";
 import { decodeCode } from "../core/code.ts";
 import { MAX_CODE_LENGTH, MESSAGE_MAX_BYTES } from "../core/limits.ts";

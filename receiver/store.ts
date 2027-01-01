@@ -171,7 +171,7 @@ export function serveIncomingStore(host: FacetHost<PiRoamPrincipal>): void {
 		let recovered: Promise<void> | undefined;
 
 		const recover = async (ctx: Ctx): Promise<null> => {
-			const work = (recovered ??= (async () => {
+			recovered ??= (async () => {
 				let after: Row["thing"] | undefined;
 				for (;;) {
 					const cursor = after;
@@ -189,7 +189,8 @@ export function serveIncomingStore(host: FacetHost<PiRoamPrincipal>): void {
 					}
 					if (page.items.length < BATCH_SIZE) return;
 				}
-			})());
+			})();
+			const work = recovered;
 			try {
 				await work;
 			} catch (error) {
