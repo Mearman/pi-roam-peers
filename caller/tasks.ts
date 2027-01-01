@@ -367,12 +367,12 @@ export function taskTables(self: Pick<StoreSelf<PiRoamPrincipal>, "table">) {
 	}
 
 	async function orderOldNotices(tx: Tx) {
-		const old = await Array.fromAsync(
-			tx.rows(
-				notices,
-				pending.where((row) => eq(row.position, UNORDERED_NOTICE)),
-			),
-		);
+		const old = [];
+		for await (const row of tx.rows(
+			notices,
+			pending.where((row) => eq(row.position, UNORDERED_NOTICE)),
+		))
+			old.push(row);
 		const ordered = [];
 		for (const [thing, rows] of Map.groupBy(old, ({ thing }) => thing)) {
 			const ends = new Map<string, number>();
