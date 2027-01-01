@@ -266,6 +266,14 @@ export async function taskPair(t: TestContext, { caller, receiver, network, mode
 		});
 	}
 
+	function callerFirstInput(task: string) {
+		return asOwner(caller, async (ctx) => {
+			const { taskDetails } = await ctx.get(OutgoingKind.contract, { workspace: calling, thing: outgoing });
+			assert.ok(taskDetails);
+			return (await taskDetails({ task }, ctx))?.first;
+		});
+	}
+
 	async function incomingTask(task: string) {
 		return asOwner(receiver, async (ctx) => {
 			const { tasks } = await ctx.get(IncomingKind.contract, { workspace: receiving, thing: incoming });
@@ -352,6 +360,7 @@ export async function taskPair(t: TestContext, { caller, receiver, network, mode
 		receiverSessions,
 		callerLink,
 		callerTask,
+		callerFirstInput,
 		incomingTask,
 		running,
 		reports,
