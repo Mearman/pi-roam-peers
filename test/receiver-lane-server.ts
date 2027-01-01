@@ -8,13 +8,20 @@ import {
 	ThingId,
 	until,
 	Workspace,
+	withAbortSignal,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import { ConversationKey, drawnInput } from "@earendil-works/pi-roam/v1/harness";
 import { FileVaultKind } from "@earendil-works/pi-roam/v1/secrets";
 import { makeThing, OneThing, ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
-import { AgentConversation, SessionDefaultsKind } from "@earendil-works/pi-roam/v1/sessions";
 import {
+	AgentConversation,
+	SessionControl,
+	SessionDefaultsKind,
+	SessionWorkspace,
+} from "@earendil-works/pi-roam/v1/sessions";
+import {
+	callAnswer,
 	ids,
 	owner,
 	person,
@@ -48,13 +55,16 @@ const isConversation = compile(ConversationKey).check;
 const sessions = taskSessions(server.host, () => 0, context);
 const realTime = Date.now;
 
-async function setup(useOtherPerson: boolean, followUps: boolean) {
+async function setup(useOtherPerson: boolean, followUps: boolean, holdFirst: boolean) {
+	const firstAnswer = holdFirst
+		? callAnswer("codemode", { code: 'return await tools.bash({ command: "sleep 30" });' })
+		: "First answer";
 	const provider = await testModelProvider(
 		server,
 		{
 			workspace: place,
 			by: principal,
-			script: ["First answer", "Follow-up answer", "Another answer", "A fourth answer"],
+			script: [firstAnswer, "Follow-up answer", "Another answer", "A fourth answer"],
 		},
 		context,
 	);
@@ -117,7 +127,11 @@ async function transcript(session: SessionId, conversation: ConversationKey, ctx
 async function command(value: unknown): Promise<unknown> {
 	assert.ok(value !== null && typeof value === "object" && "op" in value);
 	if (value.op === "setup")
-		return setup("other" in value && value.other === true, !("followUps" in value) || value.followUps === true);
+		return setup(
+			"other" in value && value.other === true,
+			!("followUps" in value) || value.followUps === true,
+			"holdFirst" in value && value.holdFirst === true,
+		);
 	if (value.op === "clock") {
 		assert.ok("advance" in value && typeof value.advance === "number");
 		const advance = value.advance;
@@ -125,6 +139,13 @@ async function command(value: unknown): Promise<unknown> {
 		return null;
 	}
 	if (value.op === "strays") return sessions.strays(place);
+	if (value.op === "sessions") {
+		return server.host.root(async (ctx) => {
+			const parent = await ctx.get(Workspace, { workspace: place });
+			const { rows } = await until(parent.children, () => true, ctx);
+			return rows.filter(({ kind }) => kind === SessionWorkspace.name).map(({ workspace }) => workspace);
+		}, context);
+	}
 	assert.ok("thing" in value && isThing(value.thing) && "task" in value && typeof value.task === "string");
 	const key = { thing: value.thing, task: value.task };
 	if (value.op === "revoke-person") {
@@ -143,6 +164,23 @@ async function command(value: unknown): Promise<unknown> {
 	const { id, conversation } = row.metadata.session;
 	assert.ok(isConversation(conversation));
 	const session = ids.session(id);
+	if (value.op === "wait-working") {
+		const wait = withAbortSignal(AbortSignal.timeout(18_000), context);
+		return server.host.root(async (ctx) => {
+			const parent = await ctx.get(Workspace, { workspace: place });
+			await until(
+				parent.children,
+				({ rows }) =>
+					rows.some(
+						({ workspace, presence }) =>
+							workspace === session && presence.kind === "present" && presence.summary?.run === "busy",
+					),
+				ctx,
+			);
+			const control = await ctx.get(SessionControl, { session });
+			return (await control.answer({ conversation }, ctx)).state;
+		}, wait);
+	}
 	if (value.op === "inspect") {
 		const name = await server.host.root(async (ctx) => {
 			const workspace = await ctx.get(Workspace, { workspace: session });

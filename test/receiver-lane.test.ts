@@ -25,6 +25,7 @@ type Command = {
 	input?: string;
 	other?: boolean;
 	followUps?: boolean;
+	holdFirst?: boolean;
 	advance?: number;
 };
 type Cut = { at: LaneBoundary; occurrence?: number; pause?: boolean; serverOnly?: boolean };
@@ -56,6 +57,7 @@ export const testBoundary: LaneHook = async (boundary) => {
 		for (;;) {
 			const [message] = await once(process, "message");
 			if (message === "continue") return;
+			if (message === "crash") break;
 		}
 	}
 	if (process.env.PEERS_TEST_SERVER_ONLY === "true") process.kill(process.pid, "SIGKILL");
@@ -182,6 +184,7 @@ async function fixture(t: TestContext, cut?: Cut, same?: { dataDir: string; root
 		untilCut: (hits = 1) => untilBoundary(whenCut(hits).promise, `${cut?.at} ${hits}`),
 		nextCut: () => untilBoundary(whenCut(lastCut + 1).promise, `next ${cut?.at}`),
 		resume: () => child.send("continue"),
+		crash: () => child.send("crash"),
 		diagnostics: () => stderr,
 	};
 }
@@ -200,8 +203,8 @@ async function untilBoundary<T>(reached: Promise<T>, boundary: string): Promise<
 
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 
-async function peers(server: Fixture, other = false, followUps = true) {
-	const setup = await server.call({ op: "setup", other, followUps });
+async function peers(server: Fixture, options: Pick<Command, "other" | "followUps" | "holdFirst"> = {}) {
+	const setup = await server.call({ op: "setup", ...options });
 	assert.ok(setup !== null && typeof setup === "object" && "links" in setup && Array.isArray(setup.links));
 	assert.ok("person" in setup && typeof setup.person === "string");
 	const links = await Promise.all(
@@ -318,6 +321,37 @@ for (const cut of CRASHES) {
 	});
 }
 
+it("T1 T8 removes the unrecorded session after SIGKILL and places the first input once", async (t) => {
+	const first = await fixture(t, { at: "session-created", pause: true });
+	const { first: peer } = await peers(first);
+	const request = start();
+	assert.equal((await first.request(peer, request)).ok, true);
+	await first.untilCut();
+	const state = await first.call({ op: "task-state", thing: peer.thing, task: request.task });
+	assert.ok(state !== null && typeof state === "object" && "session" in state);
+	assert.deepEqual(state.session, { phase: "making" });
+	const strays = await first.call({ op: "strays" });
+	assert.ok(Array.isArray(strays) && strays.length === 1);
+	const [orphan] = strays;
+	assert.equal(typeof orphan, "string");
+	assert.deepEqual(await first.call({ op: "sessions" }), [orphan]);
+
+	first.crash();
+	assert.deepEqual(await untilBoundary(first.exiting, "session-created SIGKILL"), [null, "SIGKILL"]);
+	const server = await fixture(t, undefined, first);
+	assert.equal((await server.request(peer, request)).ok, true);
+	const seen = await reports(server, peer, (all) => all.some(({ kind }) => kind === "ended"));
+	const ended = seen.at(-1);
+	assert.ok(ended?.kind === "ended");
+	assert.equal(ended.input, request.task);
+	const { session, inputs } = await inspect(server, peer, request.task);
+	assert.notEqual(session, orphan);
+	assert.deepEqual(await server.call({ op: "sessions" }), [session]);
+	const [entry] = inputs;
+	assert.equal(inputs.length, 1);
+	assert.ok(entry?.includes(request.text));
+});
+
 it("T8 T12 a worker surviving its server can fail the input without a second placement", async (t) => {
 	const first = await fixture(t, { at: "sent", serverOnly: true });
 	const { first: peer } = await peers(first);
@@ -371,6 +405,32 @@ for (const boundary of [
 		assert.equal(!rejected.ok && rejected.code, "ended");
 	});
 }
+
+it("T18 T19 T22 drops a follow-up accepted during active work without adding it to Pi's transcript", async (t) => {
+	const server = await fixture(t, { at: "after-first-look", occurrence: -1 });
+	const { first: peer } = await peers(server, { holdFirst: true });
+	const request = start();
+	const input = follow(request.task);
+	assert.equal((await server.request(peer, request)).ok, true);
+	await server.untilCut();
+	const target = { thing: peer.thing, task: request.task };
+	assert.equal(await server.call({ op: "wait-working", ...target }), "working");
+	assert.equal((await server.request(peer, input)).ok, true);
+	await server.nextCut();
+	const beforeStop = await inspect(server, peer, request.task);
+	const [entry] = beforeStop.inputs;
+	assert.equal(beforeStop.inputs.length, 1);
+	assert.ok(entry?.includes(request.text));
+
+	assert.equal((await server.request(peer, { op: "stop", task: request.task })).ok, true);
+	const seen = await reports(server, peer, (all) => all.some(({ kind }) => kind === "stopped"));
+	const stopped = seen.at(-1);
+	assert.ok(stopped?.kind === "stopped");
+	assert.equal(stopped.by, "caller");
+	assert.deepEqual(stopped.cutShort, [request.task]);
+	assert.deepEqual(stopped.dropped, [input.input]);
+	assert.deepEqual(await inspect(server, peer, request.task), beforeStop);
+});
 
 for (const at of ["after-first-look", "after-session-look", "before-outcome"] as const) {
 	it(`T5 a take and release at ${at} forces a new look`, async (t) => {
@@ -462,7 +522,7 @@ it("T3 holds three slots and permanently refuses onward work when no slot is fre
 
 it("L3 T7 losing the place refuses new starts and follow-ups while recorded work goes on", async (t) => {
 	const server = await fixture(t, { at: "making-session", pause: true });
-	const { first: peer, person } = await peers(server, true);
+	const { first: peer, person } = await peers(server, { other: true });
 	const request = start();
 	assert.equal((await server.request(peer, request)).ok, true);
 	await server.untilCut();
@@ -501,7 +561,7 @@ it("L6 T7 expiry is sticky for new work and preserves accepted start and follow-
 
 it("L4 T7 a link that disallows follow-ups permanently refuses their ids", async (t) => {
 	const server = await fixture(t, { at: "making-session", pause: true });
-	const { first: peer } = await peers(server, false, false);
+	const { first: peer } = await peers(server, { followUps: false });
 	const request = start();
 	assert.equal((await server.request(peer, request)).ok, true);
 	await server.untilCut();
