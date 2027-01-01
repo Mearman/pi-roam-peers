@@ -14,35 +14,27 @@ import { type ConversationKey, drawnInput } from "@earendil-works/pi-roam/v1/har
 import { OneThing, Things } from "@earendil-works/pi-roam/v1/server";
 import { AgentConversation, SessionControl, SessionDefaultsKind } from "@earendil-works/pi-roam/v1/sessions";
 import {
+	callAnswer,
 	ids,
 	owner,
 	TEST_MODEL_PROVIDER,
-	type TestHarness,
 	type TestServer,
-	testHarness,
 	testModelProvider,
 	testServer,
 } from "@earendil-works/pi-roam/v1/testing";
-import { fauxAssistantMessage } from "@earendil-works/pi-roam/v1/worker";
 import { taskSessions } from "../receiver/session.ts";
 
 let server: TestServer;
 let context: Context;
-let harness: TestHarness | undefined;
 const LINK = { link: "the-link", name: "The workshop", task: randomUUID() };
 
 beforeEach(async (t) => {
-	context = withAbortSignal(background, t.signal);
-	harness = undefined;
+	context = withAbortSignal(t.signal, background);
 	server = await testServer({ plugins: [TEST_MODEL_PROVIDER] }, context);
 });
 
 afterEach(async () => {
-	try {
-		await harness?.close(background);
-	} finally {
-		await server.close(background);
-	}
+	await server.close(background);
 });
 
 async function world(open = () => 0, script?: readonly string[]) {
@@ -170,42 +162,36 @@ it("T5: waits for onward work after the model has answered", async () => {
 });
 
 it("T5: reports a model error without its diagnostic text", async () => {
-	const h = await testHarness(server, { plugins: [], settings: "agent thing" }, context);
-	harness = h;
-	const { session } = h;
-	const { sessions } = await world();
-	const conversation = await sessions.conversation(session);
+	// The scripted provider rejects a tool response whose arguments are malformed JSON.
+	const invalidResponse = callAnswer("codemode", {}).slice(0, -1);
+	const { session, conversation, sessions } = await task([invalidResponse]);
 	const since = await sessions.newest(session, conversation);
-	h.respond([fauxAssistantMessage("", { stopReason: "error", errorMessage: "Scripted private model failure" })]);
 	await sessions.place({ session, conversation, input: randomUUID(), text: "Run", from: LINK });
 	assert.deepEqual(await sessions.rest({ session, conversation, since }, context), { kind: "error", reason: "error" });
 });
 
 it("T19 T21: distinguishes a person's Stop from the lane's Stop", async () => {
-	const h = await testHarness(server, { plugins: [], settings: "agent thing" }, context);
-	harness = h;
-	const { session } = h;
-	const { sessions, person } = await world();
-	const conversation = await sessions.conversation(session);
+	// Stop interrupts the active tool. The command also ends on its own if the fixture fails to stop it.
+	const work = callAnswer("codemode", { code: 'return await tools.bash({ command: "sleep 20" });' });
+	const { session, conversation, place, sessions, person } = await task([work]);
 	const target = { session, conversation };
 	for (const byPerson of [true, false]) {
-		const started = Promise.withResolvers<void>();
-		h.respond([
-			async (_request, options) => {
-				started.resolve();
-				const signal = options?.signal;
-				assert.ok(signal);
-				const aborted = new Promise<void>((resolve) => {
-					if (signal.aborted) resolve();
-					else signal.addEventListener("abort", () => resolve(), { once: true });
-				});
-				await aborted;
-				return fauxAssistantMessage("", { stopReason: "aborted" });
-			},
-		]);
 		const since = await sessions.newest(session, conversation);
 		await sessions.place({ ...target, input: randomUUID(), text: "Run", from: LINK });
-		await started.promise;
+		await server.host.root(async (ctx) => {
+			const parent = await ctx.get(Workspace, { workspace: place });
+			await until(
+				parent.children,
+				({ rows }) =>
+					rows.some(
+						(row) =>
+							row.workspace === session &&
+							row.presence.kind === "present" &&
+							row.presence.summary?.run === "busy",
+					),
+				ctx,
+			);
+		}, context);
 		assert.equal((await answers(session, conversation)).state, "working");
 		const stop = byPerson
 			? server.host.root(
