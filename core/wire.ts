@@ -27,6 +27,7 @@ import {
 	PAGE_MAX_BYTES,
 	REASON_MAX_LENGTH,
 	TEXT_MAX_BYTES,
+	TextSchema,
 	TimeSchema,
 	VersionsSchema,
 	WAIT_MAX_MS,
@@ -86,8 +87,6 @@ export function isRecorded(code: RefusalCode): boolean {
 
 const CountSchema = int({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER });
 const ordinal = () => int({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER });
-// A character is at least one byte, so the character bound refuses nothing the byte bound would take. `readRequest` checks the bytes.
-const TextSchema = str({ minLength: 1, maxLength: TEXT_MAX_BYTES });
 
 const RequestSchema = union([
 	obj({ op: lit("confirm"), name: NameSchema }),

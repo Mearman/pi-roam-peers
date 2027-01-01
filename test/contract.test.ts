@@ -40,6 +40,7 @@ describe("the kinds and core/ share one definition", () => {
 		assert.equal(id.check("0190B6A2-7C1E-4D3A-9F10-2B7C5E8A1D44"), false);
 	});
 	it("Q7 takes the size of a text from core/", () => {
+		assert.equal(Text, core.TextSchema);
 		const text = compile(Text);
 		assert.equal(text.check("a".repeat(core.TEXT_MAX_BYTES)), true);
 		assert.equal(text.check("a".repeat(core.TEXT_MAX_BYTES + 1)), false);
