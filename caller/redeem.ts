@@ -20,7 +20,7 @@ import { NameSchema } from "../core/limits.ts";
 import { beginRedemption, type RedemptionState } from "../core/pairing.ts";
 import { type Request, VERSION, VERSIONS, type Terms as WireTerms } from "../core/wire.ts";
 import { type CallLink, send, sendRedemption } from "./client.ts";
-import { type End, linkFields, type LinkRecord, newRecord, OutgoingStore, type Progress } from "./store.ts";
+import { type End, type LinkRecord, linkFields, newRecord, OutgoingStore, type Progress } from "./store.ts";
 
 type CtxHere = Ctx<PiRoamPrincipal>;
 type Linked = Extract<Progress, { step: "key-stored" | "confirm-pending" | "formed" | "closing" }>;
