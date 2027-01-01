@@ -1,6 +1,6 @@
-# pi-roam-peers
+# Linked Pis
 
-A plugin for [Pi Roam](https://github.com/earendil-works/pi/tree/main/apps/roam) that links one Pi server to another, so an agent on one can hand work to the other, follow it and stop it.
+`pi-roam-peers` is a plugin for [Pi Roam](https://github.com/earendil-works/pi/tree/main/apps/roam) that links one Pi server to another, so an agent on one can hand work to the other, follow it and stop it.
 
 It is being built. Nothing can be installed yet.
 
@@ -19,7 +19,8 @@ npm ci --ignore-scripts
 npm run format        # Biome writes the formatting
 npm run check         # TypeScript, Biome and pi-roam plugin check
 npm test              # server tests and lint rule tests
-npm run test:page     # page tests, on Pi Roam's page stand-ins
+npm run test:page     # page tests in Chromium
+npm run e2e           # end-to-end tests with two Pi Roam servers
 ```
 
 ## Licence
