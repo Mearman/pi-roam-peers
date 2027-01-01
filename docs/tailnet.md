@@ -5,7 +5,7 @@ Tailscale Serve is the preferred route between machines. It gives the receiving 
 1. On the receiver, leave Pi Roam listening on loopback and note its port.
 2. Put Tailscale Serve in front of that port. Use the HTTPS name Serve prints, for example `https://receiver.example-tailnet.ts.net`.
 
-Requires a machine running the receiving Pi and signed in to your tailnet, with permission to use Serve. Replace `3141` with the receiver's Pi Roam port. [Tailscale Serve command](https://tailscale.com/docs/reference/tailscale-cli/serve)
+Requires a machine running the receiving Pi and signed in to your tailnet, with permission to use Serve. Replace `3141` with the receiver's Pi Roam port. [Tailscale Serve command](https://tailscale.com/docs/reference/tailscale-cli/serve) ([archived copy](https://web.archive.org/web/20261221014859/https://tailscale.com/docs/reference/tailscale-cli/serve)).
 
 ```sh
 tailscale serve --bg http://127.0.0.1:3141
