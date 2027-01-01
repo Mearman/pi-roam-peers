@@ -1,7 +1,7 @@
 // Settings for a link from this Pi to another server.
 
 import { Button, Input, Stack, TextArea } from "@earendil-works/elanor-react";
-import { compile } from "@earendil-works/pi-roam/v1";
+import { checkValue } from "@earendil-works/pi-roam/v1";
 import {
 	type Access,
 	ConfirmPopover,
@@ -16,16 +16,27 @@ import {
 	ValueRow,
 } from "@earendil-works/pi-roam/v1/web";
 import { useEffect, useState } from "react";
-import { Addresses, Code, type OfferPreview, type OutgoingKind, type OutgoingLink, type ReachFailure, type Terms } from "../contract.ts";
-import { messages, OUTGOING_END_KEYS, OUTGOING_FAILURE_KEYS, OUTGOING_STATE_KEYS, REACHABILITY_KEYS } from "../messages.ts";
+import {
+	Addresses,
+	Code,
+	type OfferPreview,
+	type OutgoingKind,
+	type OutgoingLink,
+	type ReachFailure,
+	type Terms,
+} from "../contract.ts";
+import {
+	messages,
+	OUTGOING_END_KEYS,
+	OUTGOING_FAILURE_KEYS,
+	OUTGOING_STATE_KEYS,
+	REACHABILITY_KEYS,
+} from "../messages.ts";
 import { LimitValues, when } from "./fields.tsx";
 
 export const OUTGOING_READ = ["link", "agentsMayUse"] as const;
 type Props = ThingSettingsProps<typeof OutgoingKind, typeof OUTGOING_READ>;
 type Manage = Access<typeof OutgoingKind.contract, "manage">;
-
-const CheckCode = compile(Code);
-const CheckAddresses = compile(Addresses);
 
 /** Shows the caller's view of the link and the controls a manager can use. */
 export function OutgoingSettings({ held, readOnly }: Props) {
@@ -51,19 +62,29 @@ export function OutgoingSettings({ held, readOnly }: Props) {
 				<>
 					<AddressEdit addresses={link.addresses} manage={manage} />
 					<ConfirmPopover
-						trigger={<Button semantic="negative" disabled={action.pending}>{t("closeLink")}</Button>}
+						trigger={
+							<Button semantic="negative" disabled={action.pending}>
+								{t("closeLink")}
+							</Button>
+						}
 						title={t("closeTitle")}
 						text={t("closeWarning")}
 						act={t("confirmClose")}
-						onConfirm={async (ctx) => { await manage.close(ctx); }}
+						onConfirm={async (ctx) => {
+							await manage.close(ctx);
+						}}
 					/>
 				</>
 			)}
 			{manage && link.state === "forming" && (
-				<Button disabled={action.pending} onClick={() => void action.run((ctx) => manage.close(ctx))}>{t("giveUpLink")}</Button>
+				<Button disabled={action.pending} onClick={() => void action.run((ctx) => manage.close(ctx))}>
+					{t("giveUpLink")}
+				</Button>
 			)}
 			{manage && link.state === "closing" && (
-				<Button disabled={action.pending} onClick={() => void action.run((ctx) => manage.giveUp(ctx))}>{t("giveUpLink")}</Button>
+				<Button disabled={action.pending} onClick={() => void action.run((ctx) => manage.giveUp(ctx))}>
+					{t("giveUpLink")}
+				</Button>
 			)}
 			<ErrorLine text={action.error} />
 		</Stack>
@@ -84,7 +105,9 @@ export function OutgoingDetails({ link }: { readonly link: OutgoingLink }) {
 				<RowList>
 					<ValueRow label={t("expiresAt")} value={when(link.expiresAt)} />
 				</RowList>
-			) : "lifeDays" in link && <RowNote>{t("lastsDays", link.lifeDays)}</RowNote>}
+			) : (
+				"lifeDays" in link && <RowNote>{t("lastsDays", link.lifeDays)}</RowNote>
+			)}
 			{link.state === "in-use" && <DeadlineNote at={link.expiresAt} text={t("outgoingKnownExpiry")} />}
 			{"lastAnswerAt" in link && link.lastAnswerAt !== undefined && (
 				<RowList>
@@ -100,7 +123,9 @@ function Reachability({ latest }: { readonly latest: ReachFailure | { readonly r
 	const { t } = useMessages(messages);
 	return (
 		<RowNote>
-			{latest.reason === "other-version" ? t("otherVersion", latest.versions.join(", ")) : t(REACHABILITY_KEYS[latest.reason])}
+			{latest.reason === "other-version"
+				? t("otherVersion", latest.versions.join(", "))
+				: t(REACHABILITY_KEYS[latest.reason])}
 		</RowNote>
 	);
 }
@@ -109,11 +134,17 @@ function ReceiverTerms({ terms }: { readonly terms: Pick<Terms, "claimedName" | 
 	const { t } = useMessages(messages);
 	return (
 		<>
-			<RowNote><bdi>{t("claimedName", terms.claimedName)}</bdi></RowNote>
+			<RowNote>
+				<bdi>{t("claimedName", terms.claimedName)}</bdi>
+			</RowNote>
 			<LimitValues limits={terms.limits} />
 			<RowHeading>{t("peerAddresses")}</RowHeading>
 			<ul style={{ overflowWrap: "anywhere" }}>
-				{terms.addresses.map((address) => <li key={address}><bdi>{address}</bdi></li>)}
+				{terms.addresses.map((address) => (
+					<li key={address}>
+						<bdi>{address}</bdi>
+					</li>
+				))}
 			</ul>
 		</>
 	);
@@ -139,8 +170,9 @@ function CodeEntry({ manage }: { readonly manage: Manage }) {
 	const [redeemed, setRedeemed] = useState(false);
 	const code = text.trim();
 	const read = async () => {
-		setInvalid(!CheckCode.check(code));
-		if (!CheckCode.check(code)) return;
+		const invalid = checkValue(Code, code) !== undefined;
+		setInvalid(invalid);
+		if (invalid) return;
 		const result = await action.run((ctx) => manage.readCode({ code }, ctx));
 		if (result.kind === "done") setPreview(result.value);
 	};
@@ -164,13 +196,20 @@ function CodeEntry({ manage }: { readonly manage: Manage }) {
 					setInvalid(false);
 				}}
 			/>
-			<Button disabled={action.pending || redeemed || code === "" || preview !== undefined} onClick={() => void read()}>{t("readCode")}</Button>
+			<Button
+				disabled={action.pending || redeemed || code === "" || preview !== undefined}
+				onClick={() => void read()}
+			>
+				{t("readCode")}
+			</Button>
 			{preview && (
 				<>
 					<ReceiverTerms terms={preview} />
 					<RowNote>{t("lastsDays", preview.lifeDays)}</RowNote>
 					<DeadlineNote at={preview.codeExpiresAt} text={t("oldCode")} />
-					<Button disabled={action.pending} onClick={() => void redeem()}>{t("formLink")}</Button>
+					<Button disabled={action.pending} onClick={() => void redeem()}>
+						{t("formLink")}
+					</Button>
 				</>
 			)}
 			<ErrorLine text={invalid ? t("badCode") : action.error} />
@@ -182,7 +221,10 @@ function AddressEdit({ addresses, manage }: { readonly addresses: readonly strin
 	const { t } = useMessages(messages);
 	const action = useAction(manage);
 	const [draft, setDraft] = useState<string>();
-	const next = draft?.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+	const next = draft
+		?.split(/\r?\n/)
+		.map((line) => line.trim())
+		.filter(Boolean);
 	return (
 		<>
 			<TextArea
@@ -192,14 +234,18 @@ function AddressEdit({ addresses, manage }: { readonly addresses: readonly strin
 				onChange={(event) => setDraft(event.currentTarget.value)}
 			/>
 			<Button
-				disabled={action.pending || !CheckAddresses.check(next)}
+				disabled={action.pending || checkValue(Addresses, next) !== undefined}
 				onClick={() => {
-					if (!CheckAddresses.check(next)) return;
-					void action.run((ctx) => manage.setAddresses({ addresses: next }, ctx)).then((result) => {
-						if (result.kind === "done") setDraft(undefined);
-					});
+					if (next === undefined || checkValue(Addresses, next) !== undefined) return;
+					void action
+						.run((ctx) => manage.setAddresses({ addresses: next }, ctx))
+						.then((result) => {
+							if (result.kind === "done") setDraft(undefined);
+						});
 				}}
-			>{t("saveAddresses")}</Button>
+			>
+				{t("saveAddresses")}
+			</Button>
 			<ErrorLine text={action.error} />
 		</>
 	);
