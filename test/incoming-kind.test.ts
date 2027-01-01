@@ -69,6 +69,12 @@ describe("who is given what of a link into this server", () => {
 		await refused(k.granted(AGENTS, place, thing));
 	});
 
+	it("the agents of a session below the link's place are given nothing", async () => {
+		const above = await k.thingIn(k.pi, "From the rack", INPUT);
+		await adminAgents();
+		await refused(k.granted(AGENTS, place, above));
+	});
+
 	it("shows a new link with no tasks", async () => {
 		await k.holding(await personAs(k, place, "admin"), place, thing, async (ref, ctx) => {
 			await until(ref.link!, (link) => link?.state === "new", within("the link", ctx));

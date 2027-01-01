@@ -138,3 +138,27 @@ describe("who is given what of a link to another server", () => {
 		await takenAway(AGENTS, { kind: "agent", session: SESSION });
 	});
 });
+
+describe("a link that lives above the session's place", () => {
+	let thing: Awaited<ReturnType<KindServer<typeof OutgoingKind>["thingIn"]>>;
+	beforeEach(async () => {
+		thing = await k.thingIn(k.pi, "The workstation");
+	});
+
+	it("L9: may be used by the session's agents", async () => {
+		assert.deepEqual(await k.granted(AGENTS, place, thing), USE);
+	});
+
+	it("L9: a Viewer row on the link takes Use at its own place only, a None row takes the link whole", async () => {
+		const editor = await k.person("Pat");
+		const party = { kind: "person", person: editor.person } as const;
+		await k.role(k.pi, thing, party, "viewer");
+		assert.deepEqual(await k.granted(editor, k.pi, thing), READ);
+		// Pi gap: through a place below, the role there still gives Participant, whatever a row on the thing says.
+		assert.deepEqual(await k.granted(editor, place, thing), USE);
+		await k.role(k.pi, thing, party, "none");
+		await refused(k.granted(editor, place, thing));
+		await k.role(k.pi, thing, { kind: "agent", session: SESSION }, "none");
+		await refused(k.granted(AGENTS, place, thing));
+	});
+});
