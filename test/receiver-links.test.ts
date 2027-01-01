@@ -219,6 +219,8 @@ it("F5: reconciles a vault write before commit and returns the same committed an
 	assert.equal(before.length, 2);
 	const runtime = (await server.host.registry(ServerRuntime, context)).value;
 	const commit = runtime.store.commit.bind(runtime.store);
+	const table = `${IncomingStore.name}:${peersPlugin.id("incoming-links")}`;
+	assert.ok(runtime.store.tables.has(table));
 	let cut = false;
 	const fault = t.mock.method(runtime.store, "commit", (...args: Parameters<typeof commit>) => {
 		const [writes, fence, call] = args;
@@ -231,7 +233,7 @@ it("F5: reconciles a vault write before commit and returns the same committed an
 						staged.some(
 							(entry) =>
 								entry.kind === "put" &&
-								entry.table.endsWith(":incoming-links") &&
+								entry.table === table &&
 								entry.row.thing === local.thing &&
 								typeof entry.row.linkId === "string" &&
 								entry.row.linkId !== "",
