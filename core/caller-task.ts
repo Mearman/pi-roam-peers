@@ -207,7 +207,8 @@ function confirmStop(task: CallerTask, result: StopResult): Change {
 }
 
 function applyReport(task: CallerTask, report: Report, now: number): Change {
-	if (report.task !== task.id) return { ...unchanged(task), linkEnd: "gone-back" };
+	// A refused start never has a report, including when the receiver gets a stop for it.
+	if (report.task !== task.id || task.state === "refused") return { ...unchanged(task), linkEnd: "gone-back" };
 
 	switch (report.kind) {
 		case "accepted":
