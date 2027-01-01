@@ -207,3 +207,38 @@ Not upheld by the second reader:
 - Asking for a stop can hide a permanent follow-up refusal and make the caller report a different outcome. (T4 now says so itself)
 - The design gives conflicting answers about whether an agent can stop its own delegated task after an administrator withdraws its link access. (C1 now leaves the rest to L9)
 - It is unclear whether starts and follow-ups refused for good count towards the 10,000 a link holds. (Q7 now says "records of")
+
+## Round 4
+
+The second reader of the whole document first let one of the false findings shown to it stand. Its verdicts were thrown away, its instructions were made stricter, and with new false findings it refused them all. Nothing on the whole document was major any more. The rest was in the sections.
+
+Confirmed:
+
+| Read | Weight | Finding | Changed |
+| --- | --- | --- | --- |
+| whole document | minor | T14's five-second delivery guarantee includes cases where the required retry wait can exceed five seconds. | T14 |
+| whole document | minor | A stop on a full link can end a task without assigning an outcome to a start that was sent and never arrived. | T4 |
+| sections 1 to 3 | major | L9 does not say unambiguously whether "at the time" means when the link is formed or when it is used. | L9 |
+| sections 4 and 5 | major | F6 makes the confirming request and its answer part of forming the link, so F3 requires them to use the code's key and be covered by the code proof, while Q1 requires the link's key and the proof is already complete by then. | F3 |
+| section 6 | major | When a task fails because the receiver cannot tell whether an input was placed, no input outcome truthfully fits, and the document does not say which one the end report gives it. | T4 ("cut short" now covers what nobody can tell) |
+| section 6 | minor | T19 does not say whether its two counts number the directly handed-on tasks or everything left open further down. | T19 |
+| section 6 | major | A start that was sent but never arrived, then stopped on a full link, matches no row of the T4 outcome table. | T4 |
+| sections 7 to 11 | major | C1 and C3 do not say whether a start or follow-up asked for while allowed, but not yet confirmed, may still be delivered once the session has become barred. | C1 |
+| sections 7 to 11 | major | R2 has the caller end the link when the receiver lacks something it had confirmed, but the caller has no way to learn that a confirmed follow-up is missing. | R2 |
+| sections 7 to 11 | major | R2 does not say which people are shown the server's other links. | R2 |
+
+Not upheld by the second reader:
+
+- Lowering the concurrency limit can leave the link in a state that L4 forbids. (L4 now leaves it to T3)
+- A terminal task report can settle a follow-up as Dropped while T9 still requires the caller to deliver it. (T9 now ends with the outcome too)
+- T21 can change a previously Failed task to Stopped. (T21 now speaks of a task that has not ended)
+- Revocation leaves the caller polling for a final onward-work report that the receiver can no longer send. (T14 now says when asking ends)
+- A disclosed offer code can still be accepted as proof of the intended receiver while the caller is retrying redemption. (the code now carries a key of the receiver's, so a leaked code no longer lets anybody answer in its place, F3)
+- Revocation can make an answer permanently unreadable after an ordinary task stop. (T14 now says that what was not read stays at the receiver)
+- During an unconfirmed caller-initiated close, the caller is both required to poll for reports and barred from doing so. (L8 and T14 now say it)
+- If the caller's place is removed after the receiver has received the confirming request but before the caller has its answer, L10 has the caller stop asking and the receiver keeps a confirmed, live link that nothing closes. (L10 now has a caller that sent a confirmation close the link)
+- Q7 does not say whether "the limits of a link" that may grow with the version are only the size limits or also the 10,000-record cap, although its full-link refusals are safe only if that cap never changes. (Q7 and Q8 now name them apart)
+- T21 covers another session's agent only when it writes, so an agent that stops, archives or removes a task's session leaves the task's state undecided. (T21 now covers agents as well)
+- Nothing says how the receiver answers a follow-up for a task it holds that has already Failed or Stopped. (T22 now says it)
+- T22 says the caller learns how a task ended from reports alone, but Refused and Lost are ends that no report carries. (T22 now names Failed and Stopped only)
+- The failure table says the other side ends the link, but under two of R2's three triggers the side that went back ends it itself. (the row now says it)
