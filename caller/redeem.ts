@@ -303,7 +303,7 @@ export class CallerLinks {
 		run: string,
 		controller: AbortController,
 		ctx: CtxHere,
-	): Promise<Prepared | undefined> {
+	): Promise<Prepared | null | undefined> {
 		const row = await this.#read(thing, ctx);
 		if (row?.run !== run) return;
 		let { progress } = row;
@@ -320,7 +320,8 @@ export class CallerLinks {
 			// Erase the redemption before confirming, then record that confirm may be sent in its own commit.
 			await this.#clean(row, ctx);
 			progress = { ...progress, step: "confirm-pending" };
-			await this.#write({ ...row, progress }, ctx);
+			const store = await ctx.get(OutgoingStore, {});
+			if (!(await store.markConfirmPending({ ...row, progress }, ctx))) return null;
 		}
 		const now = Date.now();
 		if (progress.step === "redeeming" && now >= progress.enteredAt + REDEEM_MS) {
@@ -468,6 +469,10 @@ export class CallerLinks {
 			const controller = new AbortController();
 			const prepared = await this.#serial(thing, () => this.#prepare(thing, run, controller, ctx));
 			if (prepared === undefined) return;
+			if (prepared === null) {
+				await sleep(nextDelay(attempt++, 0, Math.random()), ctx);
+				continue;
+			}
 			const { progress } = prepared;
 			try {
 				if (progress.step === "redeeming") {

@@ -5,6 +5,7 @@ import {
 	eq,
 	type FacetHost,
 	int,
+	isChordError,
 	json,
 	lit,
 	method,
@@ -17,6 +18,7 @@ import {
 	type Static,
 	str,
 	ThingId,
+	ThingPlace,
 	union,
 	WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
@@ -82,10 +84,13 @@ export const OutgoingStore = peersPlugin.local("outgoing-store", {
 		view: queries(View, { at: AtThing }),
 		read: method(AtThing, union([RecordSchema, nul()])),
 		write: method(obj({ row: RecordSchema, start: bool() })),
+		markConfirmPending: method(RecordSchema, bool()),
 		forget: method(AtThing),
 		all: method(obj({}), arr(RecordSchema)),
 	},
 });
+
+class PlaceGone extends Error {}
 
 const Links = peersPlugin.table("outgoing-links", {
 	version: 1,
@@ -167,6 +172,27 @@ export function serveOutgoingStore(
 						tx.start(retry, { thing: row.thing, run: row.run }, { key: row.run });
 					return null;
 				}, ctx),
+			markConfirmPending: async (row, ctx) => {
+				try {
+					const placement = await ctx.get(ThingPlace, { thing: row.thing });
+					try {
+						const place = placement.workspace?.value;
+						if (!place) return false;
+						await self.tx((tx) => {
+							tx.check(() => {
+								if (placement.workspace?.value !== place) throw new PlaceGone();
+							});
+							tx.put(table, { ...row, place });
+						}, ctx);
+					} finally {
+						placement.release();
+					}
+					return true;
+				} catch (error) {
+					if (error instanceof PlaceGone || isChordError(error, "forbidden")) return false;
+					throw error;
+				}
+			},
 			forget: (key, ctx) =>
 				self.tx((tx) => {
 					tx.delete(table, key);
