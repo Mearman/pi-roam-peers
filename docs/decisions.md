@@ -8,9 +8,9 @@ Each entry is a choice made while designing or building, with its reason and wha
 
 Pi Roam has no server-to-server layer. A plugin's server code can serve its own HTTP routes, start sessions, send them inputs and stop them, so a plugin on each side gives both ends of a link without a change to Pi. Reopen if Pi ships a linking layer of its own.
 
-### Pi Roam only, not the `pi` terminal agent
+### Pi Roam first, the `pi` terminal agent planned and deferred
 
-`pi` has a different extension system and no server that stays up, so it cannot receive work. Reopen if somebody wants `pi` as a caller only: the protocol allows it, and it would be a separate client.
+The design holds for both, and the protocol, the state machines and the records are written without any import of Pi Roam, so `pi` can use them later. `pi` has another extension system and no server that stays up: sending work needs an extension, and receiving work needs a long-running process around `pi`'s SDK. Both are planned as issues and not built yet. Taken up when the Pi Roam plugin has run between two real servers and somebody wants `pi` at one end.
 
 ### Its own routes, not Pi's page connection
 
