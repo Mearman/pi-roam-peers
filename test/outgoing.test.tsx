@@ -63,7 +63,7 @@ for (const viewport of [
 			page.calls.log.some(({ method }) => method === "close"),
 			false,
 		);
-		await page.user.click(page.screen.getByRole("button", { name: "Close", exact: true }));
+		await page.user.click(page.screen.getByRole("button", { name: /^Close$/ }));
 		await page.screen.findByText("Closed");
 	});
 }
