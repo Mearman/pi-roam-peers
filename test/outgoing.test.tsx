@@ -213,7 +213,7 @@ it("D4: a full offer needs an explicit choice to replace its last address", asyn
 	await page.user.click(await page.screen.findByRole("button", { name: "Scripted Pi" }));
 	await page.user.click(page.screen.getByRole("button", { name: "Read offer code" }));
 	await page.screen.findByText(/replace https:\/\/peer-7\.example/);
-	assert.equal(page.screen.queryByRole("button", { name: "Form link", exact: true }), null);
+	assert.equal(page.screen.queryByRole("button", { name: /^Form link$/ }), null);
 	const form = page.calls.hold(OutgoingKind.contract, "redeem");
 	await page.user.click(page.screen.getByRole("button", { name: "Form link and replace last address" }));
 	assert.deepEqual((await form.made).args, [{ code, address: "http://127.0.0.1:1", replaceLast: true }]);
