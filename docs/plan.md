@@ -67,7 +67,7 @@ Binary fields are base64url without padding. Each salt gives a key of its own, s
 
 ### 4.3 Forming a link
 
-The code is `pirp1.` followed by base64url of a JSON object: offer id (16 bytes), secret (32 random bytes), the public half of an X25519 pair that the receiver makes with the offer, addresses, the receiver's name, the limits, the days the link will last and the versions the receiver speaks, so the caller's administrator sees the terms before anything is sent (F7). The receiver keeps the offer id, the secret and the private half `e_r` (both in the vault, until the link is confirmed or the offer ends) and the offer's end.
+The code is `pirp1.` followed by base64url of a JSON object: offer id (16 bytes), secret (32 random bytes), the public half of an X25519 pair that the receiver makes with the offer, addresses, the receiver's name, the limits, the days the link will last and the versions the receiver speaks, so the caller's administrator sees the terms before anything is sent (F7). The receiver keeps the offer id, the secret and the private half `e_r` (both in the vault, until the link is confirmed or ended, or the offer ends unused) and the offer's end.
 
 ```text
 caller    e_c = new X25519 pair; records the redemption (offer id, secret, e_c, request salt) in the vault before sending
@@ -80,7 +80,7 @@ receiver  { "v": 1, "salt", "box" }                sealed with HKDF(ikm, salt, "
                                                    { link id, receiver's name, terms }
 caller    derives the same ikm from e_c and the public half in the code, so only the holder of e_r can have answered;
           keeps the link key in the vault, forgets the code and e_c, sends the sealed request `confirm`
-receiver  on the first request it can open with the link key: link in use; the kept answer, the secret and e_r forgotten
+receiver  on `confirm`, and on no other request: link in use; the kept answer, the secret and e_r forgotten
 ```
 
 The same redemption (same offer, same `pub`) gets the kept answer again until the link is confirmed or removed. Another `pub` for a used offer is a stranger's (404). Both bodies are sealed whole, so names, limits and expiry are covered by the proof of the code (F3). The link's limits are the offer's: changing them before the redemption withdraws the offer.
@@ -89,7 +89,7 @@ The same redemption (same offer, same `pub`) gets the kept answer again until th
 
 | Request | Fields | Answer |
 | --- | --- | --- |
-| `confirm` | caller's name | receiver's name |
+| `confirm` | none | the link is in use |
 | `start` | task, its name, links crossed, who asked, text | recorded, or refused |
 | `input` | task, input, text | recorded, or refused |
 | `stop` | task | recorded, or the outcome of a task that has no report: its refused start, or stopped on a full link (T22) |
@@ -111,10 +111,10 @@ The kinds of report: `accepted`; `ended`, with the answer and whether it is cut,
 **Lane** (`receiver/lane.ts`): one worker per unfinished task, started from the store when the plugin goes live and when a task is recorded. It takes the next step the rows ask for and records it:
 
 1. Make the session in the link's place as the person who made the offer (`makeWorkspace` with `SessionWorkspace`), then record its id. A session whose id was never recorded is removed on the next start: sessions made for a link are named with the task's id until recorded.
-2. Look whether somebody else has written since the last look (that ends the task, T21). Nothing is placed while an input before it has not ended (T4), or once a stop is recorded (T18). Record "placing" for the next input with the time of the newest answer so far, then `SessionControl.send` with the recorded conversation, a fixed author and the input's id as `requestId`. The same call after a crash places nothing twice.
-3. Wait for the session to come to rest: its row's summary in the place's `children` (`run`, `busy`, which counts its helpers, `answeredAt`), and no task it or a session it made handed on still open (T5). Then `SessionControl.answer`. Archived, removed, stopped by a person or written to by somebody else ends the task here as well (T21).
+2. Look whether somebody who is neither this plugin nor a helper of the session has written since the last look (T21). Nothing is placed while an input before it has not ended (T4), or once a stop is recorded (T18). Record "placing" for the next input with the time of the newest answer so far, then `SessionControl.send` with the recorded conversation, a fixed author and the input's id as `requestId`. The same call after a crash is how the session is asked whether it has the input (T8): Pi takes a request id once and answers a repeat from its record. When the session has no answer to give, the task fails as `unclear`.
+3. Wait for the session to come to rest: its row's summary in the place's `children` (`run`, `busy`, which counts its helpers, `answeredAt`), no task it or a session it made handed on still open, and no outcome of such a task still waiting to be put into the session (T5). Then `SessionControl.answer`. Archived, removed, stopped or written to by somebody else ends the task here as well (T21). After writing, the session and its helpers go on and only the tasks handed on are stopped. After the other three everything is.
 4. Record the outcome and its report in one transaction.
-5. When a stop is recorded, and when the task fails: `SessionControl.stop` for the session and its helpers until all are at rest, and a stop asked for of every task they handed on that has not ended. Then record the end with its report, which names the inputs cut short and dropped and the number of tasks handed on that are still open. One last report says how many of those were never confirmed (T19).
+5. When a stop is recorded, and when the task fails: `SessionControl.stop` for the session and its helpers until all are at rest, and a stop asked for of every task they handed on that has not ended. Then record the end with its report, which names the inputs cut short and dropped and the number of tasks handed on that are still open. One last report says for how many of those their own end, or that of anything below them, was never confirmed (T19).
 
 A `start` or an `input` is decided in the transaction that records it: the link's state and expiry, whether the offering person may still start sessions in the place, the limits, the links crossed, and the 10,000 records a link holds (L3 to L7, C3, Q7).
 
@@ -122,7 +122,7 @@ A `start` or an `input` is decided in the transaction that records it: the link'
 
 **Ends**: revoke, close, a removed place or thing, a link never confirmed and a restore go through one function, so each stops the tasks the same way. A person who loses the place ends nothing: new work is refused (L3). A revoked link's record keeps its key for the one answer it still gives, until an administrator removes the thing. Removing the thing of a link in use revokes it first and keeps the record with its key for 30 days more, so that the caller can still be told. The things of a removed place go the same way (L10).
 
-**Restored store**: the store holds a random mark, and a file beside it in the server's data folder holds the same one. Pi's backup carries stores and not that file. When the two differ at a start, or the file is missing while the store holds a mark, the store was restored: before the route or any loop starts, every link is ended, incoming ones as revoked and outgoing ones as closed, every offer is withdrawn, and both marks are made new (R1). The closings are sent by the loops afterwards. Whoever puts back a whole machine removes the file first, which has the same effect (section 11 of the design).
+**Restored store**: the store holds a random mark, and a file beside it in the server's data folder holds the same one. Pi's backup carries stores and not that file. When the two differ at a start, or the file is missing while the store holds a mark, the store was restored: before the route or any loop starts, every link is ended, incoming ones as revoked and outgoing ones as closing, with their open tasks Lost, every offer is withdrawn, and both marks are made new (R1). The closings are sent by the loops afterwards. Whoever puts back a whole machine removes the file first, which has the same effect (section 11 of the design).
 
 ## 6. Caller
 
@@ -132,11 +132,11 @@ A `start` or an `input` is decided in the transaction that records it: the link'
 
 **Asking**: a start, a follow-up or a stop is refused or recorded with its id in one transaction, before the network is touched: the right to use the link, its switch for agents, the size of the text, that an agent's session started the task, and the sessions a task has reached (L9, Q7, C1).
 
-**Sender** and **follower** (`caller/link.ts`): one loop each per usable link, started when the plugin goes live. The sender delivers what is recorded and not confirmed, in order per task and one input at a time (T4), with `core/backoff.ts`. Once a stop is asked for, nothing of that task is sent but the stop (T9). The follower keeps one `reports` request open while a task of the link has not ended or a last report about handed-on work is still to come (T14), and records each page with its last report in one transaction. How a task ended, and what became of its inputs, comes from the reports alone (T22). A report about something this side never recorded, or `gone_back`, ends the link (R2). An answer that does not open under the link's key changes only what the link shows about being reached (Q6). Answers are read up to a limit of 1 MiB and cut off past it (Q7).
+**Sender** and **follower** (`caller/link.ts`): one loop each per usable link, started when the plugin goes live. The sender delivers what is recorded and not confirmed, in order per task and one input at a time (T4), with `core/backoff.ts`. Once a stop is asked for, nothing of that task is sent but the stop (T9). The follower keeps one `reports` request open while a task of the link has not ended or a last report about handed-on work is still to come (T14), and records each page with its last report in one transaction. That a task failed or was stopped, and what became of its accepted inputs, comes from the reports alone. A refusal for good, and the two answers to a stop that carry an outcome, settle what they name at once and are told to the asker the same way (T4, T22). A report about something this side never recorded, `unknown_task` for something the receiver had confirmed, and `gone_back` end the link (R2). An answer that does not open under the link's key changes only what the link shows about being reached (Q6). Answers are read up to a limit of 1 MiB and cut off past it (Q7).
 
 **Delivery** (`caller/deliver.ts`): a report for a session goes in with `SessionControl.send`, its id as `requestId`, as the plugin's own entry kind, so the transcript draws it with its origin and the agent reads it inside a marked block. When it cannot be told after a crash whether it went in, it is not sent again and the task's list says so (T15).
 
-**No chaining**: the server keeps a table of the sessions a received task has reached (C1): the task's own session, every session that a reached one made (Pi records who made a session), and every session that a reached one wrote to (a part of the plugin in each session's worker reports an input whose author is another session). A row says by which task and in which of the three ways, and a session can have several. Before recording a task the caller's server looks the asking session up there. A session with a row is refused. The exception is a task's session or helper whose rows all name that task and never a session outside these, while the task's link allows onward delegation: it sends the task's count plus one (C3).
+**No chaining**: the server keeps a table of the sessions a received task has reached (C1): the task's own session, every session that a reached one made (Pi records who made a session), and every session that a reached one wrote to (a part of the plugin in each session's worker reports an input whose author is another session). A row says by which task and in which of the three ways, and a session can have several. Before recording a task the caller's server looks the asking session up there. A session with a row is refused. The exception is a task's session or helper whose rows all name that task and never a session outside these, while the task has not ended and its link allows onward delegation and has neither expired nor ended: it sends the task's count plus one (C3). This is decided when the work is asked for, in the transaction that records it.
 
 ## 7. Agents and people
 

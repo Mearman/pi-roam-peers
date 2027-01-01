@@ -208,7 +208,7 @@ verify: a written review by a model that wrote none of the code, each finding fi
 Codes and keys in logs, errors, lists and agent-readable places; strangers' answers; sizes; rights.
 
 ### W29 Installed as people install it
-depends: W22 W26
+depends: W22 W26 W27 W28
 implements: -
 care: routine
 verify: the end to end run installs the plugin from the repository's address, and a version is tagged with its changelog
@@ -257,7 +257,7 @@ verify: an end to end run with `pi` as receiver, including a restart
 A long-running process around `pi`'s SDK that serves the route, keeps the records, makes one session per task and is bound to one folder as its place.
 
 ### W36 Setting up links for pi from a terminal
-depends: W34
+depends: W34 W35
 implements: F1 F2 F7
 care: routine
 verify: command tests for offering, entering a code, listing and ending
