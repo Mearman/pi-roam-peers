@@ -1,6 +1,7 @@
 import {
 	allow,
 	type Ctx,
+	constant,
 	deny,
 	type FacetHost,
 	type PiRoamPrincipal,
@@ -64,7 +65,7 @@ export function servePeerToolReads(host: FacetHost<PiRoamPrincipal>): void {
 		},
 		{
 			admit: (_params, principal) =>
-				principal?.kind === "worker" ? allow({}) : deny("Peer tool reads need a session worker."),
+				constant(principal?.kind === "worker" ? allow({}) : deny("Peer tool reads need a session worker.")),
 		},
 	);
 }

@@ -238,7 +238,13 @@ it("L9: Use is required for starts and follow-ups, ownership is checked by the s
 	const local = await f.link(other.workspace);
 	const task = taskId(await ask(first, `return await ${call("start", { link: shared.thing, text: "First input" })};`));
 
-	assert.deepEqual(json(await ask(other, `return { tasks: await ${call("tasks", {})} };`)), { tasks: [] });
+	const otherTask = taskId(
+		await ask(other, `return await ${call("start", { link: shared.thing, text: "Other input" })};`),
+	);
+	assert.notEqual(otherTask, task);
+	assert.deepEqual(json(await ask(other, `return { tasks: await ${call("tasks", {})} };`)), {
+		tasks: [{ link: shared.thing, task: otherTask, state: "waiting" }],
+	});
 	const send = await ask(other, `return await ${call("send", { task, text: "Unauthorised follow-up" })};`);
 	assert.match(send.text, /This task belongs to another session/);
 	const stop = await ask(other, `return await ${call("stop", { task })};`);
