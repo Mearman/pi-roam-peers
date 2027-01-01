@@ -44,6 +44,35 @@ describe("limits", () => {
 	});
 });
 
+/** What reorders or breaks a line of text, or is no character: refused in a name another server states (V3). */
+const DISRUPTIVE = [
+	...[0x00, 0x0a, 0x7f, 0x9b, 0x061c, 0x200e, 0x200f, 0x2028, 0x2029],
+	...[0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069],
+	// Halves of a surrogate pair on their own, which JSON can write only as escapes.
+	...[0xd800, 0xdfff],
+];
+
+const hex = (point: number) => `U+${point.toString(16).toUpperCase().padStart(4, "0")}`;
+
+describe("V3: a name in a code is one line of text that reads as written", () => {
+	for (const point of DISRUPTIVE) {
+		it(`V3 refuses a name with ${hex(point)}`, () => {
+			const code = codeWith({ n: `a${String.fromCodePoint(point)}b` });
+			assert.throws(() => decodeCode(code), coded("bad-code"));
+		});
+	}
+	it("V3 refuses a lone surrogate written as a JSON escape", () => {
+		const json = JSON.stringify(payload).replace('"Workstation"', '"a\\ud800b"');
+		assert.ok(json.includes("\\ud800"));
+		assert.throws(() => decodeCode(codeOf(json)), coded("bad-code"));
+	});
+	it("V3 keeps the joiners of emoji and scripts", () => {
+		for (const name of ["\u{1f469}\u200d\u{1f4bb}", "\u0645\u06cc\u200c\u062e", "\u05de\u05d7\u05e9\u05d1"]) {
+			assert.equal(decodeCode(codeWith({ n: name })).receiver, name);
+		}
+	});
+});
+
 describe("F2: the offer code", () => {
 	it("is pirp1. and base64url of the offer under short keys", () => {
 		assert.equal(encodeCode(offer), codeOf(JSON.stringify(payload)));
@@ -95,9 +124,6 @@ describe("F2: the offer code", () => {
 		["an address that is no text", { a: [{ origin: "https://pi.example" }] }],
 		["an empty name", { n: "" }],
 		["a name of 81 characters", { n: "n".repeat(81) }],
-		["a name with a newline", { n: "a\nb" }],
-		["a name with a delete character", { n: "a\u007f" }],
-		["a name with a C1 control character", { n: "a\u009b" }],
 		["no task at once", { l: { followUps: true, tasksAtOnce: 0, onward: false } }],
 		["21 tasks at once", { l: { followUps: true, tasksAtOnce: 21, onward: false } }],
 		["half a task", { l: { followUps: true, tasksAtOnce: 1.5, onward: false } }],
