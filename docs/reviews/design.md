@@ -27,3 +27,145 @@ The requirements checklist missed its first planted defect (a boundary that read
 | A session's own crash recovery can repeat a step | Said as a limit, not hidden behind "once" (sections 6.2 and 11) |
 | Messages to an existing session with links of its own pass the no-chaining rule | Kept as a limit, and the offer's form says whether the place has such a way out (C4) |
 | Whose administrator, which version answer counts, which addresses, size limits on the caller | Terms, Q7, Q8, Q9 |
+
+## Round 1
+
+The second reader of the section findings first let one of the false findings shown to it stand, so its verdicts were thrown away. It was told to look for the passage that answers a finding before it decides, given new false findings, and then refused them all.
+
+Confirmed:
+
+| Read | Weight | Finding | Changed |
+| --- | --- | --- | --- |
+| whole document | major | Once the expiry has passed, the receiver has destroyed the key of a revoked or closed link, so a caller not answered by then can never have the revocation or close confirmed, and asks until its administrator ends the asking. | L7, L8 |
+| whole document | major | After a restore an administrator can bring a revoked link back without knowing it. | R1, section 11 |
+| whole document | major | After the receiver is restored, an input that already ran can run again. | T8, R1, section 11 |
+| whole document | minor | A start says whether it was sent before, which makes its repeat differ from its first delivery, and Q4 refuses a repeat with different content. | T11 (a start no longer says it) |
+| whole document | minor | Q3 says a repeat changes nothing its first delivery did not change, while T3 needs a repeat to be accepted after a refusal for now. | Q3 |
+| whole document | minor | If the answers to the confirming request are lost, the caller drops the link while the receiver keeps it in use. | F6 |
+| whole document | minor | The caller's state table lets ended tasks move to Stopping, and no report tells the caller that a task is Working. | section 6.1, T12 |
+| whole document | minor | A stop that arrives before the start has no state at the receiver and no answer that takes the caller out of Stopping. | section 6.1, T18 |
+| whole document | minor | A follow-up accepted and still held when its task stops or fails has no outcome of its own, although the task's end is still reported. | T4, T12 |
+| whole document | minor | T15 applies T8's rule to delivering a report, and T8's way out for an unclear case is to fail the task, which cannot apply to an ended one. | T15 |
+| whole document | minor | A stop is confirmed as done while work the task handed on to another server may still run, and nothing tells the caller so. | T19, T20 |
+| whole document | minor | Nothing tells the caller that the limits or the expiry changed. | L6 |
+| whole document | minor | A caller can make the receiver keep an unlimited number of records without using a task slot. | Q7 |
+| whole document | major | What a person at the receiver wrote in a task's session can reach the caller through the answer to a later follow-up. | T16, T21 |
+| sections 1 to 3 | major | L4 and L6 do not say whether turning onward delegation off stops tasks already running from handing further work on. | L6, C1 |
+| sections 1 to 3 | major | The 365-day maximum on expiry has no defined starting point once an administrator sets a later expiry. | L4, L6 |
+| sections 1 to 3 | major | After the offer's maker loses rights in the place, follow-ups to existing tasks are still accepted, apparently with the rights held when each task started. | L3 |
+| sections 1 to 3 | minor | L5's rule for unknown task ids, read literally, also covers a start, and does not fit how an early or overflow stop is answered. | L5 |
+| sections 1 to 3 | major | L7 requires the list to say whether the caller has had the revoked answer, which the receiver cannot know from having sent it. | L7 |
+| sections 1 to 3 | minor | L2 says no message from another server creates a link, yet the caller's redemption message is what creates it on the receiver. | L2 |
+| sections 4 and 5 | major | A refused or too-late redemption has no defined terminal outcome, and read literally the caller treats the refusal as "unreachable" and keeps trying. | F5 |
+| sections 4 and 5 | major | F6 does not say whether giving up an unconfirmed link asks the receiver to close it. | F6 |
+| sections 4 and 5 | major | Q7 does not say what happens to a stop for a task that a full link does hold. | Q7 |
+| sections 4 and 5 | major | Q7 does not say whether a full link refuses a new start or follow-up for good or for now. | Q7 |
+| sections 4 and 5 | major | A request or answer over the size limit is rejected before it can be authenticated or recorded, so it is retried without end. | Q7 |
+| sections 4 and 5 | major | Q6 forbids the caller from ending a link or task on its own, but R1 requires a restored caller to do so. | Q6 |
+| sections 4 and 5 | major | Nothing says which protocol version a caller uses when both sides share more than one. | Q8 |
+| sections 4 and 5 | minor | Retry timing for the confirmation and for reads is unspecified, because the rule Q6 cites covers neither. | Q6 |
+| sections 4 and 5 | minor | The code is said to carry "the expiry", but the default expiry is counted from a moment that has not happened when the code is made. | F7 |
+| sections 4 and 5 | minor | F3 says the code is never sent to any server, but the caller's server has to receive it from its administrator. | F3 |
+| section 6 | major | "Come to rest" does not say whether an input has ended while the agent's turn is over but a helper, a background job or a handed-on task will wake it again. | T5 |
+| section 6 | major | T10 prevents a re-run agent request from duplicating a task, but nothing prevents a re-run follow-up request from becoming a second input that is worked on twice. | T10 |
+| section 6 | major | The five input outcomes and the caller's state definitions leave several real cases with no outcome or with the wrong state. | T4 |
+| section 6 | major | The count of handed-on tasks not confirmed as ended is given once in the stop's confirmation, and no report ever updates it. | T12, T19 |
+| section 6 | major | Helpers and handed-on tasks are only partly covered on a stop and not covered at all when a task fails. | T19 |
+| section 6 | major | T21 says a taken-over session is no longer the task, so it is undecided whether the ban on using the receiver's links still applies to it. | T21, C1 |
+| section 6 | major | T7 requires every stop to be recorded before it is acted on, while Q7 caps remembered ids and does not say what happens to a stop for a held task on a full link. | Q7 |
+| section 6 | minor | T14 counts its five seconds from when a report is recorded, which cannot be met for reports recorded while the servers could not reach each other. | T14 |
+| section 6 | minor | T11 forbids resending what the receiver confirmed, although the caller cannot know of a confirmation that was lost. | T11 |
+| section 6 | major | T15 only sets an upper bound on delivery, so never putting an answer in front of the agent satisfies it. | T15 |
+| section 6 | major | T15 delivers to the agent that started the task, not to a different asker of a follow-up. | T15 |
+| sections 7 to 11 | major | R1 and R2 do not end a link that was formed after the restored copy was made, because the restored server does not hold it. | R1 |
+| sections 7 to 11 | major | Neither side detects a caller that went back to older records without noticing, although the table and section 11 say the other side does. | R2, section 11 |
+| sections 7 to 11 | major | An unnoticed restore of the receiver can bring a revoked link back into use, and neither R2 nor section 11 says so. | section 11 |
+| sections 7 to 11 | major | After an unnoticed restore, an input can run twice even though the caller had heard of its acceptance. | section 11 |
+| sections 7 to 11 | major | C1 does not say whether a task's own session stays barred after the task ends or a person takes the session over. | C1 |
+| sections 7 to 11 | major | Revoking does not end the exposure from a stolen key when the thief uses it to pose as the receiver. | section 11 |
+| sections 7 to 11 | major | D3 lets "its administrator" turn on announcing the whole server, but the design defines administrators only for a place or a link. | D3 (an owner decides) |
+| sections 7 to 11 | major | V3's list of untrusted text omits failure reasons and refusal words from the other server. | V3, T12 |
+| sections 7 to 11 | minor | The section 8 task row disagrees with section 6 on what the caller is shown about a stop. | section 8 |
+| sections 7 to 11 | minor | R2 has the receiver end a link as a caller's action. | R2 |
+| sections 7 to 11 | minor | The crash row promises the input is placed once, but T8 allows the task to fail instead. | section 10 |
+| sections 7 to 11 | minor | The dropped-connection row says a repeat gets the recorded answer, but a refusal for now is not recorded. | section 10 |
+| sections 7 to 11 | minor | The unreachable-stop row cites T20 for resending, which is T9's rule. | section 10 |
+
+Not upheld by the second reader:
+
+- With onward delegation off, a task can still pass work on through an existing session at the receiver that has links.
+- Whether an Answered task is unfinished, and whether a stop of it does anything, is left open.
+- L9 gives no default for whether agents on the caller may use a link, and does not say what "use" covers. (the document now names a default all the same, L9)
+- L7 stops "unfinished" tasks, a term the document never defines and that may or may not include Answered tasks.
+- The confirmation request "carries nothing else", although Q3 requires every request to be a read or to carry an id.
+- Q1 says every answer over a link is authenticated, but Q8 and Q5 describe answers that are not.
+- F1 lets "an administrator of the receiver" make an offer, but administrators are defined per place and L2 requires one of the link's place.
+- T4 promises that follow-ups are worked on in the caller's order, but nothing lets the receiver know that order or makes the caller hold a later input until an earlier one is confirmed. (the document now says how the order is kept, T4)
+- T16 and T21 cover a person writing in the task's session but not another agent on the receiver writing there.
+- T13 sends an id mismatch to R2, but R2's receiver rule covers only a report the receiver has not made yet.
+- R1 orders ending the links before answering or sending, but not before the server places inputs from its restored records. (R1 now names placing too)
+- C1 and C3 do not say whether an allowance of onward delegation, or which hop count, applies to descendant and messaged sessions.
+- C3 does not say what count the first server sends, so the longest allowed chain can be three links or four. (C3 now says what the first server sends)
+- The reason of a failure reaches the caller as free text with no limit on what it may reveal. (reasons now come from a fixed list, T12)
+- D4 does not say how an address filled in from discovery relates to the addresses carried in the offer code.
+- V4 does not say whether a revoked or closed link still "exists" for keeping its task list.
+- Section 11's key storage rule can be weaker than V5's ban on anything an agent can read.
+
+## Round 2
+
+Read again from the start by fresh reviewers, after the changes of round 1.
+
+Confirmed:
+
+| Read | Weight | Finding | Changed |
+| --- | --- | --- | --- |
+| whole document | minor | The receiver can confirm a link before the caller has a recoverable record of it. | F5 |
+| whole document | major | The temporary-refusal path leaves it undefined how the receiver enforces the original content of a request ID. | Q4, T7 |
+| whole document | minor | A linked caller can require an unbounded number of stop records for one known task. | Q7, T7 |
+| whole document | minor | L6 can make the caller discard the freshest authenticated limits. | L6 |
+| whole document | minor | T4 requires inputs to pass through Accepted even when their specified outcome means the receiver never accepted them. | T4 |
+| whole document | major | The report polling rule can leave later task events unread indefinitely. | T14 |
+| whole document | major | A task can start onward work through an existing session that the completion and stop rules omit. | C1 |
+| whole document | minor | F6 leaves the receiver’s handling of a start on an unconfirmed link undefined. | F6 |
+| whole document | major | A direct child’s stop confirmation can hide work that is still running another link away. | T19 |
+| sections 1 to 3 | major | L9 lets an administrator take use of a link away but does not say what happens to starts and follow-ups already asked for and not yet delivered, and the delivery rules elsewhere still send them. | L9 |
+| sections 1 to 3 | major | A link and its administrators are defined through a place, but nothing says what happens to the link when that place is removed on either side. | L10 |
+| sections 1 to 3 | major | L3 does not say whether a follow-up held under T4 is checked again when it is placed, or what happens to a task already running when the offer's maker loses the right to start sessions. | L3 |
+| sections 1 to 3 | major | L9 can be read as fixing who may use the link at the moment it is formed, or as following the place's membership from then on. | L9 |
+| sections 4 and 5 | major | Q8 can strand a link for good when both sides still share a version, because the caller may not act on the only message that tells it the new one. | Q8 |
+| sections 4 and 5 | minor | The document does not decide whether the refusal of a redemption (expired, withdrawn or used offer) proves the code, or what the caller does when it gets one. | F5 |
+| sections 4 and 5 | major | A replayed or late request can make the receiver record that the caller was told of a revocation when it was not, although Q3 says a replay does nothing beyond what the caller asked for once. | L7 |
+| sections 4 and 5 | major | Nothing says whether a forming survives a caller restart after the redemption is sent, so "A lost answer is harmless" does not hold when the answer is lost to a crash. | F5 |
+| section 6 | major | T19 does not say whether stopping a resting task also stops tasks that earlier, finished inputs handed on and that are still Answered. | T19 |
+| section 6 | minor | T7 says only a full link answers without a record, which T3 and Q7 contradict. | T7 |
+| section 6 | minor | T12's list of report kinds has lost the separator that makes "stopped" a kind of its own. | T12 |
+| sections 7 to 11 | major | Section 11 tells an administrator to end the links before putting a machine back, but when that is done on the machine being restored, the restore can erase it. | section 11 |
+| sections 7 to 11 | major | C3 counts links only for tasks, so a follow-up from a deeply chained session into a shallower task resets the depth, and honest servers can loop without end. | L9 (an agent follows up only what its session started) |
+| sections 7 to 11 | major | C1 does not settle whether a task's session that gets a message from another task's session is barred, because "another origin" is never defined. | C1 |
+| sections 7 to 11 | major | C1 to C3 do not say whether onward delegation still applies to a session once its link has expired, been revoked or been taken off the list. | C1, C3 |
+| sections 7 to 11 | major | R2 can only detect a receiver that went back, and nothing says what a caller that went back does with reports about tasks it no longer has. | R2 |
+| sections 7 to 11 | major | R1 says every link is ended before anything is sent, but ending an outgoing link "as if closed by its administrator" consists of sending a close and waiting for the answer. | R1 |
+| sections 7 to 11 | minor | When the receiver is the one that finds a report missing under R2, neither side is told why the link ended. | R2 |
+| sections 7 to 11 | major | R1 applies only to a server that "finds" it was restored, and never says which kinds of restore it must be able to find. | R1 |
+
+Not upheld by the second reader:
+
+- L5 promises isolation from other sessions that the delegated agent’s ordinary permissions can cross. (L5 now says so itself)
+- The restart instructions can resend a start that the caller already gave up when a stop was requested. (the table row now names the stop, section 10)
+- A detected caller restore can leave a forgotten link and its work active at the receiver without any signal that the restore happened. (R1 now says what each side sees)
+- D4 leaves it unclear whether selecting a discovery result changes an existing link’s routes. (D4 now says so itself)
+- C1 prohibits the onward delegation that C3 and L4 allow a receiver administrator to grant. (C1 now names the exception)
+- L4 and L6 give incompatible rules for lowering the concurrency limit below current usage. (T3 now decides alone, L4)
+- Q7 exempts requests at capacity from records that T7 and L5 require. (T7 now names the exceptions)
+- Stopping a task can discard the only way to recover an input’s permanent refusal. (Dropped is now defined by the reports, T4, T22)
+- Removing a revoked link before the caller reconnects defeats the failure table’s promised revocation notice. (L7 and the row now name the condition)
+- L4's definition of "Tasks at once" and T3's refusal rule give different results for a follow-up to a Working task after the limit has been lowered. (L4 now leaves it to T3)
+- The definition of Dropped gives the outcome "not worked on" to an input that the receiver may already have worked on and answered. (the outcome now comes from the reports alone, T4, T22)
+- Nothing obliges the caller to fetch outstanding reports once it has learnt that its last task has ended, so an answer can be lost. (a stop no longer tells the end itself, T22)
+- When a person takes over a task's session by writing in it, the design does not say whether the running work, helpers and handed-on tasks are ended or carry on. (T21 now says it)
+- It is not decided whether a handed-on task that becomes Lost counts as "confirmed as ended". (T19 now says what becomes of the number)
+- T3 and the L4 row it relies on differ on a follow-up to a Working task after the limit has been lowered. (L4 now leaves it to T3)
+- T4 gives a follow-up's placement time in terms of the agent, while T5 says an input can still be running after the agent has finished. (T4 now names the end of the input)
+- The receiver has no state or stated answer for a stop of a task whose start it has already refused for good. (T22 now names the case)
+- C1's bar on using links at all also takes away a barred session's ability to stop work it had already handed over, while its last sentence suggests only hand-overs are checked. (C1 now allows stopping)
+- Section 8 shows the receiver a link name given by its administrator, but no requirement lets an administrator give one. (F1 now names it)
