@@ -186,6 +186,10 @@ function refusedLink(code: Refusal["code"]): LinkEnd | undefined {
 	return undefined;
 }
 
+function wasRefused(input: CallerInput): boolean {
+	return input.phase === "ended" && input.outcome.kind === "refused";
+}
+
 function confirmStop(task: CallerTask, result: StopResult): Change {
 	if (task.stop === undefined) throw new Error("Confirmation for an unrecorded stop");
 	if ("outcome" in result && (task.confirmed || task.handedOn !== undefined || task.stop.phase === "recorded")) {
@@ -211,10 +215,11 @@ function applyReport(task: CallerTask, report: Report, now: number): Change {
 
 	switch (report.kind) {
 		case "accepted":
+			if (wasRefused(task.inputs[0])) return { ...unchanged(task), linkEnd: "gone-back" };
 			return confirmInput(task, task.id);
 		case "ended": {
 			const input = task.inputs.find((entry) => entry.id === report.input);
-			if (input === undefined) return { ...unchanged(task), linkEnd: "gone-back" };
+			if (input === undefined || wasRefused(input)) return { ...unchanged(task), linkEnd: "gone-back" };
 			if (hasEnded(task) || input.phase === "ended") return unchanged(task);
 			const tell: Notice[] = [];
 			const inputs = mapInputs(task.inputs, (entry) =>
@@ -228,7 +233,8 @@ function applyReport(task: CallerTask, report: Report, now: number): Change {
 				return { ...unchanged(task), linkEnd: "gone-back" };
 			}
 			const cutShort = new Set(report.cutShort);
-			const known = new Set(task.inputs.map((input) => input.id));
+			const known = new Set<string>();
+			for (const input of task.inputs) if (!wasRefused(input)) known.add(input.id);
 			if (report.cutShort.some((id) => !known.has(id)) || report.dropped.some((id) => !known.has(id))) {
 				return { ...unchanged(task), linkEnd: "gone-back" };
 			}
@@ -333,7 +339,7 @@ type ReportChange = {
 
 /**
  * Apply an authenticated report answer using the caller's last persisted cursor (T13). Persist the returned tasks, new reports, cursor and notices together.
- * Replayed numbers add nothing. A conflicting cursor or a reference to an unknown task or input signals R2. A page with a gap cannot advance the cursor and throws.
+ * Replayed numbers add nothing. A conflicting cursor, unknown task or input, or report of work on a refused input signals R2. A page with a gap cannot advance the cursor and throws.
  */
 export function applyReports(
 	tasks: ReadonlyMap<string, CallerTask>,
