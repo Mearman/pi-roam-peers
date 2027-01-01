@@ -10,7 +10,7 @@ import {
 import { Things } from "@earendil-works/pi-roam/v1/server";
 import { type Sealed, Secrets, withSecret } from "@earendil-works/pi-roam/v1/server/secrets";
 import { compile, lit, obj, str } from "@earendil-works/pi-schema";
-import type { Asked, ReachFailure, Terms } from "../contract.ts";
+import type { Asked, ContactFailure, Terms } from "../contract.ts";
 import { parseAddress } from "../core/address.ts";
 import { nextDelay } from "../core/backoff.ts";
 import { fromBase64url, randomBytes, toBase64url } from "../core/bytes.ts";
@@ -397,8 +397,8 @@ export class CallerLinks {
 		}
 	}
 
-	async #failure(row: LinkRecord, progress: Redeeming | Linked, failure: ReachFailure, ctx: CtxHere): Promise<void> {
-		await this.#write({ ...row, progress: { ...progress, failure } }, ctx);
+	async #failure(row: LinkRecord, progress: Redeeming | Linked, failure: ContactFailure, ctx: CtxHere): Promise<void> {
+		await this.#write({ ...row, badPage: undefined, progress: { ...progress, failure } }, ctx);
 	}
 
 	async #call(

@@ -5,11 +5,12 @@ import { createServer } from "node:http";
 import { it, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
-	BACKGROUND_CONTEXT as context,
 	type Ctx,
+	BACKGROUND_CONTEXT as context,
 	type PiRoamPrincipal,
 	sleep,
 	type ThingId,
+	until,
 	Workspace,
 	type WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
@@ -17,7 +18,6 @@ import { FileVaultKind } from "@earendil-works/pi-roam/v1/secrets";
 import { OneThing, Things } from "@earendil-works/pi-roam/v1/server";
 import { Secrets } from "@earendil-works/pi-roam/v1/server/secrets";
 import { owner, type TestServer, testServer, within } from "@earendil-works/pi-roam/v1/testing";
-import { until } from "@earendil-works/pi-roam/v1";
 import { newRecord, OutgoingStore } from "../caller/store.ts";
 import { OutgoingKind } from "../contract.ts";
 import { randomBytes, toBase64url } from "../core/bytes.ts";
@@ -137,7 +137,11 @@ async function caller(t: TestContext, peer: Peer) {
 	});
 	const target = await seed(server, peer);
 	return {
-		read: () => server.host.root(async (ctx) => (await ctx.get(OutgoingStore, {})).read(target, ctx), context),
+		read: () =>
+			server.host.root(
+				async (ctx) => (await ctx.get(OutgoingStore, {})).read({ thing: target.thing }, ctx),
+				context,
+			),
 		start: (task: string, text = "Run a task") =>
 			asOwner(server, async (ctx) => {
 				const { start } = await ctx.get(OutgoingKind.contract, target);
@@ -205,7 +209,7 @@ it("T6, T11, T13, T14, Q6 and Q7: retries a lost start, commits each page with i
 	poll.answer({ ok: true, reports: [accepted, { ...ended, number: 3 }] });
 	await untilFound(async () => {
 		const row = await live.read();
-		return row?.progress.step === "formed" && row.progress.failure?.reason === "bad-answer" ? row : undefined;
+		return row?.badPage ? row : undefined;
 	});
 	assert.equal((await live.read())?.after, undefined);
 	const repeat = await peer.take("start");
@@ -285,6 +289,8 @@ for (const reason of ["revoked", "gone_back"] as const) {
 		const b = await peer.take("start");
 		a.answer({ ok: true, recorded: true });
 		b.answer({ ok: true, recorded: true });
+		await live.state(first, "running");
+		await live.state(second, "running");
 		const poll = await peer.take("reports");
 		const refusal = { ok: false, code: reason, forNow: false, text: "The link ended." } satisfies Omit<
 			Extract<Answer, { ok: false }>,

@@ -51,8 +51,7 @@ it("L9: a session's agents may use a link that lives in their Project", async ()
 			context,
 			{ principal: { kind: "worker", session: sessionOf(session) } },
 		);
-		// A Participant's: Use and what it gives, and nothing of Manage.
-		assert.deepEqual(granted, ["agentsMayUse", "link", "read", "send", "start", "stop", "tasks", "use"]);
+		assert.deepEqual(granted, ["agentsMayUse", "link", "read", "send", "start", "stop", "stopOwn", "tasks", "use"]);
 	} finally {
 		await server.close(context);
 		await copy.remove();
