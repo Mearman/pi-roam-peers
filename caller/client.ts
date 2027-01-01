@@ -1,4 +1,4 @@
-import type { ReachFailure } from "../contract.ts";
+import type { ContactFailure } from "../contract.ts";
 import { parseAddress } from "../core/address.ts";
 import { CoreError } from "../core/error.ts";
 import { MESSAGE_MAX_BYTES } from "../core/limits.ts";
@@ -27,7 +27,7 @@ export interface SendOptions {
 }
 
 type Reached<T> = { kind: "answer"; answer: T; address: string };
-type Unreachable = { kind: "unreachable"; failure: ReachFailure };
+type Unreachable = { kind: "unreachable"; failure: ContactFailure };
 
 /** The outcome of asking over a link, with authentication required for answers and refusals. */
 export type Result<Op extends Request["op"]> =
@@ -54,7 +54,7 @@ async function readBody(body: ReadableStream<Uint8Array>): Promise<unknown> {
 	}
 }
 
-function failureFor(value: unknown): ReachFailure {
+function failureFor(value: unknown): ContactFailure {
 	try {
 		return { reason: "other-version", versions: readUnsupportedVersion(value).versions };
 	} catch (error) {
@@ -63,7 +63,7 @@ function failureFor(value: unknown): ReachFailure {
 	}
 }
 
-function prefer(previous: ReachFailure, next: ReachFailure): ReachFailure {
+function prefer(previous: ContactFailure, next: ContactFailure): ContactFailure {
 	if (previous.reason === "other-version" || next.reason === "no-connection") return previous;
 	return next;
 }
@@ -73,17 +73,20 @@ async function exchange<T>(
 	message: object,
 	options: SendOptions,
 	open: (value: unknown) => T,
+	serverWait = 0,
 ): Promise<Reached<T> | Unreachable> {
 	const addresses = [...new Set(routes.addresses.map((address) => parseAddress(address).origin))];
 	const preferred = addresses.indexOf(routes.lastAddress ?? "");
 	if (preferred > 0) addresses.unshift(...addresses.splice(preferred, 1));
 	const body = JSON.stringify(message);
-	let failure: ReachFailure = { reason: "no-connection" };
+	let failure: ContactFailure = { reason: "no-connection" };
 	for (const [index, address] of addresses.entries()) {
 		const remaining = options.deadline - Date.now();
 		if (remaining <= 0 || options.signal?.aborted) break;
 		const connection = new AbortController();
-		const limit = AbortSignal.timeout(Math.ceil(remaining / (addresses.length - index)));
+		// Divide the time available for reaching an origin without charging its long poll against that share.
+		const service = Math.min(remaining, serverWait);
+		const limit = AbortSignal.timeout(Math.ceil(service + (remaining - service) / (addresses.length - index)));
 		const signals = [connection.signal, limit];
 		if (options.signal !== undefined) signals.push(options.signal);
 		try {
@@ -127,8 +130,12 @@ export function send<R extends Request>(link: CallLink, request: R, options: Sen
 export async function send(link: CallLink, request: Request, options: SendOptions): Promise<Result<Request["op"]>> {
 	if (link.version !== undefined && link.version !== VERSION) throw new CoreError("bad-message");
 	const { message, salt } = sealRequest(link.key, link.link, request);
-	const result = await exchange(link, message, options, (value) =>
-		readAnswer(request.op, openAnswer(link.key, link.link, salt, value)),
+	const result = await exchange(
+		link,
+		message,
+		options,
+		(value) => readAnswer(request.op, openAnswer(link.key, link.link, salt, value)),
+		request.op === "reports" ? request.wait : 0,
 	);
 	if (result.kind === "unreachable") return result;
 	const { address, answer } = result;

@@ -106,13 +106,18 @@ export type OutgoingEnd = Static<typeof OutgoingEnd>;
 /** Why forming a link to another server failed. */
 export const OutgoingFailure = oneOf("unanswered");
 
-/** The last result of reaching a receiver. An unsealed version list is only a hint. */
-export const ReachFailure = union([
+const contactFailures = [
 	obj({ reason: lit("no-connection") }),
 	obj({ reason: lit("not-this-server") }),
-	obj({ reason: lit("bad-answer") }),
 	obj({ reason: lit("other-version"), versions: VersionsSchema }),
-]);
+] as const;
+
+/** Failure to receive an authenticated answer. An unsealed version list is only a hint. */
+export const ContactFailure = union(contactFailures);
+export type ContactFailure = Static<typeof ContactFailure>;
+
+/** What prevents the caller from using the last answer. */
+export const ReachFailure = union([...contactFailures, obj({ reason: lit("bad-answer") })]);
 
 export type ReachFailure = Static<typeof ReachFailure>;
 

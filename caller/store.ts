@@ -27,7 +27,7 @@ import {
 	WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import { Sealed } from "@earendil-works/pi-roam/v1/server/secrets";
-import { Asked, Id, OutgoingEnd, OutgoingLink, OutgoingTask, ReachFailure, Terms, Time } from "../contract.ts";
+import { Asked, ContactFailure, Id, OutgoingEnd, OutgoingLink, OutgoingTask, Terms, Time } from "../contract.ts";
 import {
 	applyReports,
 	type CallerEvent,
@@ -42,7 +42,7 @@ import { peersPlugin } from "../plugin.ts";
 import { Actor, recordAsk } from "./act.ts";
 import { ReportCursor, ReportRequest, TaskRequest, Tasks, taskTables, viewTask } from "./tasks.ts";
 
-const forming = { terms: Terms, failure: opt(ReachFailure) } as const;
+const forming = { terms: Terms, failure: opt(ContactFailure) } as const;
 const linked = {
 	...forming,
 	remoteTerms: TermsSchema,
@@ -59,7 +59,7 @@ const progress = union([
 	obj({ step: lit("confirm-pending"), ...linked, token: str() }),
 	obj({ step: lit("formed"), ...linked, token: str() }),
 	obj({ step: lit("revoked"), ...linked, forgetAt: opt(Time) }),
-	obj({ step: lit("failed"), terms: Terms, failure: ReachFailure }),
+	obj({ step: lit("failed"), terms: Terms, failure: ContactFailure }),
 	obj({ step: lit("closing"), ...linked, key, forgetAt: opt(Time), why: opt(OutgoingEnd) }),
 	obj({ step: lit("closed"), ...linked, confirmed: bool(), forgetAt: opt(Time), why: opt(OutgoingEnd) }),
 	obj({ step: lit("abandoned"), terms: Terms }),
@@ -86,7 +86,7 @@ const fields = {
 	run: opt(str()),
 	progress,
 } as const;
-const RecordSchema = obj({ ...fields, after: opt(ReportCursor) });
+const RecordSchema = obj({ ...fields, after: opt(ReportCursor), badPage: opt(bool()) });
 
 /** What is kept for one outgoing thing. */
 export type LinkRecord = Static<typeof RecordSchema>;
@@ -98,7 +98,7 @@ const Run = obj(runFields);
 type Run = Static<typeof Run>;
 const ReadyTask = obj({ ...runFields, task: Id });
 const Work = obj({ send: arr(TaskRequest), follow: opt(ReportRequest), lastAnswerAt: Time });
-const Reply = union([obj({ failure: ReachFailure }), obj({ answer: unknown(), address: str() })]);
+const Reply = union([obj({ failure: ContactFailure }), obj({ answer: unknown(), address: str() })]);
 const Resume = peersPlugin.job("outgoing-resume", {
 	version: 1,
 	args: Run,
@@ -132,12 +132,12 @@ const LinksV1 = peersPlugin.table("outgoing-links", {
 	columns: { ...fields, progress: json(progress, { version: 1 }) },
 	key: ["thing"],
 });
-const Links = evolveTable(LinksV1, (edit) => edit.add("after", opt(json(ReportCursor, { version: 1 }))));
+const Links = evolveTable(LinksV1, (edit) => edit.add("after", opt(json(ReportCursor, { version: 1 }))).add("badPage", opt(bool())));
 
 const NO_CONNECTION = { reason: "no-connection" } as const;
 const REACHABLE = { reason: "reachable" } as const;
 
-function viewOf(progress: Progress): OutgoingLink {
+function viewOf(progress: Progress, badPage?: boolean): OutgoingLink {
 	switch (progress.step) {
 		case "new":
 			return { state: "new" };
@@ -153,7 +153,7 @@ function viewOf(progress: Progress): OutgoingLink {
 			const { claimedName, addresses, lifeDays } = progress.terms;
 			const { limits, expiresAt } = progress.remoteTerms;
 			const answered = { claimedName, addresses, limits, expiresAt, lastAnswerAt: progress.lastAnswerAt };
-			const reachability = progress.failure ?? REACHABLE;
+			const reachability = badPage ? { reason: "bad-answer" as const } : (progress.failure ?? REACHABLE);
 			switch (progress.step) {
 				case "key-stored":
 				case "confirm-pending":
@@ -370,8 +370,8 @@ export function serveOutgoingStore(
 			view: self.queries(
 				table,
 				{
-					map: ({ progress, agentsMayUse }) => ({ link: viewOf(progress), agentsMayUse }),
-					reads: ["progress", "agentsMayUse"],
+					map: ({ progress, agentsMayUse, badPage }) => ({ link: viewOf(progress, badPage), agentsMayUse }),
+					reads: ["progress", "agentsMayUse", "badPage"],
 				},
 				{ at: ({ thing }) => query(Links).where((row) => eq(row.thing, thing)) },
 			),
@@ -462,7 +462,7 @@ export function serveOutgoingStore(
 						"answer" in reply && received !== undefined
 							? answered(link.progress, received.terms, reply.address, now)
 							: { failure: "failure" in reply ? reply.failure : undefined };
-					const updated = { ...link, progress: { ...link.progress, ...fields } };
+					const updated = { ...link, badPage: undefined, progress: { ...link.progress, ...fields } };
 					if (change.linkEnd !== undefined) {
 						await endFromReply(tx, updated, change.linkEnd);
 						return false;
@@ -479,7 +479,7 @@ export function serveOutgoingStore(
 					if (link === undefined) return false;
 					const now = Date.now();
 					if ("failure" in reply) {
-						tx.put(table, { ...link, progress: { ...link.progress, failure: reply.failure } });
+						tx.put(table, { ...link, badPage: undefined, progress: { ...link.progress, failure: reply.failure } });
 						return true;
 					}
 					const answer = readAnswer("reports", reply.answer);
@@ -490,7 +490,7 @@ export function serveOutgoingStore(
 						change = applyReports(current, link.after, answer, now);
 					} catch (error) {
 						if (!(error instanceof Error) || error.message !== "Gap in the link's report page") throw error;
-						tx.put(table, { ...link, progress: { ...link.progress, failure: { reason: "bad-answer" } } });
+						tx.put(table, { ...link, badPage: true });
 						return true;
 					}
 					tasks.recordReports(tx, thing, change.reports);
@@ -498,6 +498,7 @@ export function serveOutgoingStore(
 					const updated = {
 						...link,
 						after: change.after,
+						badPage: undefined,
 						progress: { ...link.progress, ...answered(link.progress, answer.terms, reply.address, now) },
 					};
 					if (change.linkEnd !== undefined) {

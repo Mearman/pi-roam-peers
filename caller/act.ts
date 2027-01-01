@@ -1,15 +1,16 @@
-import { forbidden, invalid, obj, bool, str, type Static, type Tx } from "@earendil-works/pi-roam/v1";
-import { type Caller, callerOfPrincipal } from "@earendil-works/pi-roam/v1/server";
+import { bool, forbidden, invalid, obj, type Static, str, type Tx } from "@earendil-works/pi-roam/v1";
+import type { callerOfPrincipal } from "@earendil-works/pi-roam/v1/server";
 import { compile } from "@earendil-works/pi-schema";
 import type { Asked } from "../contract.ts";
 import { startTask, step } from "../core/caller-task.ts";
 import { NameSchema, TEXT_MAX_BYTES } from "../core/limits.ts";
 import { sizeOf } from "../core/wire.ts";
 import type { LinkRecord } from "./store.ts";
-import { type TaskTables, TaskRequest } from "./tasks.ts";
+import { TaskRequest, type TaskTables } from "./tasks.ts";
 
 export const Actor = obj({ key: str(), agent: bool(), use: bool(), manage: bool() });
 export type Actor = Static<typeof Actor>;
+type Caller = ReturnType<typeof callerOfPrincipal>;
 const name = compile(NameSchema);
 
 export function actor(caller: Caller, granted: ReadonlySet<string>): Actor {
@@ -31,9 +32,9 @@ export function actor(caller: Caller, granted: ReadonlySet<string>): Actor {
 type Principal = Parameters<typeof callerOfPrincipal>[0];
 
 /** The name claimed to the receiver. The server keeps the actual asker separately. */
-export function claimedAsker(principal: Principal): string {
-	if (principal.kind === "person") return name.check(principal.name) ? principal.name : "Person";
-	return principal.kind === "worker" ? "Session's agents" : "Server";
+export function claimedAsker(principal: Principal | undefined): string {
+	if (principal?.kind === "person") return name.check(principal.name) ? principal.name : "Person";
+	return principal?.kind === "worker" ? "Session's agents" : "Server";
 }
 
 /** Checks and records one ask in the same transaction, including the local check for a session's right to act. */
