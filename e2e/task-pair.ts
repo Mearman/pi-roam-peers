@@ -241,8 +241,8 @@ export async function taskPair(t: TestContext, { caller, receiver, network, mode
 	async function running(marker: string) {
 		await observe(
 			`receiver model starts ${marker}`,
-			() => model.requests(),
-			(requests) => requests.some(({ said }) => said.startsWith("<handed-over>") && said.includes(marker)),
+			() => model.requests().some(({ said }) => said.startsWith("<handed-over>") && said.includes(marker)),
+			Boolean,
 		);
 	}
 
@@ -260,7 +260,7 @@ export async function taskPair(t: TestContext, { caller, receiver, network, mode
 			assert.ok(tasks);
 			return until(
 				tasks,
-				(rows) => rows.some((row) => row.task === task && row.state === state),
+				({ rows }) => rows.some((row) => row.task === task && row.state === state),
 				withAbortSignal(AbortSignal.timeout(TRANSITION_MS), ctx),
 			);
 		});
@@ -270,7 +270,8 @@ export async function taskPair(t: TestContext, { caller, receiver, network, mode
 		return asOwner(receiver, async (ctx) => {
 			const { tasks } = await ctx.get(IncomingKind.contract, { workspace: receiving, thing: incoming });
 			assert.ok(tasks);
-			return (await until(tasks, () => true, ctx)).find((row) => row.task === task);
+			const { rows } = await until(tasks, () => true, withAbortSignal(AbortSignal.timeout(TRANSITION_MS), ctx));
+			return rows.find((row) => row.task === task);
 		});
 	}
 
@@ -322,13 +323,13 @@ export async function taskPair(t: TestContext, { caller, receiver, network, mode
 	}
 
 	async function waitForReport(task: string, status: string) {
-		return observe(
+		await observe(
 			`caller model receives ${status} for ${task}`,
-			() => model.requests(),
-			(requests) =>
-				requests.some(
-					({ said }) => said.startsWith("<peer-report>") && said.includes(task) && said.includes(status),
-				),
+			() =>
+				model
+					.requests()
+					.some(({ said }) => said.startsWith("<peer-report>") && said.includes(task) && said.includes(status)),
+			Boolean,
 		);
 	}
 
