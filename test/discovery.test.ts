@@ -124,6 +124,8 @@ it("D3: the Pi-wide setting controls the same greeting for anonymous requests be
 		);
 	const missing = async () => {
 		const root = `http://127.0.0.1:${server.port}`;
+		// Pi's catch-all page serves HTML for an unmatched GET. A missing web asset uses its ordinary HTTP 404.
+		const absentAsset = `${root}/_chord/web/assets/peers-greeting-test-missing.js`;
 		const requests: { headers: HeadersInit; status: number }[] = [
 			{ headers: {}, status: 404 },
 			{ headers: { "sec-fetch-site": "cross-site", origin: "https://elsewhere.example" }, status: 403 },
@@ -131,7 +133,7 @@ it("D3: the Pi-wide setting controls the same greeting for anonymous requests be
 		for (const { headers, status } of requests) {
 			const [greeting, absent] = await Promise.all([
 				fetch(root + HELLO_PATH, { headers }),
-				fetch(`${root}${HELLO_PATH}-missing`, { headers }),
+				fetch(absentAsset, { headers }),
 			]);
 			assert.equal(greeting.status, status);
 			assert.equal(greeting.status, absent.status);
