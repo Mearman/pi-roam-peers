@@ -101,7 +101,7 @@ it("F7 L4 L6 L7 V2: form, edit, revoke and remove a link", async () => {
 	assert.equal(page.screen.queryByText("Revoked here"), null);
 });
 
-it("L6 L7 R2 V2: incoming waiting, expired, and all end reasons read in words", async () => {
+it("L6 L7 Q3 R2 V2: incoming Settings describe authenticated requests and end replies", async () => {
 	const page = await componentPage();
 	const facts = { claimedName: "Example Pi", person: page.person, limits: DEFAULT_LIMITS, expiresAt: 1 };
 	const cases: readonly (readonly [IncomingLink, string])[] = [
@@ -129,10 +129,10 @@ it("L6 L7 R2 V2: incoming waiting, expired, and all end reasons read in words", 
 	for (const [link, line] of cases) {
 		page.render(<IncomingDetails link={link} />);
 		await page.screen.findByText(line);
+		if ("lastAskedAt" in link && link.lastAskedAt !== undefined)
+			await page.screen.findByText("Last authenticated request");
 		if (link.state === "ended")
-			await page.screen.findByText(
-				link.callerTold ? "The other server has been told" : "The other server has not been told yet",
-			);
+			await page.screen.findByText(link.callerTold ? "End reply recorded" : "No end reply recorded yet");
 	}
 });
 

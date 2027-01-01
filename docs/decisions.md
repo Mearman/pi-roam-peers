@@ -42,7 +42,9 @@ Key agreement, key derivation and authenticated encryption come from `node:crypt
 
 ### No replay table and no clock in the protocol
 
-Replay protection by time needs clocks that agree, and a table of seen messages needs pruning. Because no request has an effect on its second delivery and none undoes another (Q3), a replay is harmless, and ids are remembered for the life of the link (T6).
+Replay protection by time needs clocks that agree, and a table of seen messages needs pruning. Task inputs and one-time operations keep their existing receipts and state for the life of the link (Q3, T6).
+
+A repeated authenticated report request can supersede a waiting long poll, update the last authenticated request time, or record an end reply for a revoked link. The time describes what the receiver saw, and the end reply records what the receiver prepared. Neither establishes that the caller is active or received the reply. A carrier can already delay or drop requests and replies ([accepted limits](design.md#11-accepted-limits)). Reopen if a receiving-side action needs proof that the caller is active or received an answer.
 
 ### No forward secrecy after the link is formed
 

@@ -644,6 +644,27 @@ it("F5 F6 L6: retries past offer expiry, ends unconfirmed links, and latches the
 	assert.deepEqual(reports.ok && "reports" in reports && reports.reports, []);
 });
 
+it("L6: the sweep latches expiry without a request, even if the clock goes back", async (t) => {
+	const beforeExpiry = Date.now();
+	let now = beforeExpiry;
+	t.mock.method(Date, "now", () => now);
+	const remote = await redeem(await makeLink());
+	await request(remote, { op: "confirm" });
+
+	now = remote.expiresAt;
+	await onServer(async (ctx) => (await ctx.get(IncomingStore, {})).sweep(ctx));
+	now = beforeExpiry;
+	const start = await request(remote, {
+		op: "start",
+		task: "0190b6a2-7c1e-4d3a-9f10-2b7c5e8a1d46",
+		crossed: 1,
+		asker: "Ada",
+		text: "do it",
+	});
+	assert.equal(!start.ok && start.code, "expired");
+	assert.equal((await request(remote, { op: "reports", wait: 0 })).ok, true);
+});
+
 it("F7 Q7: includes the longest prefix that fits and reports omitted addresses", () => {
 	const origins = Array.from(
 		{ length: 11 },
@@ -703,8 +724,7 @@ it("L4 L6: limits and expiry increment the revision and take effect on the next 
 	const remote = await redeem(local);
 	await request(remote, { op: "confirm" });
 	now = remote.expiresAt;
-	await request(remote, { op: "reports", wait: 0 });
-	assert.equal((await inspectLink(remote.link))?.link?.expired, false);
+	assert.equal((await request(remote, { op: "reports", wait: 0 })).ok, true);
 	const limits = { followUps: true, tasksAtOnce: 1, onward: true };
 	await local.manage(async (ref, ctx) => {
 		assert.ok(ref.setLimits && ref.setExpiry);
@@ -775,13 +795,50 @@ it("R2: a receiver-detected end tells a caller why even if the caller asks to cl
 	assert.equal((await inspectLink(remote.link))?.link?.ended, "gone-back");
 });
 
-it("L7 L10: a removed thing leaves an authenticated refusal for 30 days", async (t) => {
-	let now = Date.now();
-	t.mock.method(Date, "now", () => now);
-	const local = await makeLink();
+it("L7 Q5 V5: removing an ended link from a live place forgets its route and key", async () => {
+	const { workspace } = await makePlace();
+	const local = await makeLink(workspace);
 	const remote = await redeem(local);
 	await request(remote, { op: "confirm" });
+	const row = await inspectLink(remote.link);
+	assert.ok(row?.link);
+	const { id, key: token } = row.link;
+	const task = "0190b6a2-7c1e-4d3a-9f10-2b7c5e8a1d46";
+	await onServer(async (ctx) => {
+		const store = await ctx.get(IncomingStore, {});
+		const start = { op: "start", task, crossed: 1, asker: "Ada", text: "do it" } satisfies Request;
+		const answer = await store.taskRequest({ thing: local.thing, id, request: start, access: "allowed" }, ctx);
+		assert.equal(readAnswer("start", answer).ok, true);
+		assert.ok(await store.taskDetails({ thing: local.thing, task }, ctx));
+	});
+	await local.manage(async (ref, ctx) => {
+		assert.ok(ref.revoke);
+		await ref.revoke(ctx);
+	});
 	await onServer(async (ctx) => (await ctx.get(Things, {})).remove({ thing: local.thing }, ctx));
+	const retired = within("the incoming link's vault token to retire", context);
+	const binding = { owner: ids.plugin("pi.secrets"), thing: local.thing, token };
+	await onServer(async (ctx) => {
+		const records = await ctx.get(ThingRecords, {});
+		while (await records.isBound(binding, ctx)) await sleep(10, retired);
+	});
+	const { message } = sealRequest(remote.linkKey, remote.link, { op: "confirm" });
+	await stranger(message);
+	assert.equal(await inspectLink(remote.link), null);
+	await onServer(async (ctx) => {
+		const store = await ctx.get(IncomingStore, {});
+		assert.equal(await store.taskDetails({ thing: local.thing, task }, ctx), null);
+	});
+});
+
+it("L7 L10: a removed place leaves an authenticated refusal for 30 days", async (t) => {
+	let now = Date.now();
+	t.mock.method(Date, "now", () => now);
+	const { workspace, parent } = await makePlace();
+	const local = await makeLink(workspace);
+	const remote = await redeem(local);
+	await request(remote, { op: "confirm" });
+	await (await thingsStore(server.host, context)).removeWorkspace({ parent, workspace }, context);
 	await waitForRetention(remote.link);
 	const retained = await inspectLink(remote.link);
 	assert.equal(retained?.link?.ended, "revoked");

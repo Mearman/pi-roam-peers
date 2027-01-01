@@ -8,6 +8,7 @@ import {
 	cached,
 	cachedFacts,
 	eq,
+	evolveTable,
 	type FacetHost,
 	gt,
 	int,
@@ -40,7 +41,7 @@ import {
 import { FileVaultKind } from "@earendil-works/pi-roam/v1/secrets";
 import { OneThing, ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
 import { Sealed as SealedKey, Secrets, withSecret } from "@earendil-works/pi-roam/v1/server/secrets";
-import { FirstTask, OnwardLink, ReachedSession, TaskOrigin } from "../caller/chain.ts";
+import { FirstTask, ObservedExpiry, OnwardLink, ReachedSession, TaskOrigin } from "../caller/chain.ts";
 import {
 	Id,
 	IncomingEnd,
@@ -106,11 +107,11 @@ const Columns = {
 	linkId: str(),
 	deadline: int(),
 };
-const Row = obj({ ...Columns, ...Settings, offer: opt(Offer), link: opt(Link) });
+const Row = obj({ ...Columns, ...Settings, expiryRevision: opt(int()), offer: opt(Offer), link: opt(Link) });
 export type IncomingRow = Static<typeof Row>;
 type Row = IncomingRow;
 type Link = Static<typeof Link>;
-export const Links = peersPlugin.table("incoming-links", {
+const LinksV1 = peersPlugin.table("incoming-links", {
 	version: 1,
 	columns: {
 		...Columns,
@@ -126,6 +127,12 @@ export const Links = peersPlugin.table("incoming-links", {
 // Chord requires non-optional index columns. Neither an empty id nor this deadline is a valid lookup.
 const NO_ID = "";
 const NO_DEADLINE = Number.MAX_SAFE_INTEGER;
+
+export const Links = evolveTable(LinksV1, (edit) =>
+	edit.add("expiryRevision", opt(int())).rows(({ deadline, link }) => ({
+		deadline: link === undefined || link.sealedKey !== undefined ? deadline : linkDeadline(link),
+	})),
+);
 
 const ThingField = { thing: ThingId };
 const Thing = obj(ThingField);
@@ -175,6 +182,7 @@ export const IncomingStore = peersPlugin.local("incoming-store", {
 		releaseDelivery: method(DeliveryKey),
 		rememberReaches: method(arr(ReachedSession)),
 		firstTaskAt: method(undefined, nullable(int())),
+		latchExpiry: method(ObservedExpiry),
 		chainFacts: cached(
 			cachedFacts({
 				origins: { row: TaskOrigin, key: ["session"] },
@@ -219,8 +227,9 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const INITIAL_REVISION = 1;
 const REMOVAL_RETENTION_MS = 30 * DAY_MS;
 
-function noticeExpiry(link: Link, op: Static<typeof Ops>, now: number): boolean {
-	return link.expired || ((op === "start" || op === "input") && now >= link.expiresAt);
+function linkDeadline(link: Link): number {
+	if (link.ended !== undefined || link.expired) return NO_DEADLINE;
+	return link.pending?.endsAt ?? link.expiresAt;
 }
 
 function supported(link: Link): boolean {
@@ -244,18 +253,26 @@ export function serveIncomingStore(
 				return {};
 			},
 		});
-		const tasks = taskRecords(self, mark, links, Links, linkEnded, endLink);
+		const tasks = taskRecords(self, mark, links, Links, linkEnded, endLink, latchExpiry);
 		const chainLinks = self.cache(links, {
-			columns: ["thing", "limits", "link"],
+			columns: ["thing", "limits", "link", "expiryRevision"],
 			schema: OnwardLink,
-			map: ({ thing, limits, link }) => ({
+			map: ({ thing, limits, link, expiryRevision }) => ({
 				thing,
 				onward: limits.onward,
 				until: link === undefined || link.expired || link.ended !== undefined ? 0 : link.expiresAt,
+				expiryRevision: expiryRevision ?? INITIAL_REVISION,
 			}),
 		});
 		let recovered: Promise<void> | undefined;
 		let blockedSessions = new Set<string>();
+
+		function latchExpiry(tx: Tx, row: Row, link: Link, now: number): Link {
+			if (link.ended !== undefined || link.expired || now < link.expiresAt) return link;
+			const expired = { ...link, expired: true };
+			tx.put(links, { ...row, link: expired, deadline: linkDeadline(expired) });
+			return expired;
+		}
 
 		async function endLink(
 			tx: Tx,
@@ -273,12 +290,30 @@ export function serveIncomingStore(
 			return next;
 		}
 
+		function forget(tx: Tx, thing: Row["thing"]): void {
+			tx.delete(links, { thing });
+			tasks.remove(tx, thing);
+		}
+
+		async function retireLocal(tx: Tx, thing: Row["thing"], now: number): Promise<void> {
+			const ended = await endLink(tx, thing, "revoked");
+			if (ended?.link !== undefined && (await tasks.stopsPending(tx, thing))) {
+				// Only the lane can stop a session safely. Keep its work until it has recorded the stop.
+				tx.put(links, { ...ended, linkId: NO_ID, deadline: now, link: { ...ended.link, sealedKey: undefined } });
+			} else {
+				forget(tx, thing);
+			}
+		}
+
 		async function changeTerms(thing: Row["thing"], change: (row: Row) => Row, ctx: Ctx): Promise<null> {
 			return mark.write(async (tx) => {
 				const row = await tx.get(links, { thing });
 				if (row === undefined || row.link?.ended !== undefined) throw invalid("args", "This link has ended");
 				const next = change(row);
-				if (next.link !== undefined) next.link = { ...next.link, revision: next.link.revision + 1 };
+				if (next.link !== undefined) {
+					next.link = { ...next.link, revision: next.link.revision + 1 };
+					next.deadline = linkDeadline(next.link);
+				}
 				tx.put(links, next);
 				return null;
 			}, ctx);
@@ -294,10 +329,25 @@ export function serveIncomingStore(
 					const all = query(Links).orderBy((row) => row.thing, "asc");
 					const remaining = cursor === undefined ? all : all.where((row) => gt(row.thing, cursor));
 					const page = await mark.read((tx) => tx.page(links, remaining, BATCH_SIZE), ctx);
+					const sealedPlaces = page.items
+						.filter((row) => row.link?.sealedKey !== undefined)
+						.map((row) => row.place);
+					const standingPlaces = new Set<Row["place"]>();
+					if (sealedPlaces.length > 0) {
+						const things = await ctx.get(Things, {});
+						for (const { workspace } of await things.archivedOf({ workspaces: sealedPlaces }, ctx)) {
+							standingPlaces.add(workspace);
+						}
+					}
 					for (const row of page.items) {
 						after = row.thing;
 						await mark.write((tx) => tasks.restoreTaskTimes(tx, row.thing), ctx);
-						if (row.link?.sealedKey !== undefined) continue;
+						if (row.link?.sealedKey !== undefined) {
+							if (standingPlaces.has(row.place)) {
+								await mark.write((tx) => retireLocal(tx, row.thing, Date.now()), ctx);
+							}
+							continue;
+						}
 						const current =
 							row.link !== undefined && row.link.ended === undefined && !supported(row.link)
 								? await mark.write((tx) => endLink(tx, row.thing, "version"), ctx)
@@ -398,14 +448,20 @@ export function serveIncomingStore(
 				}, ctx),
 			remove: async ({ thing }, ctx) => {
 				const removedAt = Date.now();
-				const row = await mark.write(async (tx) => {
-					const row = await tx.get(links, { thing });
-					if (row?.link === undefined) {
-						tx.delete(links, { thing });
-						return undefined;
-					}
-					return endLink(tx, thing, "revoked");
-				}, ctx);
+				const previous = await mark.read((tx) => tx.get(links, { thing }), ctx);
+				if (previous === undefined) return null;
+				const things = await ctx.get(Things, {});
+				if (
+					previous.link === undefined ||
+					previous.linkId === NO_ID ||
+					(await things.archivedOf({ workspaces: [previous.place] }, ctx)).length > 0
+				) {
+					await mark.write((tx) => retireLocal(tx, thing, removedAt), ctx);
+					if (previous.link !== undefined) linkEnded(thing);
+					// Pi removes the thing's vault tokens after this hook. No sealed copy is kept.
+					return null;
+				}
+				const row = await mark.write((tx) => endLink(tx, thing, "revoked"), ctx);
 				const link = row?.link;
 				if (link === undefined || link.sealedKey !== undefined) return null;
 				linkEnded(thing);
@@ -448,9 +504,36 @@ export function serveIncomingStore(
 					(row) =>
 						row.link === undefined
 							? { ...row, lifeDays }
-							: { ...row, link: { ...row.link, expiresAt: Date.now() + lifeDays * DAY_MS, expired: false } },
+							: {
+									...row,
+									expiryRevision: row.link.revision + 1,
+									link: {
+										...row.link,
+										expiresAt: Date.now() + lifeDays * DAY_MS,
+										expired: false,
+									},
+								},
 					ctx,
 				),
+			latchExpiry: async ({ thing, expiryRevision, at }, ctx) => {
+				await mark.write(
+					async (tx) => {
+						const row = await tx.get(links, { thing });
+						const link = row?.link;
+						if (
+							row === undefined ||
+							link === undefined ||
+							(row.expiryRevision ?? INITIAL_REVISION) !== expiryRevision
+						) {
+							return false;
+						}
+						return latchExpiry(tx, row, link, at) !== link;
+					},
+					ctx,
+					(changed) => changed,
+				);
+				return null;
+			},
 			recover,
 			publish: async ({ thing, person, receiver, origins }, ctx) => {
 				const current = await mark.read((tx) => tx.get(links, { thing }), ctx);
@@ -653,7 +736,7 @@ export function serveIncomingStore(
 				const result = await mark.write(async (tx) => {
 					const row = await tx.get(links, { thing });
 					const link = row?.link;
-					if (row === undefined || link?.id !== id) return null;
+					if (row === undefined || row.linkId !== id || link === undefined) return null;
 					const now = Date.now();
 					if (link.sealedKey !== undefined && now >= row.deadline) return null;
 
@@ -683,14 +766,20 @@ export function serveIncomingStore(
 						...link,
 						lastAskedAt: now,
 						// Registered task handlers latch expiry with the request's recorded outcome.
-						expired: taskHandler ? link.expired : noticeExpiry(link, op, now),
+						expired:
+							link.expired || (!taskHandler && (op === "start" || op === "input") && now >= link.expiresAt),
 					};
 					if (link.pending !== undefined) {
-						const next = { ...withoutOffer(row), link: { ...updated, pending: undefined } };
+						const confirmed = {
+							...updated,
+							pending: undefined,
+							expired: updated.expired || now >= link.expiresAt,
+						};
+						const next = { ...withoutOffer(row), link: confirmed, deadline: linkDeadline(confirmed) };
 						tx.put(links, next);
 						return { decision: "confirmed", row: next, retire: row } as const;
 					}
-					const next = { ...row, link: updated };
+					const next = { ...row, link: updated, deadline: linkDeadline(updated) };
 					tx.put(links, next);
 					const decision =
 						op === "confirm"
@@ -706,8 +795,8 @@ export function serveIncomingStore(
 				return { decision: result.decision, row: result.row };
 			},
 			sweep: async (ctx) => {
+				const now = Date.now();
 				for (;;) {
-					const now = Date.now();
 					const expired = await mark.write(
 						async (tx) => {
 							const row = (
@@ -719,12 +808,17 @@ export function serveIncomingStore(
 									1,
 								)
 							).items[0];
-							if (row !== undefined) {
-								if (row.link?.sealedKey !== undefined) {
-									tx.delete(links, { thing: row.thing });
-									tasks.remove(tx, row.thing);
-								} else if (row.link === undefined) tx.put(links, withoutOffer(row));
-								else await endLink(tx, row.thing, "unconfirmed");
+							if (row === undefined) return undefined;
+							const { thing, link } = row;
+							if (link === undefined) tx.put(links, withoutOffer(row));
+							else if (row.linkId === NO_ID) {
+								// Check again on the next sweep, after giving the lane a chance to record the stop.
+								if (await tasks.stopsPending(tx, thing)) tx.put(links, { ...row, deadline: now + 1 });
+								else forget(tx, thing);
+							} else if (link.sealedKey !== undefined) forget(tx, thing);
+							else if (link.pending !== undefined) await endLink(tx, thing, "unconfirmed");
+							else {
+								latchExpiry(tx, row, link, now);
 							}
 							return row;
 						},
@@ -732,7 +826,8 @@ export function serveIncomingStore(
 						(row) => row !== undefined,
 					);
 					if (expired === undefined) return null;
-					if (expired.link !== undefined) linkEnded(expired.thing);
+					if (expired.link?.pending !== undefined || expired.link?.sealedKey !== undefined)
+						linkEnded(expired.thing);
 					await retire(await ctx.get(Secrets, {}), expired, ctx);
 				}
 			},

@@ -260,6 +260,12 @@ export function taskRecords(
 	linkTable: typeof Links,
 	linkEnded: (thing: IncomingRow["thing"]) => void,
 	endLink: EndLink,
+	latchExpiry: (
+		tx: Tx,
+		row: IncomingRow,
+		link: NonNullable<IncomingRow["link"]>,
+		now: number,
+	) => NonNullable<IncomingRow["link"]>,
 ) {
 	const tallies = self.table(Tallies);
 	const tasks = self.table(Tasks);
@@ -535,6 +541,20 @@ export function taskRecords(
 				if (moved < BODY_MOVE_PAGE) return;
 			}
 		},
+		stopsPending: async (tx: Tx, thing: ThingId): Promise<boolean> => {
+			for await (const { task } of tx.rows(tasks, newestIncomingTasks({ thing }))) {
+				// Read overlaid task state because this transaction may have just recorded the stop.
+				const row = await tx.get(tasks, { thing, task });
+				const metadata = row?.metadata;
+				if (
+					metadata?.kind === "task" &&
+					nextWork({ ...metadata, inputs: [], refusedInputs: {} }).kind === "stop-session"
+				) {
+					return true;
+				}
+			}
+			return false;
+		},
 		restoreTaskTimes: async (tx: Tx, thing: ThingId): Promise<void> => {
 			const legacy = newestIncomingTasks({ thing }).where((row) => eq(row.askedAt, 0));
 			if ((await tx.page(tasks, legacy, 1)).items.length === 0) return;
@@ -635,8 +655,7 @@ export function taskRecords(
 					const link = row?.link;
 					if (row === undefined || link?.id !== id) return null;
 					const now = Date.now();
-					const updated = { ...link, expired: link.expired || (request.op !== "stop" && now >= link.expiresAt) };
-					if (updated.expired !== link.expired) tx.put(links, { ...row, link: updated });
+					const updated = request.op === "stop" ? link : latchExpiry(tx, row, link, now);
 					const key = { thing, task: request.task };
 					const event =
 						request.op === "stop"
