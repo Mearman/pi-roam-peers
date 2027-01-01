@@ -124,17 +124,22 @@ it("D3: the Pi-wide setting controls the same greeting for anonymous requests be
 		);
 	const missing = async () => {
 		const root = `http://127.0.0.1:${server.port}`;
-		const headers = { "sec-fetch-site": "cross-site", origin: "https://elsewhere.example" };
-		const [greeting, absent] = await Promise.all([
-			fetch(root + HELLO_PATH, { headers }),
-			fetch(`${root}${HELLO_PATH}-missing`, { headers }),
-		]);
-		assert.equal(greeting.status, 404);
-		assert.equal(greeting.status, absent.status);
-		for (const header of ["content-type", "content-length", "cache-control"]) {
-			assert.equal(greeting.headers.get(header), absent.headers.get(header));
+		const requests: { headers: HeadersInit; status: number }[] = [
+			{ headers: {}, status: 404 },
+			{ headers: { "sec-fetch-site": "cross-site", origin: "https://elsewhere.example" }, status: 403 },
+		];
+		for (const { headers, status } of requests) {
+			const [greeting, absent] = await Promise.all([
+				fetch(root + HELLO_PATH, { headers }),
+				fetch(`${root}${HELLO_PATH}-missing`, { headers }),
+			]);
+			assert.equal(greeting.status, status);
+			assert.equal(greeting.status, absent.status);
+			for (const header of ["content-type", "content-length", "cache-control"]) {
+				assert.equal(greeting.headers.get(header), absent.headers.get(header));
+			}
+			assert.equal(await greeting.text(), await absent.text());
 		}
-		assert.equal(await greeting.text(), await absent.text());
 	};
 	await missing();
 	await assert.rejects(update(true), { code: "invalid" });

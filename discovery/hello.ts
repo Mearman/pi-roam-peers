@@ -67,7 +67,7 @@ export function serveHello(host: FacetHost<PiRoamPrincipal>): void {
 		self.contribute(Http, {
 			routes: {
 				[`GET ${HELLO_PATH}`]: {
-					crossSite: true,
+					public: true,
 					handler: async () => {
 						const { enabled, name } = setting.announcement.value;
 						if (!enabled) return { kind: "error", status: 404 };

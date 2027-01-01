@@ -1,4 +1,4 @@
-// The plugin on the server: its kinds and the receiver route.
+// The plugin on the server: its kinds and HTTP routes.
 
 import { defineFacet } from "@earendil-works/pi-roam/v1";
 import { servePeerDelivery } from "./caller/deliver.ts";
