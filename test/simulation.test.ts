@@ -13,6 +13,14 @@ for (const [seed, example] of examples.entries()) {
 	});
 }
 
+test("T9 seed 500324 repeats an acknowledged stop after the receiver goes back", () => {
+	runSeed(500_324);
+});
+
+test("T8 R2 seed 2921 can report an answered input as refused after an unnoticed restore (section 11)", () => {
+	runSeed(2_921);
+});
+
 test("T8 T11 T13 T18 T20 T22 Q3 R2 the linked stores come to rest after network and process faults", (context) => {
 	const count = process.argv[2] === undefined ? SEEDS : Number(process.argv[2]);
 	assert.ok(Number.isSafeInteger(count) && count > 0, "Pass a positive number of seeds");

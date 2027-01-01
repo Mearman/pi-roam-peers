@@ -166,7 +166,7 @@ describe("stopping", () => {
 		assert.deepEqual(nextToSend(task), stop);
 		const recorded = advance(task, stopRecorded);
 		assert.equal(recorded.state, "stopping");
-		assert.equal(nextToSend(recorded), undefined);
+		assert.deepEqual(nextToSend(recorded), stop);
 		const result = applyReports(
 			new Map([[TASK, recorded]]),
 			undefined,
@@ -175,6 +175,8 @@ describe("stopping", () => {
 		);
 		const ended = result.tasks.get(TASK);
 		assert.equal(ended?.state, "stopped");
+		assert.ok(ended);
+		assert.equal(nextToSend(ended), undefined);
 		assert.deepEqual(
 			ended?.inputs.map((input) => input.phase === "ended" && input.outcome.kind),
 			["answered", "cut-short", "dropped"],
@@ -186,7 +188,7 @@ describe("stopping", () => {
 		assert.equal(new Set(result.tell.map((item) => item.id)).size, 4);
 	});
 
-	it("T4 T22 keeps the stop pending when a start overtaken by it is refused", () => {
+	it("T18 T22 settles a start overtaken by its stop only from the report, in either order", () => {
 		const task = advance(withFollowUps(), stopAsked);
 		const refusal: CallerEvent = {
 			kind: "refused",
@@ -195,13 +197,23 @@ describe("stopping", () => {
 			forNow: false,
 			text: "Already stopped",
 		};
-		const refused = advance(task, refusal);
-		assert.equal(refused.state, "stopping");
-		assert.deepEqual(nextToSend(refused), stop);
-		const result = step(refused, report({ ...stopped, ...head(1), by: "caller" }), localTime);
+		assert.deepEqual(step(task, refusal, localTime), { task, tell: [] });
+		const end = report({ ...stopped, ...head(1), by: "caller" });
+		const result = step(advance(task, refusal), end, localTime);
 		assert.equal(result.task.state, "stopped");
 		assert.deepEqual(
 			result.task.inputs.map((input) => input.phase === "ended" && input.outcome.kind),
+			["dropped", "dropped", "dropped"],
+		);
+		assert.deepEqual(step(result.task, refusal, localTime), { task: result.task, tell: [] });
+	});
+
+	it("T22 settles a start refused for good for a reason other than its stop", () => {
+		const task = advance(withFollowUps(), stopAsked);
+		const refused = advance(task, { kind: "refused", request: start, code: "expired", forNow: false, text: "Expired" });
+		assert.equal(refused.state, "refused");
+		assert.deepEqual(
+			refused.inputs.map((input) => input.phase === "ended" && input.outcome.kind),
 			["refused", "dropped", "dropped"],
 		);
 	});
