@@ -71,6 +71,33 @@ it("D2 D3: a LAN search sends only a question for its service and abort closes t
 	assert.equal(socket.closed(), true);
 });
 
+it("D3: a LAN search finds a peer that answers only the second question", async () => {
+	const advertiser = scripted();
+	const advertising = new AbortController();
+	const running = announceLan(announcement, advertising.signal, advertiser.open);
+	await advertiser.ready;
+	const [answer] = advertiser.sent;
+	advertising.abort();
+	await running;
+	assert.ok(answer);
+
+	const socket = scripted();
+	const open: OpenMulticast = async (receive) => {
+		const opened = await socket.open(receive);
+		return {
+			...opened,
+			async send(packet) {
+				await opened.send(packet);
+				if (socket.sent.length === 2) receive(answer);
+			},
+		};
+	};
+	const found = [];
+	for await (const peer of lanSource(open).search({ signal: new AbortController().signal })) found.push(peer);
+	assert.deepEqual(socket.sent, [question(), question()]);
+	assert.deepEqual(found, [{ source: "lan", name: announcement.name, address: announcement.origin }]);
+});
+
 it("D3: an announcer publishes the HTTPS endpoint, answers only its service and sends a goodbye", async () => {
 	const socket = scripted();
 	const controller = new AbortController();
