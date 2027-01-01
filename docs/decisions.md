@@ -93,3 +93,7 @@ The repository and npm name are `pi-roam-peers`; the plugin's name inside Pi is 
 ### `ws` is overridden for development only
 
 Pi Roam 1.12.0 pins `ws` 8.23.2, which has two advisories fixed in 8.23.4. The plugin's `package.json` overrides it to 8.23.4, so this repository's development and CI install the fixed version and `npm audit` is clean. A server that runs the plugin uses Pi Roam's own `ws`, which the plugin cannot change: that is fixed by a Pi Roam release that moves to 8.23.4, and the override goes once Pi Roam requires it.
+
+### Each store checks itself for a restore
+
+R1 has a server end every link it holds when its records were put back. The receiver's links and the caller's live in two stores, and Pi runs no transaction across two stores. Each store keeps its own mark and ends its own links in one transaction of its own. That is enough, because every link is held by exactly one store, and both checks run before anything is sent, answered or placed.
