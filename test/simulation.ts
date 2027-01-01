@@ -51,6 +51,9 @@ type Envelope = { request: Request; stream: string; attempt: number; epoch: numb
 type Packet = Envelope &
 	({ direction: "request"; json: string } | { direction: "answer"; json: string; verified: boolean });
 type Retry = { at: number; failures: number; attempt: number };
+type History<T> = Map<string, Map<number, Set<T>>>;
+type RemoteEnd = Extract<CallerTask["state"], "failed" | "stopped" | "refused">;
+type RemoteOutcome = "accepted" | "answered" | "refused" | "cut-short" | "dropped";
 
 export type Mutation =
 	| "place-before-recording"
@@ -140,6 +143,27 @@ function ended(task: CallerTask): boolean {
 	return task.state === "failed" || task.state === "stopped" || task.state === "refused" || task.state === "lost";
 }
 
+function remember<T>(history: History<T>, id: string, epoch: number, value: T): void {
+	let epochs = history.get(id);
+	if (epochs === undefined) {
+		epochs = new Map();
+		history.set(id, epochs);
+	}
+	let values = epochs.get(epoch);
+	if (values === undefined) {
+		values = new Set();
+		epochs.set(epoch, values);
+	}
+	values.add(value);
+}
+
+function confirmedBefore<T>(history: History<T>, id: string, value: T, epoch: number): boolean {
+	const epochs = history.get(id);
+	if (epochs === undefined) return false;
+	for (const [recorded, values] of epochs) if (recorded < epoch && values.has(value)) return true;
+	return false;
+}
+
 export class Violation extends Error {
 	readonly rule: string;
 
@@ -181,15 +205,15 @@ class World {
 	private readonly refused = new Set<string>();
 	private readonly stopped = new Set<string>();
 	private readonly confirmed = new Set<string>();
-	private readonly outcomes = new Map<string, string>();
-	private readonly remoteEnds = new Map<string, string>();
+	private readonly outcomes: History<RemoteOutcome> = new Map();
+	private readonly remoteEnds: History<RemoteEnd> = new Map();
+	private readonly reportEpochs = new Map<string, number>();
 	private readonly shown = new Set<string>();
 	private readonly placed = new Map<string, number>();
 	private readonly stickyBusy = new Map<string, Answer<"start">>();
 	private readonly reportIds = new Set<string>();
 	private epoch = 0;
 	private receiverEpoch = 0;
-	private restoreDetected = false;
 	private serial = 0;
 	private time = 0;
 	private lastAnswer = 0;
@@ -243,7 +267,6 @@ class World {
 
 	private close(reason: CloseReason): void {
 		if (this.caller.ended !== undefined || this.caller.closing !== undefined) return;
-		if (reason === "gone-back") this.restoreDetected = true;
 		this.commitCaller({ ...this.caller, closing: reason });
 	}
 
@@ -298,7 +321,6 @@ class World {
 
 	private revoke(state: "revoked" | "gone_back"): void {
 		if (this.receiver.state !== "active") return;
-		if (state === "gone_back") this.restoreDetected = true;
 		this.commitReceiver({ ...this.receiver, state });
 	}
 
@@ -463,7 +485,36 @@ class World {
 			}
 		} else answer = this.control(request);
 		check(answer !== undefined, "wire", `no answer for ${request.op}`);
+		this.rememberAnswer(request, answer);
 		this.packets.push({ ...packet, direction: "answer", json: JSON.stringify(answer), verified: true });
+	}
+
+	private rememberAnswer(request: Request, answer: Answer): void {
+		const epoch = this.receiverEpoch;
+		if (!answer.ok) {
+			if (answer.forNow || answer.code === "revoked" || answer.code === "gone_back") return;
+			if (request.op === "input") remember(this.outcomes, request.input, epoch, "refused");
+			if (request.op === "start" && answer.code !== "ended") {
+				remember(this.remoteEnds, request.task, epoch, "refused");
+				remember(this.outcomes, request.task, epoch, "refused");
+			}
+		} else if ("reports" in answer) {
+			for (const report of answer.reports) {
+				if (!this.reportEpochs.has(report.id)) this.reportEpochs.set(report.id, epoch);
+				if (report.kind === "accepted") remember(this.outcomes, report.task, epoch, "accepted");
+				else if (report.kind === "ended") remember(this.outcomes, report.input, epoch, "answered");
+				else if (report.kind === "failed" || report.kind === "stopped") {
+					remember(this.remoteEnds, report.task, epoch, report.kind);
+					for (const key of report.cutShort) remember(this.outcomes, key, epoch, "cut-short");
+					for (const key of report.dropped) remember(this.outcomes, key, epoch, "dropped");
+				}
+			}
+		} else if (request.op === "stop" && "outcome" in answer) {
+			remember(this.remoteEnds, request.task, epoch, answer.outcome);
+			if (answer.outcome === "refused") remember(this.outcomes, request.task, epoch, "refused");
+		} else if (request.op === "start" || request.op === "input") {
+			remember(this.outcomes, inputId(request), epoch, "accepted");
+		}
 	}
 
 	private hear(packet: Extract<Packet, { direction: "answer" }>): void {
@@ -493,13 +544,11 @@ class World {
 						this.changeCaller(task, { kind: "refused", request, ...answer, code });
 						check(this.caller === before, "T18", "settled a start overtaken by its stop before its report");
 					} else {
-						if (!answer.forNow && request.op !== "stop") this.outcomes.set(inputId(request), "refused");
 						this.changeCaller(task, { kind: "refused", request, ...answer });
 					}
 				} else if (request.op === "stop") {
 					const result = readAnswer("stop", value);
 					check(result.ok, "wire", "stop answer changed while decoding");
-					if ("outcome" in result) this.remoteEnds.set(task.id, result.outcome);
 					this.changeCaller(task, { kind: "stop-confirmed", result });
 					const updated = this.caller.tasks.get(task.id);
 					check(updated !== undefined, "T6", "stop answer removed a recorded task");
@@ -550,14 +599,7 @@ class World {
 				);
 				this.reportIds.add(report.id);
 				if (report.kind === "accepted") this.confirmed.add(report.task);
-				else if (report.kind === "ended") {
-					this.confirmed.add(report.input);
-					this.outcomes.set(report.input, "answered");
-				} else if (report.kind === "failed" || report.kind === "stopped") {
-					this.remoteEnds.set(report.task, report.kind);
-					for (const key of report.cutShort) this.outcomes.set(key, "cut-short");
-					for (const key of report.dropped) this.outcomes.set(key, "dropped");
-				}
+				else if (report.kind === "ended") this.confirmed.add(report.input);
 			}
 			this.commitCaller(
 				this.withNotices(
@@ -745,17 +787,13 @@ class World {
 		this.crashCaller();
 		this.caller = this.callerBackup;
 		this.confirmed.clear();
-		this.remoteEnds.clear();
-		this.outcomes.clear();
 		this.reportIds.clear();
 		for (const report of this.caller.reports) this.reportIds.add(report.id);
 		for (const task of this.caller.tasks.values()) {
 			for (const input of task.inputs) {
 				if (input.phase === "accepted" || (input.phase === "ended" && input.outcome.kind === "answered"))
 					this.confirmed.add(input.id);
-				if (input.phase === "ended") this.outcomes.set(input.id, input.outcome.kind);
 			}
-			if (ended(task) && task.state !== "lost") this.remoteEnds.set(task.id, task.state);
 		}
 	}
 
@@ -867,20 +905,43 @@ class World {
 
 	private checkCaller(): void {
 		for (const task of this.caller.tasks.values()) {
-			if (task.state === "failed" || task.state === "stopped") {
+			if (task.state === "failed" || task.state === "stopped" || task.state === "refused") {
 				check(
-					this.remoteEnds.get(task.id) === task.state,
+					confirmedBefore(this.remoteEnds, task.id, task.state, this.receiverEpoch + 1),
 					"T20",
 					`showed an unconfirmed ${task.state} of ${task.id}`,
 				);
 			}
 			for (const input of task.inputs) {
 				if (input.phase !== "ended") continue;
-				const known = this.outcomes.get(input.id);
-				if (known === "answered")
-					check(input.outcome.kind === known, "T22", `lost the earlier answer of ${input.id}`);
-				if (input.outcome.kind === "answered" || input.outcome.kind === "cut-short") {
-					check(known === input.outcome.kind, "T22", `settled ${input.id} without its report`);
+				const first = this.caller.reports.find(
+					(report) =>
+						report.task === task.id &&
+						(report.kind === "failed" ||
+							report.kind === "stopped" ||
+							(report.kind === "ended" && report.input === input.id)),
+				);
+				if (first?.kind === "ended")
+					check(input.outcome.kind === "answered", "T22", `lost the earlier answer of ${input.id}`);
+				if (input.outcome.kind === "answered") {
+					check(first?.kind === "ended", "T22", `answered ${input.id} without its report`);
+				} else if (input.outcome.kind === "cut-short") {
+					check(
+						(first?.kind === "failed" || first?.kind === "stopped") && first.cutShort.includes(input.id),
+						"T22",
+						`cut short ${input.id} without its report`,
+					);
+				}
+				if (
+					input.outcome.kind === "answered" ||
+					input.outcome.kind === "cut-short" ||
+					input.outcome.kind === "refused"
+				) {
+					check(
+						confirmedBefore(this.outcomes, input.id, input.outcome.kind, this.receiverEpoch + 1),
+						"T22",
+						`settled ${input.id} without a receiver confirmation`,
+					);
 				}
 			}
 		}
@@ -930,30 +991,34 @@ class World {
 
 	private checkAgreement(): void {
 		if (this.caller.ended !== undefined || this.receiver.state !== "active") return;
-		const missingEnds = new Set<string>();
 		const noFurtherPoll = nextReports(this.caller.tasks.values(), this.caller.after, false) === undefined;
 		for (const report of this.caller.reports) {
 			if (this.receiver.reports[report.number - 1]?.id === report.id) continue;
+			const epoch = this.reportEpochs.get(report.id);
 			// A page sent before a restore can finish the last task. An idle follower has no further request with which to expose the old cursor.
 			check(
-				this.receiverEpoch > 0 && noFurtherPoll && !this.restoreDetected,
+				epoch !== undefined && epoch < this.receiverEpoch && noFurtherPoll,
 				"T13",
 				"caller did not hold a receiver report prefix",
 			);
-			if (report.kind === "failed" || report.kind === "stopped") missingEnds.add(report.task);
 		}
 		for (const task of this.caller.tasks.values()) {
 			const remote = this.receiver.tasks.get(task.id);
 			check(task.state !== "stopping" || task.stop?.phase !== "recorded", "T9", "left an acknowledged stop pending");
-			// A receipt without a subsequent report can be lost from the receiver's backup without changing the report cursor (R2, section 11).
-			if (this.receiverEpoch > 0 && !this.restoreDetected) {
+			if (remote?.state !== task.state && this.receiverEpoch > 0) {
+				if (
+					(task.state === "failed" || task.state === "stopped" || task.state === "refused") &&
+					confirmedBefore(this.remoteEnds, task.id, task.state, this.receiverEpoch)
+				)
+					continue;
+				// A receipt can be lost from the receiver's backup without changing the report cursor (R2, section 11).
 				const lostInput = task.inputs.some(
 					(input) =>
 						input.phase === "accepted" &&
+						confirmedBefore(this.outcomes, input.id, "accepted", this.receiverEpoch) &&
 						(remote?.kind !== "task" || !remote.inputs.some((row) => row.id === input.id)),
 				);
-				const lostRefusal = task.state === "refused" && remote === undefined;
-				if (lostInput || lostRefusal || missingEnds.has(task.id)) continue;
+				if (task.state === "running" && lostInput) continue;
 			}
 			if (remote === undefined && this.reserved === LINK_MAX_INPUTS) {
 				check(
@@ -1175,6 +1240,64 @@ export const examples: readonly {
 			["restore-receiver"],
 			deliver,
 			["lose"],
+		],
+	},
+	{
+		name: "T13 seed 1523609 keeps a refusal the receiver confirmed before its restore",
+		reserved: 0,
+		steps: [
+			["start", 1],
+			["start", 2],
+			["send", 2],
+			["start", 3],
+			["stop", 1, 1],
+			["send", 3, 4],
+			["send", 1, 3],
+			["poll", 2, 4],
+			["deliver", 2, 3],
+			["lane", 2, 4],
+			["expire", 3, 4],
+			["deliver", 6, 3],
+			["crash-asker", 2, 4],
+			["follow", 3, 4],
+			["deliver", 0, 3],
+			["send", 1, 4],
+			["crash-caller", 1, 3],
+			["send", 2, 3],
+			["poll", 1, 4],
+			["deliver", 1, 4],
+			["repeat", 5, 2],
+			["deliver", 4, 4],
+			["stop", 3, 2],
+			["send", 1, 4],
+			["restore-receiver"],
+			["send", 3, 3],
+			["deliver", 3, 1],
+			["deliver", 4, 2],
+			["deliver", 6, 3],
+			["send", 2, 1],
+		],
+	},
+	{
+		name: "T20 seed 2017195 keeps a confirmed stop when the restored receiver refuses the start",
+		reserved: 0,
+		steps: [
+			["start", 2],
+			["send", 2],
+			["poll"],
+			["repeat", 1, 1],
+			["stop", 2, 2],
+			["send", 2, 3],
+			["deliver", 3, 4],
+			["repeat", 4, 3],
+			["lane", 1, 4],
+			["poll", 1, 1],
+			["deliver", 7, 4],
+			["poll", 2, 3],
+			["restore-receiver"],
+			["lane", 1, 1],
+			["send", 2, 1],
+			["expire", 1, 3],
 		],
 	},
 ];
