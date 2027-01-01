@@ -1,4 +1,4 @@
-// The plugin's API for every host: its three kinds, their ids and the shapes their members carry. Data only: every facet imports it.
+// The plugin's API for every host: its kinds, their ids and the shapes their members carry. Data only: every facet imports it.
 
 import {
 	admin,
@@ -6,14 +6,17 @@ import {
 	bool,
 	type IdOf,
 	int,
+	listOf,
 	lit,
 	method,
 	obj,
 	oneOf,
 	opt,
+	PersonId,
 	participant,
 	type Static,
 	str,
+	ThingId,
 	union,
 	viewer,
 } from "@earendil-works/pi-roam/v1";
@@ -75,12 +78,12 @@ export const IncomingEnd = oneOf("revoked", "closed", "unconfirmed", "restored",
 export type IncomingEnd = Static<typeof IncomingEnd>;
 
 /** What is known of the other server once it redeemed the offer: the name it gives itself is its claim (V2). */
-const redeemed = { claimedName: Name, person: str(), ...formed } as const;
+const redeemed = { claimedName: Name, person: PersonId, ...formed } as const;
 
 /** A link into this server, as its Settings shows it. `person` is who made the offer. */
 export const IncomingLink = union([
 	obj({ state: lit("new") }),
-	obj({ state: lit("offered"), offerEndsAt: Time, limits: Limits, lifeDays: LifeDays, person: str() }),
+	obj({ state: lit("offered"), offerEndsAt: Time, limits: Limits, lifeDays: LifeDays, person: PersonId }),
 	obj({ state: lit("waiting"), ...redeemed }),
 	obj({ state: lit("in-use"), ...redeemed, lastAskedAt: Time }),
 	obj({ state: lit("expired"), ...redeemed, lastAskedAt: Time }),
@@ -314,3 +317,36 @@ export const TOOL_SWITCHES = ["links", "start", "send", "stop", "tasks"] as cons
 
 /** The agents' tools with a switch each, seeded in Pi. */
 export const ToolsKind = peersPlugin.thing("tools", toolSwitches(TOOL_SWITCHES, "Linked Pis"));
+
+/** An incoming link's state in the server owner's inventory. */
+export const IncomingInventoryEntry = obj({
+	thing: ThingId,
+	state: oneOf("new", "offered", "waiting", "in-use", "expired", "ended"),
+	why: opt(IncomingEnd),
+});
+
+/** An outgoing link's state in the server owner's inventory. */
+export const OutgoingInventoryEntry = obj({
+	thing: ThingId,
+	state: oneOf("new", "forming", "in-use", "expired", "revoked", "closing", "closed", "failed"),
+	why: opt(OutgoingEnd),
+});
+
+/** One per Pi. Only people with Admin of Pi can read the live inventory. */
+export const LinkInventoryKind = peersPlugin.thing("link-inventory", {
+	version: 1,
+	seed: { name: "Peer links on this Pi", input: {} },
+	input: obj({}),
+	state: {
+		incoming: listOf(IncomingInventoryEntry),
+		outgoing: listOf(OutgoingInventoryEntry),
+	},
+	ticks: {
+		read: {
+			label: messages.message("tickLinkInventory"),
+			atLeast: admin,
+			for: "people",
+			gives: ["incoming", "outgoing"],
+		},
+	},
+});

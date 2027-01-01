@@ -2,6 +2,7 @@
 
 import { defineFacet } from "@earendil-works/pi-roam/v1";
 import { serveOutgoingKind } from "./caller/outgoing-kind.ts";
+import { serveLinkInventory } from "./page/inventory.server.ts";
 import { serveIncomingKind } from "./receiver/incoming-kind.ts";
 import { serveReceiverRequests } from "./receiver/requests.ts";
 import { serveReceiverRoute } from "./receiver/route.ts";
@@ -14,4 +15,5 @@ export default defineFacet((host) => {
 	serveIncomingKind(host);
 	serveOutgoingKind(host);
 	serveToolsKind(host);
+	serveLinkInventory(host);
 });
