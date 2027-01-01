@@ -169,3 +169,41 @@ Not upheld by the second reader:
 - The receiver has no state or stated answer for a stop of a task whose start it has already refused for good. (T22 now names the case)
 - C1's bar on using links at all also takes away a barred session's ability to stop work it had already handed over, while its last sentence suggests only hand-overs are checked. (C1 now allows stopping)
 - Section 8 shows the receiver a link name given by its administrator, but no requirement lets an administrator give one. (F1 now names it)
+
+## Round 3
+
+Most findings were now about rules meeting in a corner. Two rules were replaced by simpler ones because several findings had the same root: a link keeps one protocol version and only moves up (Q8), and one definition says which sessions a task has reached (C1).
+
+Confirmed:
+
+| Read | Weight | Finding | Changed |
+| --- | --- | --- | --- |
+| whole document | major | The parent’s final stop report has no defined outcome when a grandchild’s stop can never be confirmed. | T19 |
+| whole document | major | The receiver cannot determine whether an expired incoming link still permits onward delegation by a running task. | C3 |
+| whole document | minor | A recorded input can become impossible to retry when the remaining common version has a smaller size limit. | Q7 |
+| whole document | minor | The five-second report guarantee also applies when a receiver crash prevents delivery. | T14 |
+| whole document | major | The design leaves caller-side access to stored task inputs and answers unspecified. | L9 |
+| sections 1 to 3 | major | Nothing says what happens to an unredeemed offer, or to a forming that has no link yet, when its place is removed. | L10 |
+| sections 1 to 3 | minor | L5 says no request over a link changes any other session or link of the receiver, but T19 requires a stop to do both. | L5 |
+| sections 4 and 5 | major | Q8 has a redemption with no authenticated answer sent again in another protocol version, but F5 protects only "the same redemption", and nothing says whether the re-versioned one is the same. | Q8 (one version per link) |
+| sections 4 and 5 | major | Q7 says how a caller with several versions fits the smallest limit, but not which version's limit the receiver uses when it cuts an answer and records a report. | Q7, Q8 |
+| sections 4 and 5 | major | An unauthenticated unknown-version answer can push the caller onto an older version even when authenticated information says the receiver speaks a newer one. | Q8 (never back to a lower one) |
+| sections 4 and 5 | major | Nothing says whether what is sent while forming a link is hidden from the carrier. | F3 |
+| section 6 | major | If the outcome of a handed-on task cannot be delivered under T15, T5's condition for ending the input can never be met, and no rule says what happens to the input or the task. | T5 |
+| section 6 | major | A task can end with no report of its end, and then a follow-up queued behind the start has no defined outcome, although T4 promises every input exactly one. | T4 |
+| section 6 | minor | "Confirmed", said of a stop, means both "the receiver has recorded it" and "the task has ended there", so T18's ordering cannot be tested. | T18 |
+| section 6 | major | T14 never requires a report request to stay open until there is something to report, so a slow poll complies while "Soon" delivers up to a minute late or worse. | T14 |
+| sections 7 to 11 | major | C1 does not say whether its message taint is transitive, so a third session along a relay may or may not be barred. | C1 (one definition) |
+| sections 7 to 11 | major | C1 does not say whether a session created by a message-tainted session that is not a task session is barred. | C1 |
+| sections 7 to 11 | major | Section 11's first remedy for a machine put back whole, ending its links on the other servers first, does not stop a put-back receiver from running an input again. | section 11, R1 |
+| sections 7 to 11 | major | C1 does not say whether a message sent before the sender was barred also bars its recipient. | C1 |
+| sections 7 to 11 | minor | The failure table says a start arriving after a stop is "refused", which T18 does not say and which implies a different final state. | section 10 |
+| sections 7 to 11 | major | When the caller detects that records are old under R2, nothing tells the receiver's people, even when the receiver is the server that went back. | R2 |
+| sections 7 to 11 | minor | R2 requires people to be told "which other links to look at" without saying which links those are. | R2 |
+
+Not upheld by the second reader:
+
+- A stop for a start refused at capacity has two prescribed outcomes. (T22 now says "on record")
+- Asking for a stop can hide a permanent follow-up refusal and make the caller report a different outcome. (T4 now says so itself)
+- The design gives conflicting answers about whether an agent can stop its own delegated task after an administrator withdraws its link access. (C1 now leaves the rest to L9)
+- It is unclear whether starts and follow-ups refused for good count towards the 10,000 a link holds. (Q7 now says "records of")
