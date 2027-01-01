@@ -28,7 +28,7 @@ test/                                   one file per source file
 e2e/                                    two real servers, a scripted model, a proxy that breaks connections
 ```
 
-`core/` is what a later `pi` client would reuse, so a lint rule refuses an import of `@earendil-works/pi-roam`, `node:http`, `node:net`, `node:fs` or anything outside `core/` from it. It may use `node:crypto` and `@earendil-works/pi-schema` (schemas, types and checks from one definition).
+`core/` is what a later `pi` client would reuse. A lint rule allows it `node:crypto`, `@earendil-works/pi-schema` (schemas, types and checks from one definition) and its own files, and refuses every other import.
 
 ## 3. Kinds and who may do what
 
@@ -67,7 +67,7 @@ Binary fields are base64url without padding. Each salt gives a key of its own, s
 
 ### 4.3 Forming a link
 
-The code is `pirp1.` followed by base64url of a JSON object: offer id (16 bytes), secret (32 random bytes), addresses, the receiver's name, the limits and the link's expiry, so the caller's administrator sees the terms before anything is sent (F7). The receiver keeps the offer id, the secret (in the vault, for the offer's ten minutes) and the expiry.
+The code is `pirp1.` followed by base64url of a JSON object: offer id (16 bytes), secret (32 random bytes), addresses, the receiver's name, the limits, the days the link will last and the versions the receiver speaks, so the caller's administrator sees the terms before anything is sent (F7). The receiver keeps the offer id, the secret (in the vault, for the offer's ten minutes) and the expiry.
 
 ```text
 caller    e_c = new X25519 pair; records the redemption (offer id, secret, e_c, request salt) in the vault before sending
@@ -95,7 +95,7 @@ The same redemption (same offer, same `pub`) gets the kept answer again until th
 | `reports` | the last report's number and id, how long to wait (at most 25 s) | reports after it, or `gone-back` |
 | `close` | none | closed |
 
-Every answer that is not a refusal also carries the link's limits and expiry as they are then (L6).
+Every sealed answer also carries the link's limits and expiry as they are then, a number that grows with every change of them (so an older answer never replaces a newer one, L6), and the versions the receiver speaks (Q8).
 
 Ids are UUID texts made by the caller. A text is at most 128 KiB of UTF-8, an answer in a report at most 256 KiB, a page of reports at most 512 KiB. A refusal has a code. For now, and not recorded: `busy`, `unavailable`. For good, and recorded against the id of a start or an input: `expired`, `not_allowed`, `ended`, `too_many_links`, `full`, `invalid`. Besides these, `conflict` (Q4), `unknown_task`, and `revoked`, which is the only answer a revoked link gives and is sealed like any other (L7).
 
@@ -109,7 +109,7 @@ Each report carries its number in the link's list and a random id. `reports` nam
 
 1. Make the session in the link's place as the person who made the offer (`makeWorkspace` with `SessionWorkspace`), then record its id. A session whose id was never recorded is removed on the next start: sessions made for a link are named with the task's id until recorded.
 2. Look whether a person has written since the last look (that ends the task, T21). Record "placing" for the next input with the time of the newest answer so far, then `SessionControl.send` with the recorded conversation, a fixed author and the input's id as `requestId`. The same call after a crash places nothing twice.
-3. Wait for the session to come to rest: its row's summary in the place's `children` (`run`, `busy`, `answeredAt`), then `SessionControl.answer`.
+3. Wait for the session to come to rest: its row's summary in the place's `children` (`run`, `busy`, which counts its helpers, `answeredAt`), and no task it or a session it made handed on still open (T5). Then `SessionControl.answer`.
 4. Record the outcome and its report in one transaction.
 5. When a stop is recorded: `SessionControl.stop` until the session is at rest, then record Stopped.
 
