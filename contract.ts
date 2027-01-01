@@ -15,6 +15,7 @@ import {
 	opt,
 	PersonId,
 	participant,
+	Session,
 	SessionId,
 	type Static,
 	str,
@@ -22,7 +23,7 @@ import {
 	union,
 	viewer,
 } from "@earendil-works/pi-roam/v1";
-import { toolSwitches } from "@earendil-works/pi-roam/v1/harness";
+import { ConversationKey, toolSwitches } from "@earendil-works/pi-roam/v1/harness";
 import {
 	type Limits as CoreLimits,
 	DEFAULT_LIFE_DAYS,
@@ -400,3 +401,25 @@ export const LinkInventoryKind = peersPlugin.thing("link-inventory", {
 		},
 	},
 });
+/** A report drawn in the asking session's transcript. Its optional text is untrusted. */
+export type PeerReportData = { from: string; task: string; status: string; text?: string };
+export const PeerReport = peersPlugin.entry<PeerReportData>("peer-report");
+
+/** Read-only delivery lookup on the worker that owns the conversation, for the server alone. */
+export const PeerReportReceipt = peersPlugin.remote("peer-report-receipt", {
+	version: 1,
+	params: { session: SessionId },
+	hostAddress: ({ session }) => Session({ session }),
+	admission: obj({}),
+	methods: {
+		read: method(
+			obj({ conversation: ConversationKey, requestId: str() }),
+			oneOf("accepted", "missing", "unavailable"),
+		),
+	},
+});
+
+/** Pi 1.12 scopes SessionControl's durable request ids by the plugin author. */
+export function peerReportSubmissionKey(requestId: string): string {
+	return `inputs:plugin:${peersPlugin.name}:${requestId}`;
+}

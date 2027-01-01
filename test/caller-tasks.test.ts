@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { type ChildProcess, fork } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
+import { join } from "node:path";
 import { it, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { inspect } from "node:util";
@@ -19,10 +21,11 @@ import {
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
+import { drawnInput } from "@earendil-works/pi-roam/v1/harness";
 import { FileVaultKind } from "@earendil-works/pi-roam/v1/secrets";
 import { makeWorkspace, OneThing, Things } from "@earendil-works/pi-roam/v1/server";
 import { Secrets } from "@earendil-works/pi-roam/v1/server/secrets";
-import { SessionDefaultsKind, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import { AgentConversation, SessionDefaultsKind, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import {
 	ids,
 	owner,
@@ -30,14 +33,17 @@ import {
 	type TestServer,
 	testModelProvider,
 	testServer,
+	thingsStore,
 	within,
 } from "@earendil-works/pi-roam/v1/testing";
 import { newRecord, OutgoingStore } from "../caller/store.ts";
-import { IncomingKind, OutgoingKind } from "../contract.ts";
+import { IncomingKind, OutgoingKind, PeerReport, PeerReportReceipt } from "../contract.ts";
 import { randomBytes, toBase64url } from "../core/bytes.ts";
 import { DEFAULT_LIMITS, TEXT_MAX_BYTES, WAIT_MAX_MS } from "../core/limits.ts";
 import { openRequest, sealAnswer } from "../core/seal.ts";
 import { type Answer, type Report, type Request, readRequest, type Terms } from "../core/wire.ts";
+import { taskSessions } from "../receiver/session.ts";
+import { IncomingStore } from "../receiver/store.ts";
 import { pluginCopy } from "./plugin-copy.ts";
 
 const terms = { limits: DEFAULT_LIMITS, expiresAt: Date.now() + 600_000, revision: 1, versions: [1] };
@@ -737,4 +743,316 @@ it("T6 and T9: after a stop and a crash, a start that never went on the wire sta
 	await resumed.reply("stopped", "stopped");
 	assert.deepEqual(peer.seen.map(({ op }) => op).sort(), ["reports", "stop"]);
 	await resumed.close();
+});
+
+it("T15: a server killed after sending queries the session and delivers each outcome once", async (t) => {
+	const peer = await scriptedReceiver(t);
+	const copy = await pluginCopy();
+	const main = join(copy.path, "server.ts");
+	const source = await readFile(main, "utf8");
+	await writeFile(
+		main,
+		source.replace(
+			"servePeerDelivery(host);",
+			'servePeerDelivery(host, () => { if (process.env.PEERS_TEST_DELIVERY_CRASH === "yes") process.kill(process.pid, "SIGKILL"); });',
+		),
+	);
+	const plugins = [copy.path, TEST_MODEL_PROVIDER];
+	let server = await testServer({ plugins }, context);
+	let child: ChildProcess | undefined;
+	t.after(async () => {
+		if (child !== undefined && child.exitCode === null && child.signalCode === null) {
+			const exited = new Promise<void>((resolve) => child?.once("exit", () => resolve()));
+			if (child.kill("SIGKILL")) await exited;
+		}
+		await server.close(context);
+		await copy.remove();
+	});
+	const target = await seed(server, peer);
+	const session = await makeDeliverySession(server, target.workspace);
+	const task = randomUUID();
+	await startForSession(server, target.thing, session, task);
+	await peer.take("start");
+	await peer.take("reports");
+	await server.stop(context);
+	const dataDir = server.dataDir;
+	child = fork(
+		fileURLToPath(new URL("./caller-task-child.ts", import.meta.url)),
+		[dataDir, copy.path, target.thing, target.workspace, task, "delivery"],
+		{
+			execArgv: ["--import", "@earendil-works/pi-roam/v1/testing/register"],
+			env: { ...process.env, PEERS_TEST_DELIVERY_CRASH: "yes" },
+		},
+	);
+	const exited = new Promise<NodeJS.Signals | null>((resolve) =>
+		child?.once("exit", (_code, signal) => resolve(signal)),
+	);
+	(await peer.take("start")).answer({ ok: true, recorded: true });
+	const first = report<"ended">(task, 1, { kind: "ended", input: task, answer: "Answer from the peer", cut: false });
+	const second = report<"stopped">(task, 2, {
+		kind: "stopped",
+		by: "receiver",
+		cutShort: [],
+		dropped: [],
+		handedOn: 0,
+	});
+	(await peer.take("reports")).answer({ ok: true, reports: [first, second] });
+	assert.equal(await exited, "SIGKILL");
+	server = await testServer({ plugins, dataDir }, context);
+	await waitForNotice(server, target.thing, `input:${task}:${task}`, "sent");
+	await waitForNotice(server, target.thing, `task:${task}`, "sent");
+
+	const conversation = await taskSessions(server.host, () => 0, context).conversation(session);
+	const entries = await untilFound(() =>
+		server.host.root(async (ctx) => {
+			const reader = withTicks(await ctx.get(AgentConversation, { session, conversation }), "read");
+			assert.ok(reader);
+			const page = await reader.entries({ limit: 100 }, ctx);
+			const reports = page.items.flatMap((item) => {
+				if (typeof item !== "object" || item === null || !("kind" in item) || item.kind !== PeerReport.kind)
+					return [];
+				return [drawnInput({ kind: PeerReport.kind, data: "data" in item ? item.data : undefined })];
+			});
+			return reports.length >= 2 ? reports : undefined;
+		}, context),
+	);
+	assert.deepEqual(entries, [
+		{
+			author: { kind: "plugin", plugin: "mearman.peers", name: "Peer" },
+			data: {
+				from: "Peer",
+				task: `Delivery task (${task})`,
+				text: "Answer from the peer",
+				status: "Input answered.",
+			},
+		},
+		{
+			author: { kind: "plugin", plugin: "mearman.peers", name: "Peer" },
+			data: { from: "Peer", task: `Delivery task (${task})`, status: "Task stopped by the receiver." },
+		},
+	]);
+});
+
+async function makeDeliverySession(server: TestServer, place: WorkspaceId) {
+	const by = await owner(server, context);
+	const provider = await testModelProvider(
+		server,
+		{ workspace: place, by, script: ["I read it.", "I read the next one."] },
+		context,
+	);
+	return server.host.root(async (ctx) => {
+		const defaults = await ctx.get(OneThing, { kind: SessionDefaultsKind.name });
+		const setting = await until(defaults.thing, (value) => value !== "", within("session defaults", ctx));
+		const editor = withTicks(
+			await ctx.get(SessionDefaultsKind.contract, { workspace: place, thing: setting }),
+			"edit",
+		);
+		assert.ok(editor);
+		await editor.setFields({ model: { provider, model: ids.model("faux-1"), thinking: "off" } }, ctx);
+		const things = await ctx.get(Things, {});
+		const made = await makeWorkspace(
+			things,
+			SessionWorkspace,
+			{
+				workspace: place,
+				name: "Report recipient",
+				input: { shared: true },
+				by: { kind: "person", person: by.person },
+			},
+			ctx,
+		);
+		return sessionOf(made.workspace);
+	}, context);
+}
+
+async function startForSession(
+	server: TestServer,
+	thing: ThingId,
+	session: ReturnType<typeof sessionOf>,
+	task: string,
+) {
+	await server.host.root(
+		async (ctx) => {
+			const { start } = await ctx.get(OutgoingKind.contract, { workspace: session, thing });
+			assert.ok(start);
+			await start({ task, text: "Do the work", name: "Delivery task" }, ctx);
+		},
+		context,
+		{ principal: { kind: "worker", session } },
+	);
+}
+
+function waitForNotice(
+	server: TestServer,
+	thing: ThingId,
+	id: string,
+	expected: "sent" | "removed" | "no-access" | "at-rest",
+) {
+	return untilFound(async () => {
+		const result = await server.host.root(
+			async (ctx) => (await ctx.get(OutgoingStore, {})).noticeResult({ thing, id }, ctx),
+			context,
+		);
+		if (result === null) return undefined;
+		assert.equal(result, expected);
+		return result;
+	});
+}
+
+for (const expected of ["removed", "no-access"] as const) {
+	it(`T15: keeps a report with the task when the recipient is ${expected}`, async (t) => {
+		const peer = await scriptedReceiver(t);
+		const copy = await pluginCopy();
+		const server = await testServer({ plugins: [copy.path, TEST_MODEL_PROVIDER] }, context);
+		t.after(async () => {
+			await server.close(context);
+			await copy.remove();
+		});
+		const by = await owner(server, context);
+		const { pi, place } = await server.host.root(async (ctx) => {
+			const things = await ctx.get(Things, {});
+			const pi = await things.pi({}, ctx);
+			const { workspace: place } = await makeWorkspace(
+				things,
+				Project,
+				{
+					workspace: pi,
+					name: "Peer place",
+					input: { folder: ids.folder(server.home) },
+					by: { kind: "person", person: by.person },
+				},
+				ctx,
+			);
+			return { pi, place };
+		}, context);
+		const session = await makeDeliverySession(server, place);
+		const target = await seed(server, peer, place);
+		const task = randomUUID();
+		await startForSession(server, target.thing, session, task);
+		(await peer.take("start")).answer({ ok: true, recorded: true });
+		const poll = await peer.take("reports");
+		const things = await thingsStore(server.host, context);
+		if (expected === "removed") await things.removeWorkspace({ parent: place, workspace: session }, context);
+		else await things.moveWorkspace({ parent: place, workspace: session, to: pi }, context);
+		poll.answer({ ok: true, reports: [report<"ended">(task, 1, { kind: "ended", input: task, silent: true })] });
+		const id = `input:${task}:${task}`;
+		await waitForNotice(server, target.thing, id, expected);
+		if (expected === "no-access") {
+			const conversation = await taskSessions(server.host, () => 0, context).conversation(session);
+			const attempt = await server.host.root(async (ctx) => {
+				const receipt = await ctx.get(PeerReportReceipt, { session });
+				return receipt.read({ conversation, requestId: `peer-report:${target.thing}:${id}` }, ctx);
+			}, context);
+			assert.equal(attempt, "missing");
+		}
+	});
+}
+
+it("T15: takes an active received input and leaves later reports with an at-rest task", async (t) => {
+	const peer = await scriptedReceiver(t);
+	const copy = await pluginCopy();
+	const server = await testServer({ plugins: [copy.path, TEST_MODEL_PROVIDER] }, context);
+	t.after(async () => {
+		await server.close(context);
+		await copy.remove();
+	});
+	const target = await seed(server, peer);
+	const session = await makeDeliverySession(server, target.workspace);
+	const activeTask = randomUUID();
+	const laterTask = randomUUID();
+	await startForSession(server, target.thing, session, activeTask);
+	await startForSession(server, target.thing, session, laterTask);
+	const first = await peer.take("start");
+	const second = await peer.take("start");
+	assert.equal(first.request.op, "start");
+	assert.equal(second.request.op, "start");
+	first.answer({ ok: true, recorded: true });
+	second.answer({ ok: true, recorded: true });
+	const waiting = await peer.take("reports");
+
+	const conversation = await taskSessions(server.host, () => 0, context).conversation(session);
+	const received = randomUUID();
+	const key = await asOwner(server, async (ctx) => {
+		const workspace = target.workspace;
+		const place = await ctx.get(Workspace, { workspace });
+		assert.ok(place.makeThing);
+		const { thing } = await place.makeThing(
+			{ kind: IncomingKind.name, name: "Receiving", input: { limits: DEFAULT_LIMITS, lifeDays: 5 } },
+			ctx,
+		);
+		const { thing: callerThing } = await place.makeThing({ kind: OutgoingKind.name, name: "Giving", input: {} }, ctx);
+		const receiver = await ctx.get(IncomingKind.contract, { workspace, thing });
+		const caller = await ctx.get(OutgoingKind.contract, { workspace, thing: callerThing });
+		assert.ok(receiver.offer && caller.redeem && caller.link);
+		const { code } = await receiver.offer({}, ctx);
+		await caller.redeem({ code }, ctx);
+		await until(caller.link, (link) => link.state === "in-use", within("the formed link", ctx));
+		const outgoing = await ctx.get(OutgoingStore, {});
+		const formed = await outgoing.read({ thing: callerThing }, ctx);
+		assert.equal(formed?.progress.step, "formed");
+		return { thing, task: received, link: formed.progress.link };
+	});
+	await server.host.root(async (ctx) => {
+		const store = await ctx.get(IncomingStore, {});
+		await store.taskRequest(
+			{
+				thing: key.thing,
+				id: key.link,
+				access: "allowed",
+				request: { op: "start", task: received, crossed: 1, asker: "Peer", text: "Incoming work" },
+			},
+			ctx,
+		);
+		assert.equal(
+			await store.taskEvent({ thing: key.thing, task: received, event: { op: "making-session" } }, ctx),
+			true,
+		);
+		assert.equal(
+			await store.taskEvent(
+				{ thing: key.thing, task: received, event: { op: "session-made", session, conversation } },
+				ctx,
+			),
+			true,
+		);
+		assert.equal(
+			await store.taskEvent({ thing: key.thing, task: received, event: { op: "placing", input: received } }, ctx),
+			true,
+		);
+		assert.equal(
+			await store.taskEvent({ thing: key.thing, task: received, event: { op: "placed", input: received } }, ctx),
+			true,
+		);
+	}, context);
+	waiting.answer({
+		ok: true,
+		reports: [report<"ended">(activeTask, 1, { kind: "ended", input: activeTask, silent: true })],
+	});
+	await waitForNotice(server, target.thing, `input:${activeTask}:${activeTask}`, "sent");
+	await untilFound(() =>
+		server.host.root(async (ctx) => {
+			const store = await ctx.get(IncomingStore, {});
+			const address = { thing: key.thing, task: received };
+			const row = await store.laneRow(address, ctx);
+			assert.ok(row);
+			if (row.delivery.held.length > 0) return undefined;
+			assert.equal(row.delivery.generation, 1);
+			assert.equal(
+				await store.taskEvent(
+					{
+						...address,
+						generation: row.delivery.generation,
+						event: { op: "came-to-rest", input: received, outcome: { kind: "no-reply" } },
+					},
+					ctx,
+				),
+				true,
+			);
+			return row;
+		}, context),
+	);
+	(await peer.take("reports")).answer({
+		ok: true,
+		reports: [report<"ended">(laterTask, 2, { kind: "ended", input: laterTask, silent: true })],
+	});
+	await waitForNotice(server, target.thing, `input:${laterTask}:${laterTask}`, "at-rest");
 });

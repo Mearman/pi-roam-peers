@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { BACKGROUND_CONTEXT as context, ThingId, until, WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
-import { owner, testServer, within } from "@earendil-works/pi-roam/v1/testing";
+import { owner, TEST_MODEL_PROVIDER, testServer, within } from "@earendil-works/pi-roam/v1/testing";
 import { compile } from "@earendil-works/pi-schema";
 import { OutgoingStore } from "../caller/store.ts";
 import { OutgoingKind } from "../contract.ts";
@@ -21,7 +21,8 @@ if (cut === "before-wire") {
 		return promise;
 	};
 }
-const server = await testServer({ dataDir, plugins: [plugin] }, context);
+const plugins = cut === "delivery" ? [plugin, TEST_MODEL_PROVIDER] : [plugin];
+const server = await testServer({ dataDir, plugins }, context);
 const runtime = (await server.host.registry(ServerRuntime, context)).value;
 const commit = runtime.store.commit.bind(runtime.store);
 const table = (name: string) => `${OutgoingStore.name}:${peersPlugin.id(name)}`;
