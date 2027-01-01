@@ -10,6 +10,18 @@ It is being built. Nothing can be installed yet.
 
 Work is tracked in this repository's issues.
 
+## Developing
+
+Node 26.15.1 or newer.
+
+```sh
+npm ci --ignore-scripts
+npm run format        # Biome writes the formatting
+npm run check         # TypeScript, Biome and pi-roam plugin check
+npm test              # server tests and lint rule tests
+npm run test:page     # page tests, on Pi Roam's page stand-ins
+```
+
 ## Licence
 
 MIT, see [LICENSE](LICENSE).
