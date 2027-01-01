@@ -1,0 +1,345 @@
+import assert from "node:assert/strict";
+import { readdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { after, before, it } from "node:test";
+import { type Ctx, BACKGROUND_CONTEXT as context, type PiRoamPrincipal, until } from "@earendil-works/pi-roam/v1";
+import { makeThing, ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
+import { Secrets } from "@earendil-works/pi-roam/v1/server/secrets";
+import { owner, type TestServer, testServer, within } from "@earendil-works/pi-roam/v1/testing";
+import { type IncomingId, IncomingKind } from "../contract.ts";
+import { randomBytes, toBase64url } from "../core/bytes.ts";
+import { decodeCode } from "../core/code.ts";
+import { MAX_CODE_LENGTH, MESSAGE_MAX_BYTES } from "../core/limits.ts";
+import { beginRedemption, finishRedemption, readRedemption } from "../core/pairing.ts";
+import { openAnswer, sealRedemption, sealRequest } from "../core/seal.ts";
+import { type Request, readAnswer } from "../core/wire.ts";
+import { CONFIRM_LIFETIME_MS, makeOffer, OFFER_LIFETIME_MS } from "../receiver/offer.ts";
+import { RECEIVER_PATH } from "../receiver/route.ts";
+import { IncomingStore } from "../receiver/store.ts";
+import { pluginCopy } from "./plugin-copy.ts";
+
+const LIMITS = { followUps: false, tasksAtOnce: 2, onward: false };
+const LIFE_DAYS = 5;
+const CALLER = "Claimed laptop";
+let copy: Awaited<ReturnType<typeof pluginCopy>>;
+let server: TestServer;
+
+before(async () => {
+	copy = await pluginCopy();
+	server = await testServer({ plugins: [copy.path] }, context);
+});
+after(async () => {
+	await server?.close(context);
+	await copy?.remove();
+});
+
+async function makeLink() {
+	const principal = await owner(server, context);
+	return server.host.root(async (ctx) => {
+		const things = await ctx.get(Things, {});
+		const workspace = await things.pi({}, ctx);
+		const { thing } = await makeThing(
+			things,
+			IncomingKind,
+			{
+				workspace,
+				name: "From the laptop",
+				input: { limits: LIMITS, lifeDays: LIFE_DAYS },
+				by: { kind: "person", person: principal.person },
+			},
+			ctx,
+		);
+		const manage = <T>(fn: (ref: Awaited<ReturnType<typeof hold>>, call: Ctx<PiRoamPrincipal>) => Promise<T>) =>
+			server.host.root(async (call) => fn(await hold(call), call), context, { principal });
+		const hold = (call: Ctx<PiRoamPrincipal>) => call.get(IncomingKind.contract, { thing, workspace });
+		return { thing, manage };
+	}, context);
+}
+
+type ManagedLink = Awaited<ReturnType<typeof makeLink>>;
+
+function offer(link: ManagedLink) {
+	return link.manage(async (ref, ctx) => {
+		assert.ok(ref.offer);
+		return ref.offer({}, ctx);
+	});
+}
+
+function withdraw(link: ManagedLink) {
+	return link.manage(async (ref, ctx) => {
+		assert.ok(ref.withdraw);
+		await ref.withdraw(ctx);
+	});
+}
+
+function post(body: unknown) {
+	return fetch(`http://127.0.0.1:${server.port}${RECEIVER_PATH}`, {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify(body),
+	});
+}
+
+async function stranger(body: unknown): Promise<void> {
+	const response = await post(body);
+	assert.equal(response.status, 404);
+	assert.equal(await response.text(), "{}");
+}
+
+async function redeem(link: ManagedLink) {
+	const issued = await offer(link);
+	const offered = decodeCode(issued.code);
+	const caller = beginRedemption(offered, randomBytes, CALLER);
+	const response = await post(caller.message);
+	assert.equal(response.status, 200);
+	const answer: unknown = await response.json();
+	return { ...finishRedemption(caller.state, answer), caller, offered, code: issued.code };
+}
+
+async function request(link: Awaited<ReturnType<typeof redeem>>, body: Request) {
+	const { message, salt } = sealRequest(link.linkKey, link.link, body);
+	const response = await post(message);
+	assert.equal(response.status, 200);
+	return readAnswer(body.op, openAnswer(link.linkKey, link.link, salt, await response.json()));
+}
+
+function accessVault<T>(fn: (ctx: Ctx<PiRoamPrincipal>) => Promise<T>): Promise<T> {
+	return server.host.root(fn, context);
+}
+
+function inspectLink(id: Uint8Array) {
+	return accessVault(async (ctx) => (await ctx.get(IncomingStore, {})).byLink({ id: toBase64url(id) }, ctx));
+}
+
+it("L2 L4 F1 F6 F7: offers configured terms, waits without recording work, and confirms only on confirm", async () => {
+	const local = await makeLink();
+	const remote = await redeem(local);
+	assert.deepEqual(remote.offered.limits, LIMITS);
+	assert.equal(remote.offered.lifeDays, LIFE_DAYS);
+	assert.equal(remote.offered.addresses.at(-1)?.origin, `http://127.0.0.1:${server.port}`);
+	assert.equal(remote.receiver, remote.offered.receiver);
+	await local.manage(async (ref, ctx) => {
+		assert.ok(ref.link);
+		const waiting = await until(ref.link, (link) => link?.state === "waiting", within("the waiting link", ctx));
+		assert.equal(waiting?.state === "waiting" && waiting.claimedName, CALLER);
+	});
+	for (const body of [
+		{ op: "start", task: "0190b6a2-7c1e-4d3a-9f10-2b7c5e8a1d46", crossed: 1, asker: "Ada", text: "do it" },
+		{
+			op: "input",
+			task: "0190b6a2-7c1e-4d3a-9f10-2b7c5e8a1d46",
+			input: "0190b6a2-7c1e-4d3a-9f10-2b7c5e8a1d47",
+			text: "follow up",
+		},
+		{ op: "stop", task: "0190b6a2-7c1e-4d3a-9f10-2b7c5e8a1d46" },
+		{ op: "reports", wait: 0 },
+	] satisfies Request[]) {
+		const answer = await request(remote, body);
+		assert.equal(!answer.ok && answer.code, "waiting");
+	}
+	const waiting = await inspectLink(remote.link);
+	assert.ok(waiting?.offer && waiting.link?.pending);
+	assert.equal(waiting.link.lastAskedAt, undefined);
+	await withdraw(local);
+	assert.ok((await inspectLink(remote.link))?.offer);
+	for (let repeat = 0; repeat < 2; repeat++) {
+		const answer = await request(remote, { op: "confirm" });
+		assert.deepEqual(answer, {
+			ok: true,
+			terms: { limits: LIMITS, expiresAt: remote.expiresAt, revision: remote.revision, versions: [1] },
+		});
+	}
+	await stranger(remote.caller.message);
+	const after = await inspectLink(remote.link);
+	assert.equal(after?.offer, undefined);
+	assert.equal(after?.link?.pending, undefined);
+	await accessVault(async (ctx) => {
+		const secrets = await ctx.get(Secrets, {});
+		await assert.rejects(secrets.get({ thing: local.thing, token: waiting.offer!.secret }, ctx));
+		await assert.rejects(secrets.get({ thing: local.thing, token: waiting.offer!.privateKey }, ctx));
+	});
+	const answer = await request(remote, { op: "reports", wait: 0 });
+	assert.equal(!answer.ok && answer.code, "unavailable");
+});
+
+it("F2 Q5 Q7: unsuccessful proofs and all stranger cases have the same response", async () => {
+	const local = await makeLink();
+	const replaced = beginRedemption(decodeCode((await offer(local)).code), randomBytes, CALLER);
+	const good = decodeCode((await offer(local)).code);
+	const caller = beginRedemption(good, randomBytes, CALLER);
+	const wrong = beginRedemption({ ...good, secret: randomBytes(32) }, randomBytes, CALLER);
+	await stranger(replaced.message);
+	await stranger(wrong.message);
+	await stranger({ ...caller.message, offer: toBase64url(randomBytes(16)) });
+	await stranger(sealRequest(randomBytes(32), randomBytes(16), { op: "confirm" }).message);
+	await stranger({ v: 1, offer: "short" });
+	await stranger("x".repeat(MESSAGE_MAX_BYTES));
+	const malformed = await fetch(`http://127.0.0.1:${server.port}${RECEIVER_PATH}`, { method: "POST", body: "{" });
+	assert.equal(malformed.status, 404);
+	assert.equal(await malformed.text(), "{}");
+	const accepted = await post(caller.message);
+	assert.equal(accepted.status, 200);
+	const linked = finishRedemption(caller.state, await accepted.json());
+	await stranger(sealRequest(randomBytes(32), linked.link, { op: "confirm" }).message);
+	const anotherSalt = sealRedemption(good.secret, good.id, randomBytes(32), {
+		name: CALLER,
+		pub: toBase64url(readRedemption(good, caller.message).pub),
+	});
+	await stranger(anotherSalt);
+	const unused = await makeLink();
+	const withdrawn = beginRedemption(decodeCode((await offer(unused)).code), randomBytes, CALLER);
+	await withdraw(unused);
+	await stranger(withdrawn.message);
+	const unknown = await post({ v: 2 });
+	assert.equal(unknown.status, 200);
+	assert.deepEqual(await unknown.json(), { versions: [1] });
+});
+
+it("F5: reconciles a vault write before commit and returns the same committed answer after restart", async () => {
+	const local = await makeLink();
+	const offered = decodeCode((await offer(local)).code);
+	const caller = beginRedemption(offered, randomBytes, CALLER);
+	// The durable state of an interrupted redemption after the vault write and before the row commit.
+	const orphan = await accessVault(async (ctx) =>
+		(await ctx.get(Secrets, {})).put({ thing: local.thing, value: randomBytes(32) }, ctx),
+	);
+	server = await server.restart(context);
+	await accessVault(async (ctx) => {
+		await (await ctx.get(IncomingStore, {})).recover(ctx);
+		await assert.rejects((await ctx.get(Secrets, {})).get({ thing: local.thing, token: orphan }, ctx));
+	});
+	const first = await post(caller.message);
+	assert.equal(first.status, 200);
+	const bytes = await first.text();
+	const second = await post(caller.message);
+	assert.equal(second.status, 200);
+	assert.equal(await second.text(), bytes);
+	// The first answer never reached the caller's pairing code.
+	server = await server.restart(context);
+	const retried = await post(caller.message);
+	assert.equal(retried.status, 200);
+	assert.equal(await retried.text(), bytes);
+	const sealed: unknown = JSON.parse(bytes);
+	const link = finishRedemption(caller.state, sealed);
+	assert.ok((await inspectLink(link.link))?.link?.pending);
+});
+
+it("F2 F5: only one of two concurrent redemptions can create a link, in twenty races", async () => {
+	for (let attempt = 0; attempt < 20; attempt++) {
+		const local = await makeLink();
+		const offered = decodeCode((await offer(local)).code);
+		const first = beginRedemption(offered, randomBytes, CALLER);
+		const second = beginRedemption(offered, randomBytes, "Another laptop");
+		const responses = await Promise.all([post(first.message), post(second.message)]);
+		assert.deepEqual(responses.map((response) => response.status).sort(), [200, 404]);
+		const [left, right] = responses;
+		assert.ok(left && right);
+		const winner = left.status === 200 ? first : second;
+		const accepted = left.status === 200 ? left : right;
+		const refused = left.status === 200 ? right : left;
+		assert.equal(await refused.text(), "{}");
+		const formed = finishRedemption(winner.state, await accepted.json());
+		assert.equal((await inspectLink(formed.link))?.thing, local.thing);
+	}
+});
+
+it("F5 F6 L6: retries past offer expiry, ends unconfirmed links, and latches the expiry of a confirmed link", async (t) => {
+	const clock = Date.now();
+	let now = clock;
+	t.mock.method(Date, "now", () => now);
+	const local = await makeLink();
+	const issued = await offer(local);
+	const caller = beginRedemption(decodeCode(issued.code), randomBytes, CALLER);
+	now += OFFER_LIFETIME_MS - 1;
+	const first = await post(caller.message);
+	assert.equal(first.status, 200);
+	const answer: unknown = await first.json();
+	now += 2;
+	const repeated = await post(caller.message);
+	assert.equal(repeated.status, 200);
+	assert.deepEqual(await repeated.json(), answer);
+	const formed = {
+		...finishRedemption(caller.state, answer),
+		caller,
+		offered: decodeCode(issued.code),
+		code: issued.code,
+	};
+	now += CONFIRM_LIFETIME_MS;
+	await accessVault(async (ctx) => (await ctx.get(IncomingStore, {})).sweep(ctx));
+	await stranger(caller.message);
+	const late = await request(formed, { op: "confirm" });
+	assert.equal(!late.ok && late.code, "revoked");
+
+	const closed = await redeem(await makeLink());
+	const close = await request(closed, { op: "close" });
+	assert.equal(close.ok && "closed" in close && close.closed, true);
+	await stranger(closed.caller.message);
+
+	const link = await redeem(await makeLink());
+	assert.equal((await request(link, { op: "confirm" })).ok, true);
+	const start = {
+		op: "start",
+		task: "0190b6a2-7c1e-4d3a-9f10-2b7c5e8a1d46",
+		crossed: 1,
+		asker: "Ada",
+		text: "do it",
+	} satisfies Request;
+	now = link.expiresAt;
+	const expired = await request(link, start);
+	assert.equal(!expired.ok && expired.code, "expired");
+	now = clock;
+	const stillExpired = await request(link, start);
+	assert.equal(!stillExpired.ok && stillExpired.code, "expired");
+	const reports = await request(link, { op: "reports", wait: 0 });
+	assert.equal(!reports.ok && reports.code, "unavailable");
+});
+
+it("F7 Q7: includes the longest prefix that fits and reports omitted addresses", () => {
+	const origins = Array.from(
+		{ length: 11 },
+		(_, index) => `https://${index}${"a".repeat(62)}.${"b".repeat(63)}.${"c".repeat(63)}.${"d".repeat(60)}`,
+	);
+	const { code, omittedAddresses } = makeOffer({
+		receiver: "😀".repeat(80),
+		origins,
+		limits: LIMITS,
+		lifeDays: LIFE_DAYS,
+		now: Date.now(),
+	});
+	const included = decodeCode(code).addresses.map(({ origin }) => origin);
+	assert.ok(included.length > 0 && included.length < 8);
+	assert.ok(code.length <= MAX_CODE_LENGTH);
+	assert.deepEqual([...included, ...omittedAddresses], origins);
+});
+
+async function searchFiles(folder: string, values: readonly (string | Uint8Array)[]): Promise<void> {
+	for (const entry of await readdir(folder, { withFileTypes: true })) {
+		const path = join(folder, entry.name);
+		if (entry.isDirectory()) await searchFiles(path, values);
+		if (entry.isFile()) {
+			const content = await readFile(path);
+			for (const value of values) assert.equal(content.includes(value), false, `clear secret in ${entry.name}`);
+		}
+	}
+}
+
+it("V5: the offer and link secrets are absent from the state, persisted files and server errors", async () => {
+	const local = await makeLink();
+	const link = await redeem(local);
+	const row = await inspectLink(link.link);
+	assert.ok(row?.offer && row.link);
+	const offerKeyToken = row.offer.privateKey;
+	const offerPrivate = await accessVault(async (ctx) =>
+		(await ctx.get(Secrets, {})).get({ thing: local.thing, token: offerKeyToken }, ctx),
+	);
+	const bytes = [link.offered.secret, link.linkKey, offerPrivate];
+	const texts = [link.code, ...bytes.map(toBase64url)];
+	await local.manage(async (ref, ctx) => {
+		assert.ok(ref.link);
+		const waiting = await until(ref.link, (value) => value?.state === "waiting", within("the waiting link", ctx));
+		for (const text of texts) assert.equal(JSON.stringify(waiting).includes(text), false);
+	});
+	const runtime = (await server.host.registry(ServerRuntime, context)).value;
+	for (const folder of new Set([runtime.stateDir, runtime.dataDir])) await searchFiles(folder, [...bytes, ...texts]);
+	for (const text of texts) assert.equal(JSON.stringify(server.errors).includes(text), false);
+});

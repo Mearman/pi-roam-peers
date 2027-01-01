@@ -82,11 +82,9 @@ describe("who is given what of a link into this server", () => {
 		});
 	});
 
-	it("answers every change with not built yet", async () => {
+	it("answers the W13 changes with not built yet", async () => {
 		await k.holding(await personAs(k, place, "admin"), place, thing, async (ref, ctx) => {
 			const calls = [
-				() => ref.offer!({}, ctx),
-				() => ref.withdraw!(ctx),
 				() => ref.setLimits!({ limits: DEFAULT_LIMITS }, ctx),
 				() => ref.setExpiry!({ lifeDays: MAX_LIFE_DAYS }, ctx),
 				() => ref.revoke!(ctx),

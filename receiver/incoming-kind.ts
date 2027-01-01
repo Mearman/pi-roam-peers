@@ -1,25 +1,70 @@
-// Links into this server on the server facet. Nothing is stored: every link is new and every change is refused.
+// Administration of links into this server.
 
-import { constant, type FacetHost, invalid, type PiRoamPrincipal } from "@earendil-works/pi-roam/v1";
-import { thingServer } from "@earendil-works/pi-roam/v1/server";
+import {
+	arr,
+	constant,
+	type FacetHost,
+	invalid,
+	method,
+	obj,
+	type PiRoamPrincipal,
+	str,
+} from "@earendil-works/pi-roam/v1";
+import { PublicAddresses, ServerRuntime, thingServer } from "@earendil-works/pi-roam/v1/server";
 import { IncomingKind } from "../contract.ts";
 import { NOT_BUILT } from "../messages.ts";
+import { peersPlugin } from "../plugin.ts";
+import { offerOrigins } from "./offer.ts";
+import { IncomingStore } from "./store.ts";
 
 const notBuilt = (): never => {
 	throw invalid("args", NOT_BUILT);
 };
 
+const OfferSite = peersPlugin.local("offer-site", {
+	version: 1,
+	params: {},
+	members: { addresses: method(undefined, obj({ receiver: str(), origins: arr(str()) })) },
+});
+
 /** Registers the incoming link kind on `host`. */
 export function serveIncomingKind(host: FacetHost<PiRoamPrincipal>): void {
+	host.serve(OfferSite, (_params, self) => {
+		const runtime = self.registry(ServerRuntime);
+		const addresses = self.registry(PublicAddresses);
+		return {
+			addresses: async () => {
+				const listener = runtime.value.listening();
+				if (listener === undefined) throw invalid("args", "The server is not listening");
+				return { receiver: runtime.value.machine.hostname, origins: offerOrigins(addresses.value, listener.port) };
+			},
+		};
+	});
 	thingServer(host, IncomingKind, {
-		implement: () => ({
-			link: () => constant({ state: "new" }),
-			tasks: () => constant([]),
-			offer: notBuilt,
-			withdraw: notBuilt,
-			setLimits: notBuilt,
-			setExpiry: notBuilt,
-			revoke: notBuilt,
-		}),
+		making: async ({ thing, workspace, input }, ctx) => {
+			await (await ctx.get(IncomingStore, {})).create({ thing, place: workspace, ...input }, ctx);
+		},
+		deleted: async (thing, ctx) => {
+			await (await ctx.get(IncomingStore, {})).remove({ thing }, ctx);
+		},
+		implement: ({ thing, caller, self }) => {
+			const store = self.get(IncomingStore, {});
+			return {
+				link: () => {
+					const links = self.liveQuery(store.links.ofThing, { thing }, { first: 1 });
+					return self.derive([links], ([page]) => page.rows[0] ?? { state: "new" });
+				},
+				tasks: () => constant([]),
+				offer: async (_args, ctx) => {
+					if (caller.kind !== "person") throw invalid("args", "Only a person can make an offer");
+					const site = await (await ctx.get(OfferSite, {})).addresses(ctx);
+					return store.publish({ thing, person: caller.person, ...site }, ctx);
+				},
+				withdraw: (ctx) => store.withdraw({ thing }, ctx),
+				setLimits: notBuilt,
+				setExpiry: notBuilt,
+				revoke: notBuilt,
+			};
+		},
 	});
 }

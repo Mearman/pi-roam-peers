@@ -1,12 +1,16 @@
-// The plugin on the server: its three kinds.
+// The plugin on the server: its kinds and the receiver route.
 
 import { defineFacet } from "@earendil-works/pi-roam/v1";
 import { serveOutgoingKind } from "./caller/outgoing-kind.ts";
 import { serveIncomingKind } from "./receiver/incoming-kind.ts";
+import { serveReceiverRoute } from "./receiver/route.ts";
+import { serveIncomingStore } from "./receiver/store.ts";
 import { serveToolsKind } from "./tools/kind.ts";
 
 export default defineFacet((host) => {
+	serveIncomingStore(host);
 	serveIncomingKind(host);
+	serveReceiverRoute(host);
 	serveOutgoingKind(host);
 	serveToolsKind(host);
 });

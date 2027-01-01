@@ -196,7 +196,7 @@ export const IncomingKind = peersPlugin.thing("incoming", {
 	state: { link: IncomingLink, tasks: arr(IncomingTask) },
 	methods: {
 		/** Makes an offer and answers its code, the only time it is shown (F2). */
-		offer: method(obj({}), Code),
+		offer: method(obj({}), obj({ code: Code, omittedAddresses: arr(str()) })),
 		/** Withdraws an offer nobody used. */
 		withdraw: method(),
 		setLimits: method(obj({ limits: Limits })),

@@ -92,7 +92,7 @@ const CountSchema = int({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER });
 const ordinal = () => int({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER });
 
 const RequestSchema = union([
-	obj({ op: lit("confirm"), name: NameSchema }),
+	obj({ op: lit("confirm") }),
 	obj({
 		op: lit("start"),
 		/** Also the id of the task's first input, which is `text`. */
@@ -180,7 +180,7 @@ const answers = <const S extends readonly Schema[]>(...taken: S) => union([...ta
 const recorded = obj({ ...done, recorded: lit(true) });
 
 const AnswerSchemas = {
-	confirm: answers(obj({ ...done, name: NameSchema })),
+	confirm: answers(obj(done)),
 	start: answers(recorded),
 	input: answers(recorded),
 	stop: answers(
