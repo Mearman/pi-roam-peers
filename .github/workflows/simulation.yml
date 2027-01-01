@@ -1,0 +1,62 @@
+name: simulation
+
+# `npm test` runs the same fixed seeds every time. A rare order of events needs far more of them, and ones that nobody has run.
+on:
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+    inputs:
+      seeds:
+        description: How many seeds to run, 500000 when empty. With more than that and no first seed, the next run repeats some.
+        type: string
+      first:
+        description: The first seed, derived from the run's number when empty.
+        type: string
+  pull_request:
+    paths:
+      - core/**
+      - test/simulation.ts
+      - test/simulation.test.ts
+      - .github/workflows/simulation.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  # A newer push to a pull request cancels its older run. Every other run has its own group and runs to the end.
+  group: simulation-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  simulation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.15.1
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Run the simulation
+        # Naming the shell turns on pipefail, without which `tee` would hide a failed run.
+        shell: bash
+        env:
+          SEEDS: ${{ inputs.seeds || (github.event_name == 'pull_request' && '100000' || '500000') }}
+          FIRST: ${{ inputs.first }}
+        run: |
+          # Each run number owns a block of seeds as wide as the longest default run. Run numbers start at 1, so no block holds the seeds of `npm test`.
+          first=${FIRST:-$((GITHUB_RUN_NUMBER * 500000))}
+          # Written before the run, so a run that times out still says what it ran.
+          printf 'Command: `npm run test:simulation -- %s %s`\n\n' "$SEEDS" "$first" >> "$GITHUB_STEP_SUMMARY"
+          status=0
+          npm run test:simulation -- "$SEEDS" "$first" 2>&1 | tee "$RUNNER_TEMP/simulation.log" || status=$?
+          if [ "$status" = 0 ]; then
+            grep -o '[0-9]* seeds: {.*}' "$RUNNER_TEMP/simulation.log" >> "$GITHUB_STEP_SUMMARY"
+          elif failure=$(grep -m 1 -o 'Seed [0-9]* (.*' "$RUNNER_TEMP/simulation.log"); then
+            seed=${failure#Seed }
+            printf '```text\n%s\n```\n\nRepeat this seed alone: `npm run test:simulation -- 1 %s`\n' "$failure" "${seed%% *}" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$status"
