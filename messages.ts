@@ -97,6 +97,8 @@ export const messages = peersPlugin.messages({
 		noPeers: "No Pis found",
 		sourceFailed: (source: string) => `${source}: search failed`,
 		sourceTimedOut: (source: string) => `${source}: search timed out`,
+		sourceNotInstalled: (source: string) => `${source}: not installed`,
+		sourceNotRunning: (source: string) => `${source}: not running`,
 		sourceSignedOut: (source: string) => `${source}: signed out`,
 		sourceNotOffered: (source: string) => `${source}: Pi listing not offered`,
 		sourceUnreachable: (source: string) => `${source}: could not read the Pi listing`,

@@ -6,15 +6,19 @@ export const HELLO_PATH = peersPlugin.route("hello");
 
 const text = str({ max: MAX_NAME_LENGTH });
 const suggestion = obj({ source: text, title: text, name: text, address: text, greeted: bool() });
+const failureReason = oneOf(
+	"failed",
+	"timed-out",
+	"not-installed",
+	"not-running",
+	"signed-out",
+	"not-offered",
+	"unreachable",
+);
+export type FailureReason = Static<typeof failureReason>;
 export const SearchResults = obj({
 	candidates: arr(suggestion),
 	listed: arr(obj({ source: text, title: text, name: text, id: text })),
-	failures: arr(
-		obj({
-			source: text,
-			title: text,
-			reason: oneOf("failed", "timed-out", "signed-out", "not-offered", "unreachable"),
-		}),
-	),
+	failures: arr(obj({ source: text, title: text, reason: failureReason })),
 });
 export type SearchResults = Static<typeof SearchResults>;

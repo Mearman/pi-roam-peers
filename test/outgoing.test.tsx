@@ -188,6 +188,7 @@ it("D1 D3 D4 D5: search starts on request and selecting a result only fills the 
 	assert.ok(!page.calls.log.some(({ method }) => method === "searchPeers"));
 	await page.user.click(find);
 	await page.screen.findByText("Failing source: search failed");
+	await page.screen.findByText("Tailscale: signed out");
 	await page.screen.findByText(/No greeting. Unverified./);
 	await page.screen.findByText("Listed Pi");
 	await page.screen.findByText(/Use a direct address to link/);

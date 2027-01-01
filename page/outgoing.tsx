@@ -180,6 +180,8 @@ function DeadlineNote({ at, text }: { readonly at: number; readonly text: string
 const SOURCE_FAILURE_KEYS = {
 	failed: "sourceFailed",
 	"timed-out": "sourceTimedOut",
+	"not-installed": "sourceNotInstalled",
+	"not-running": "sourceNotRunning",
 	"signed-out": "sourceSignedOut",
 	"not-offered": "sourceNotOffered",
 	unreachable: "sourceUnreachable",
