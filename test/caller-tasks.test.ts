@@ -426,6 +426,27 @@ for (const code of ["unknown_task", "not_allowed"] as const) {
 	});
 }
 
+it("T13 and R2: records the valid prefix of a page in the transaction that ends the link", async (t) => {
+	const peer = await scriptedReceiver(t);
+	const live = await caller(t, peer);
+	const task = randomUUID();
+	await live.start(task);
+	const start = await peer.take("start");
+	start.answer({ ok: true, recorded: true });
+	const poll = await peer.take("reports");
+	const ended = report<"ended">(task, 1, { kind: "ended", input: task, silent: true });
+	const unknown = report<"accepted">(randomUUID(), 2, { kind: "accepted" });
+	poll.answer({ ok: true, reports: [ended, unknown] });
+	const close = await peer.take("close");
+	assert.deepEqual(close.request, { op: "close", reason: "gone_back" });
+	const closing = await live.read();
+	assert.equal(closing?.progress.step, "closing");
+	assert.deepEqual(closing.after, { number: ended.number, id: ended.id });
+	await live.state(task, "lost");
+	close.answer({ ok: true, closed: true });
+	assert.deepEqual(live.errors, []);
+});
+
 async function childCaller(t: TestContext, peer: Peer, task: string) {
 	const copy = await pluginCopy();
 	const initial = await testServer({ plugins: [copy.path] }, context);

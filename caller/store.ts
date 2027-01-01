@@ -132,7 +132,9 @@ const LinksV1 = peersPlugin.table("outgoing-links", {
 	columns: { ...fields, progress: json(progress, { version: 1 }) },
 	key: ["thing"],
 });
-const Links = evolveTable(LinksV1, (edit) => edit.add("after", opt(json(ReportCursor, { version: 1 }))).add("badPage", opt(bool())));
+const Links = evolveTable(LinksV1, (edit) =>
+	edit.add("after", opt(json(ReportCursor, { version: 1 }))).add("badPage", opt(bool())),
+);
 
 const NO_CONNECTION = { reason: "no-connection" } as const;
 const REACHABLE = { reason: "reachable" } as const;
@@ -255,11 +257,12 @@ export function serveOutgoingStore(
 		}
 
 		async function endLink(
-			tx: Tx, thing: ThingId, why: End, expectedRun?: string, applied?: ReadonlyMap<string, CallerTask>,
+			tx: Tx,
+			row: LinkRecord,
+			why: End,
+			applied?: ReadonlyMap<string, CallerTask>,
 		): Promise<boolean> {
-			const row = await tx.get(table, { thing });
-			if (row === undefined || (expectedRun !== undefined && row.run !== expectedRun)) return false;
-			const progress = row.progress;
+			const { thing, progress } = row;
 			const retained = "forgetAt" in progress && progress.forgetAt !== undefined;
 			let next: Progress;
 			let loss: LinkEnd | undefined;
@@ -356,13 +359,18 @@ export function serveOutgoingStore(
 			return true;
 		}
 
-		async function endFromReply(tx: Tx, row: FormedLink, reason: LinkEnd, applied?: ReadonlyMap<string, CallerTask>): Promise<void> {
-			const { thing, run, progress } = row;
-			const end: End = reason === "revoked"
-				? { kind: "revoked", answer: linkFields(progress) }
-				: { kind: "close", why: "gone-back" };
-			tx.put(table, row);
-			await endLink(tx, thing, end, run, applied);
+		async function endFromReply(
+			tx: Tx,
+			row: FormedLink,
+			reason: LinkEnd,
+			applied?: ReadonlyMap<string, CallerTask>,
+		): Promise<void> {
+			const { progress } = row;
+			const end: End =
+				reason === "revoked"
+					? { kind: "revoked", answer: linkFields(progress) }
+					: { kind: "close", why: "gone-back" };
+			await endLink(tx, row, end, applied);
 		}
 
 		self.onLive(recover);
@@ -412,7 +420,12 @@ export function serveOutgoingStore(
 					throw error;
 				}
 			},
-			endLink: ({ thing, end, expectedRun }, ctx) => self.tx((tx) => endLink(tx, thing, end, expectedRun), ctx),
+			endLink: ({ thing, end, expectedRun }, ctx) =>
+				self.tx(async (tx) => {
+					const row = await tx.get(table, { thing });
+					if (row === undefined || (expectedRun !== undefined && row.run !== expectedRun)) return false;
+					return endLink(tx, row, end);
+				}, ctx),
 			ask: ({ thing, request, actor }, ctx) =>
 				self.tx(async (tx) => {
 					const row = await tx.get(table, { thing });
@@ -479,7 +492,11 @@ export function serveOutgoingStore(
 					if (link === undefined) return false;
 					const now = Date.now();
 					if ("failure" in reply) {
-						tx.put(table, { ...link, badPage: undefined, progress: { ...link.progress, failure: reply.failure } });
+						tx.put(table, {
+							...link,
+							badPage: undefined,
+							progress: { ...link.progress, failure: reply.failure },
+						});
 						return true;
 					}
 					const answer = readAnswer("reports", reply.answer);
