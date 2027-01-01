@@ -132,7 +132,6 @@ const LinksV1 = peersPlugin.table("outgoing-links", {
 	columns: { ...fields, progress: json(progress, { version: 1 }) },
 	key: ["thing"],
 });
-
 const Links = evolveTable(LinksV1, (edit) => edit.add("after", opt(json(ReportCursor, { version: 1 }))));
 
 const NO_CONNECTION = { reason: "no-connection" } as const;

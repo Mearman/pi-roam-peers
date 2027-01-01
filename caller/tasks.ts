@@ -80,8 +80,8 @@ const task = {
 				...stop,
 				phase: lit("refused"),
 				refusal: union([
-					obj({ code: permanentCodes, forNow: lit(false), text: opt(str()) }),
-					obj({ code: oneOf("busy", "unavailable", "waiting"), forNow: lit(true), text: opt(str()) }),
+					obj({ code: permanentCodes, forNow: lit(false), text: str() }),
+					obj({ code: oneOf("busy", "unavailable", "waiting"), forNow: lit(true), text: str() }),
 				]),
 			}),
 		]),
@@ -101,9 +101,9 @@ export const Tasks = peersPlugin.table("outgoing-tasks", {
 	version: 1,
 	columns: {
 		thing: ThingId,
-		task: Id,
-		askedAt: Time,
-		endedAt: opt(Time),
+		task: str(),
+		askedAt: int(),
+		endedAt: opt(int()),
 		attempts: int(),
 		record: json(header, { version: 1 }),
 	},
@@ -111,12 +111,12 @@ export const Tasks = peersPlugin.table("outgoing-tasks", {
 });
 const Inputs = peersPlugin.table("outgoing-inputs", {
 	version: 1,
-	columns: { thing: ThingId, task: Id, position: int(), record: json(Input, { version: 1 }) },
+	columns: { thing: ThingId, task: str(), position: int(), record: json(Input, { version: 1 }) },
 	key: ["thing", "task", "position"],
 });
 const Reports = peersPlugin.table("outgoing-reports", {
 	version: 1,
-	columns: { thing: ThingId, number: int(), id: Id, record: json(unknown(), { version: 1 }) },
+	columns: { thing: ThingId, number: int(), id: str(), record: json(unknown(), { version: 1 }) },
 	key: ["thing", "number"],
 });
 const Notices = peersPlugin.table("outgoing-notices", {
