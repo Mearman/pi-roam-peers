@@ -6,6 +6,11 @@ updates:
       interval: weekly
     cooldown:
       default-days: 7
+    # These versions follow Pi Roam's scaffold.
+    ignore:
+      - dependency-name: typescript
+      - dependency-name: '@biomejs/biome'
+      - dependency-name: '@types/node'
     groups:
       npm:
         patterns: ["*"]
