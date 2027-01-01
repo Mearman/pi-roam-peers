@@ -75,7 +75,7 @@ it("F7 L4 L6 L7 V2: form, edit, revoke and remove a link", async () => {
 		page.calls.log.some(({ method }) => method === "revoke"),
 		false,
 	);
-	await page.user.click(page.screen.getByRole("button", { name: "Revoke", exact: true }));
+	await page.user.click(page.screen.getByRole("button", { name: /^Revoke$/ }));
 	await page.screen.findByText("Revoked here");
 	await page.user.click(page.screen.getByRole("button", { name: "Remove from the list" }));
 	await page.user.click(page.screen.getByRole("button", { name: "Remove ended link" }));

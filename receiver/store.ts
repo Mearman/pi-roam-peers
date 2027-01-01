@@ -281,7 +281,7 @@ export function serveIncomingStore(
 				{
 					map: (row): Static<typeof IncomingInventoryEntry> => {
 						const link = shown(row);
-						return { thing: row.thing, state: link.state, why: link.state === "ended" ? link.why : undefined };
+						return { thing: row.thing, state: link.state, ...(link.state === "ended" ? { why: link.why } : {}) };
 					},
 					reads: ["thing", "offer", "link"],
 				},

@@ -405,7 +405,7 @@ export function serveOutgoingStore(
 				{
 					map: ({ thing, progress, badPage }): Static<typeof OutgoingInventoryEntry> => {
 						const link = viewOf(progress, badPage);
-						return { thing, state: link.state, why: "why" in link ? link.why : undefined };
+						return { thing, state: link.state, ...("why" in link ? { why: link.why } : {}) };
 					},
 					reads: ["thing", "progress", "badPage"],
 				},
