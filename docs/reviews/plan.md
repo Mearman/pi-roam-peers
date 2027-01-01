@@ -56,3 +56,23 @@ Not upheld by the second reader:
 - The mark update has no ordering rule to keep concurrent writers from moving it backwards. (5 now has one writer, in order)
 - A session can hand work over after a reached session writes to it and before its worker records that provenance. (6 now reads the transcript when work is asked for, not a worker's report)
 - An outside write can change which answer the lane reads after it has checked that the task session is at rest. (5 now looks once more before it records an answer)
+
+## Round 2
+
+Confirmed:
+
+| Read | Weight | Finding | Changed |
+| --- | --- | --- | --- |
+| plan and work items | major | The sender’s retry rule drops stops once the receiver acknowledges recording them. | 6, sender |
+| plan and work items | major | The caller’s general rule for permanent refusals lets a late start refusal settle a task whose stop arrived first. | 6, sender and follower |
+| plan and work items | major | The delivery rule sends reports into sessions without the two eligibility checks required by T15. | 6, delivery |
+| plan and work items | major | The chaining check can lose evidence that a surviving session was reached when an intermediate session is removed. | 6, no chaining (the server keeps the time of the first task it ever received) |
+| plan and work items | major | The restore plan gates plugin routes and loops while leaving the ordering of Pi session recovery unspecified. | 5, restored store (no tool runs before the check) |
+| plan and work items | minor | W16 can be built and merged before the link policy that its start and follow-up requests must enforce. | W16 now holds that check itself (L3) |
+| plan and work items | major | The caller treats a full-link stop reply as a normal outcome even when it proves the receiver lost a confirmed task. | 6, sender and follower |
+
+Not upheld by the second reader:
+
+- The plan leaves session creation dependent on the offer maker’s permissions after the receiver has accepted the task. (5 now says who makes the session and when the right is asked)
+- The persisted confirmation state cannot distinguish an unsent confirmation from one the receiver acted on before the caller's place was removed. (6 now stores that the confirmation is about to be sent)
+- An outside write can end a task between the lane's last transcript check and the start of input placement. (5 now says what the next look does)

@@ -280,3 +280,42 @@ Not upheld by the second reader:
 - R2 leaves it unclear whether place administrators receive a server-wide list of links. (R2 now says who gets the list)
 - T19 does not say whether the second, "how many are left" report is sent when the first count is zero or nothing was handed on. (T19 now says when there is a second number)
 - The row "The caller is off for days" says the receiver keeps reports "until the link is removed", which does not match how long T13 and V4 keep them. (the row now refers to V4)
+
+## Round 6
+
+Confirmed:
+
+| Read | Weight | Finding | Changed |
+| --- | --- | --- | --- |
+| whole document | major | A handed-on task can appear idle while the receiver is working on a follow-up, allowing the parent input to be reported as answered too soon. | T5 |
+| whole document | minor | The design never says that a page can hold the largest end report, so a version with smaller pages cannot meet both T12 and Q7. | Q7 |
+| whole document | major | A second crash can leave a detected restore only partly handled, with the remaining old links eligible to resume. | R1 (one step for all links) |
+| sections 1 to 3 | major | The design never says whether a follow-up sent while the Follow-ups limit is off is refused for now or refused for good. | L4 |
+| sections 1 to 3 | major | L9 says use of a link is all or nothing, then states who may follow up and stop without tying that to the right to use it, and C1 separately allows stop alone. | L9 |
+| section 6 | major | A follow-up to an Answered handed-on task does not count as work at work until the far receiver confirms it, so the parent input can end first and the follow-up's answer is never given to the agent. | T5 |
+| section 6 | major | The longest time a receiver holds a report request open has no bound. | T14 |
+| sections 7 to 11 | major | R1 does not say whether the mark is renewed before or after the record it describes is made durable. | R1 |
+| sections 7 to 11 | minor | The "caller is off for days" row cites V4 for how long reports are kept, but V4 says nothing about reports. | V4 |
+| sections 7 to 11 | major | The revocation row makes the revoked answer depend on the link still being listed, which is false for a link ended because its place was removed. | the row now names L7 and L10 |
+
+Not upheld by the second reader:
+
+- A retry of an accepted start can require both a confirmation and a permanent refusal. (L6 and T18 now speak of what has no record)
+- An unknown-task follow-up has no defined retry or terminal outcome. (L5 now says what the caller makes of it)
+- An accepted follow-up can have a permanently refused predecessor with no defined way past it. (T4 now says "every input that it accepted")
+- The design does not define when a confirmation survives a caller restart. (T11 now says "recorded")
+- The answer-reporting rule and the task state rule disagree when a helper writes to the task session. (T16 now leaves it to T21)
+- A link upgrade has no rule for older-version requests still in flight. (Q8 now says in which version an answer goes)
+- The fixed list of failure reasons visible to the caller is unspecified. (T12 now lists the four)
+- After a crash during confirmation, the caller may be unable to tell whether removing its place requires closing the receiver’s link. (F5 and L10 now name a record of its own for it)
+- Dropping a protocol version can strand running work on an old link after the caller forms a replacement. (Q8 now ends such a link)
+- L8 cites L10's 30 days as ending the asking, but those days start at a place's removal and an ordinary link removal has no such start. (L8 now says which removal)
+- Q6 says its listed cases are the only ones in which the caller stops asking by itself, but F5 and L10 add others. (Q6 now leaves forming to F5 and L10)
+
+## Where it stopped
+
+| Round | 1 | 2 | 3 | 4 | 5 | 6 |
+| --- | --- | --- | --- | --- | --- | --- |
+| Confirmed major findings | 32 | 19 | 16 | 7 | 11 | 8 |
+
+The number stopped falling after round 4, so the review ended here. This is a plateau and not a clean round: another one would most likely find a few more corners where two rules meet. Every confirmed finding is fixed, and each fix was read by a second model that had not written it. What further rounds of reading would look for is looked for by running things instead: the simulation of both sides' rules, which found two faults that five rounds had missed, the end-to-end tests with two servers, and the security review of the code.
