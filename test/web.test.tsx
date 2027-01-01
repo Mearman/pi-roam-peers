@@ -18,8 +18,10 @@ it("gives the page the plugin's texts", async () => {
 	});
 });
 
-it("V3: the peer report renderer shows sender, outcome and untrusted Markdown without fetching images", async () => {
+it("V3: the peer report renderer shows sender, outcome and untrusted text without links", async () => {
 	const page = await componentPage();
+	const text =
+		"[Result](https://example.invalid/report)\n![external image](https://example.invalid/pixel) <script>bad()</script>";
 
 	const registry = await page.host.registry(EntryRenderers, BACKGROUND_CONTEXT);
 	const { component: Report } = await until(
@@ -39,7 +41,7 @@ it("V3: the peer report renderer shows sender, outcome and untrusted Markdown wi
 					from: "Lab <remote>",
 					status: "Input answered (answer cut short).",
 					task: "Check samples",
-					text: "**Result** ![external image](https://example.invalid/pixel) <script>bad()</script>",
+					text,
 				},
 			}}
 			committed={undefined}
@@ -49,6 +51,8 @@ it("V3: the peer report renderer shows sender, outcome and untrusted Markdown wi
 	);
 	assert.ok(await page.screen.findByText("Lab <remote>"));
 	assert.ok(page.screen.getByText("Input answered (answer cut short)."));
-	assert.equal(page.screen.getByText("Result").tagName, "STRONG");
-	assert.equal(document.querySelector("img[src*='example.invalid'], script[src*='example.invalid']"), null);
+	assert.equal(document.querySelector("a[href]"), null);
+	const body = page.screen.getByText(text, { normalizer: (value) => value });
+	assert.equal(getComputedStyle(body).whiteSpace, "pre-wrap");
+	assert.equal(body.querySelector("img, script"), null);
 });
