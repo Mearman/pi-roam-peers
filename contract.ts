@@ -178,10 +178,6 @@ export type OfferPreview = Static<typeof OfferPreview>;
 /** A task's state at the receiver (design 6.1). */
 export const IncomingTaskState = oneOf("accepted", "working", "answered", "failed", "stopped");
 
-/** An offer preview, including the code's own deadline by the receiver's clock. */
-export const OfferPreview = obj({ ...receiver, lifeDays: LifeDays, codeExpiresAt: Time });
-export type OfferPreview = Static<typeof OfferPreview>;
-
 /** A task's state at the receiver (see `IncomingTaskState`). */
 export type IncomingTaskState = Static<typeof IncomingTaskState>;
 
