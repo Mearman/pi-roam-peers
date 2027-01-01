@@ -21,4 +21,6 @@ From the caller's machine, set `PI_URL` to that HTTPS origin without a trailing 
 curl --fail --silent --show-error --header 'Content-Type: application/json' --data '{"v":999}' "${PI_URL:?Set PI_URL to the receiving Pi origin}/x/mearman.peers/v1"
 ```
 
+If the receiver uses a private CA, add `--cacert /path/to/ca.pem` to the curl command unless curl already trusts that CA. [Configure the calling Pi's trust](local-network.md#trust-the-receivers-certificate) separately.
+
 Make the offer after this check. If the calling administrator sees an old address when they read the code, withdraw the unused offer on the receiver and make a new one. See [Using Linked Pis](using.md#form-a-link).

@@ -8,15 +8,15 @@ Link limits control which work a receiving Pi accepts. Choose the receiving proj
 - A proxy, relay or connection can delay or drop a request, including a stop. If a stop has not been confirmed and the work must end now, ask the receiver's operator to stop the session there.
 - If someone takes a stored link key, they can read traffic for that link that they previously recorded and act as the caller until the receiver revokes the link. If they can also answer at the receiver's address, they can impersonate the receiver. Revoke the link on the receiving Pi and close it on the calling Pi.
 
-## Restoring Pi’s stores
+## Restoring Pi's stores
 
-The `incoming.mark` and `outgoing.mark` files in Pi’s data directory record how far Linked Pis had committed. Leave them out of backups and keep the current files in place when restoring Pi’s stores. Linked Pis detects older records at startup and ends the links in the restored stores.
+The `incoming.mark` and `outgoing.mark` files in Pi's data directory record how far Linked Pis had committed. Leave them out of store backups and keep the current files in place when restoring Pi's stores. Linked Pis detects older records at startup and ends the links in the restored stores.
 
 ## Restoring a whole machine
 
-Restoring a snapshot of a whole machine can restore both the link records and the separate marks that say how far those records had progressed. Work performed since the snapshot can run again, be refused or be dropped. A revoked link can come back and an agent can ask again for work it already requested. Ending links on the machine before restoring it leaves those ends outside the snapshot.
+Restoring a whole-machine snapshot can roll back the link records and their marks together. Work performed since the snapshot can run again, be refused or be dropped. A revoked link can come back and an agent can ask again for work it already requested.
 
-1. Keep the restored Pi stopped. In that Pi's data directory, remove `incoming.mark` and `outgoing.mark`. If the Pi was started with `--dir`, that is its data directory.
+1. Keep the restored Pi stopped. Run `pi-roam paths` to find its data directory, using the same `--pi` or `--dir` as for the restored Pi if you set one. Remove `incoming.mark` and `outgoing.mark` from that directory.
 2. Start Pi. The missing marks tell Linked Pis that the records were restored. It withdraws unused offers, revokes incoming links and stops their unfinished work. It records outgoing links as closing and marks their unfinished tasks **Lost**. A task marked **Lost** may still be running on the other Pi.
 3. If any links ended on the restored Pi, open **Inbox** and acknowledge the **Linked Pis records** request listing them.
 

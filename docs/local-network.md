@@ -2,22 +2,49 @@
 
 Give the receiving Pi an HTTPS name the calling machine can resolve. A reverse proxy ends TLS and forwards requests to Pi Roam over a connection the receiver's operator controls.
 
-1. Choose a DNS name such as `receiver.example.net`. Configure the proxy to serve that name over HTTPS, preserve the request path and forward the original Host header to Pi Roam. Pass WebSocket upgrades on `/chord` so you can also open Pi Roam through the proxy.
-2. If your proxy reaches the receiving Pi from another machine or container, start Pi on an interface it can reach. If that Pi is already running, stop it before starting it with the new listen address. If the proxy shares the receiving Pi's loopback interface, keep Pi listening there.
+## Put Caddy in front of the receiver
 
-Requires a machine running the receiving Pi with a firewall in place. Use the receiving server's own Pi Roam data directory and port. Allow only the proxy to reach Pi's plain HTTP port and allow only the intended callers to reach the proxy's HTTPS port.
+On the receiving machine, leave Pi Roam listening on loopback and note its port. In this example Pi Roam listens on `127.0.0.1:3141` and the proxy serves `https://receiver.example.net:8443`. Replace the name with one that resolves to the receiving machine from the caller, and replace `3141` with the receiver's port. Allow only the intended callers to reach the proxy's HTTPS port.
 
-```sh
-pi-roam start --host 0.0.0.0
+Requires a machine running the receiving Pi with Caddy installed. Save this as `Caddyfile` on that machine.
+
+```caddyfile
+{
+    auto_https disable_redirects
+    skip_install_trust
+}
+
+receiver.example.net:8443 {
+    tls internal
+    reverse_proxy 127.0.0.1:3141
+}
 ```
 
-3. On the receiver, open **Public address** in the Pi's **Settings**, enter the proxy's name in **Host name** and select **Add**. The first host name is the name Pi advertises in offers.
-4. Use a certificate for the proxy's DNS name whose issuer the calling Pi's Node.js trusts. For a private CA, use a PEM file containing the CA certificate and set `NODE_EXTRA_CA_CERTS` in the caller's service environment before starting Pi. Node reads it at process startup. [Node.js CLI documentation](https://nodejs.org/api/cli.html#node_extra_ca_certsfile) ([archived copy](https://web.archive.org/web/20261223055730/https://nodejs.org/api/cli.html#node_extra_ca_certsfile)).
-
-Requires a machine running the calling Pi and a trusted copy of your private CA certificate. Run this when starting the caller, with the path to your PEM file. Use the same setting on its service if it starts automatically.
+Requires a machine with that Caddyfile. Start Caddy from the directory where you saved it.
 
 ```sh
+caddy run --config Caddyfile
+```
+
+Caddy issues the site certificate with its internal CA. The proxy preserves the request path and original Host header, and handles WebSocket upgrades on `/chord` for browsers. If your proxy runs on a different machine or in a container, make Pi Roam listen on an address the proxy can reach using `pi-roam start --host <listen-address>` after stopping the receiver. Allow only the proxy to reach the receiver's plain HTTP port.
+
+On the receiver, open **Public address** in the Pi's **Settings**. Enter `receiver.example.net:8443` in **Host name** and select **Add**. Enter the host without `https://` and include `:port` in **Host name** when it is not 443. Pi advertises the first host name in its offers.
+
+## Trust the receiver's certificate
+
+Copy the internal CA's public root certificate, `pki/authorities/local/root.crt` under Caddy's data directory, to the caller over a trusted route. Save it there as a PEM file, for example `/path/to/ca.pem`. A certificate from a CA the calling Pi already trusts needs no extra trust configuration. [Caddy's data directory](https://caddyserver.com/docs/conventions#data-directory) ([archived copy](https://web.archive.org/web/20261218110533/https://caddyserver.com/docs/conventions)).
+
+Requires a machine running the calling Pi with a trusted copy of the private CA certificate. Stop the caller before starting it again with `NODE_EXTRA_CA_CERTS`. Keep any `--port`, `--host` or `--dir` arguments you used before. If a service starts Pi, set the variable in the service environment and restart it. Node reads it at process startup. [Node.js CLI documentation](https://nodejs.org/api/cli.html#node_extra_ca_certsfile) ([archived copy](https://web.archive.org/web/20261223055730/https://nodejs.org/api/cli.html#node_extra_ca_certsfile)).
+
+```sh
+pi-roam stop
 NODE_EXTRA_CA_CERTS=/path/to/ca.pem pi-roam start
 ```
 
-5. From the caller's machine, use the [one-request check](tailnet.md#check-the-receiver) with the proxy's HTTPS origin. If you use a private CA, make sure curl also trusts it through its own certificate store. Then [form a link](using.md#form-a-link).
+Requires a machine that can reach the proxy and has a copy of the CA certificate. From the caller's machine, check that the HTTPS request reaches the receiver's plugin. A JSON reply such as `{"versions":[1]}` means it did.
+
+```sh
+curl --cacert /path/to/ca.pem --fail --silent --show-error --header 'Content-Type: application/json' --data '{"v":999}' 'https://receiver.example.net:8443/x/mearman.peers/v1'
+```
+
+Then [form a link](using.md#form-a-link).
