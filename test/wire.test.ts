@@ -1,0 +1,412 @@
+// `core/wire.ts`: the requests, answers and reports of the protocol.
+
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { CoreError } from "../core/error.ts";
+import {
+	ANSWER_MAX_BYTES,
+	LINK_MAX_INPUTS,
+	MESSAGE_MAX_BYTES,
+	PAGE_MAX_BYTES,
+	REASON_MAX_LENGTH,
+	TEXT_MAX_BYTES,
+	WAIT_MAX_MS,
+} from "../core/limits.ts";
+import {
+	cutText,
+	isForNow,
+	isRecorded,
+	type RefusalCode,
+	type Report,
+	type Request,
+	readAnswer,
+	readRequest,
+	readUnsupportedVersion,
+	UNSUPPORTED_VERSION,
+	VERSION,
+	VERSIONS,
+} from "../core/wire.ts";
+
+const refused = (error: unknown) => error instanceof CoreError && error.code === "bad-message";
+
+const TASK = "0190b6a2-7c1e-4d3a-9f10-2b7c5e8a1d44";
+const INPUT = "0190b6a2-7c1e-4d3a-9f10-2b7c5e8a1d45";
+const REPORT = "0190b6a2-7c1e-4d3a-9f10-2b7c5e8a1d46";
+
+const REQUESTS: ReadonlyArray<Request> = [
+	{ op: "confirm", name: "Laptop" },
+	{ op: "start", task: TASK, crossed: 1, asker: "Ada", text: "do it" },
+	{ op: "input", task: TASK, input: INPUT, text: "and this" },
+	{ op: "stop", task: TASK },
+	{ op: "reports", wait: 0 },
+	{ op: "reports", after: { number: 1, id: REPORT }, wait: WAIT_MAX_MS },
+	{ op: "close" },
+];
+
+const terms = {
+	limits: { followUps: true, tasksAtOnce: 3, onward: false },
+	expiresAt: 1_800_000_000_000,
+	revision: 0,
+	versions: [1],
+};
+
+const head = { number: 1, id: REPORT, task: TASK, at: 1_800_000_000_000 };
+const ends = { cutShort: [INPUT], dropped: [TASK], handedOn: 0 };
+const REPORTS: ReadonlyArray<Report> = [
+	{ ...head, kind: "accepted" },
+	{ ...head, kind: "ended", input: INPUT, answer: "done", cut: false },
+	{ ...head, kind: "ended", input: INPUT, silent: true },
+	{ ...head, kind: "failed", reason: "no-session", ...ends },
+	{ ...head, kind: "stopped", by: "caller", ...ends },
+	{ ...head, kind: "handed-on-settled", left: 0 },
+];
+
+/** Every answer of each request, refusals aside. */
+const ANSWERS = [
+	["confirm", { ok: true, name: "Workstation", terms }],
+	["start", { ok: true, recorded: true, terms }],
+	["input", { ok: true, recorded: true, terms }],
+	["stop", { ok: true, recorded: true, terms }],
+	["stop", { ok: true, outcome: "refused", reason: "expired", terms }],
+	["stop", { ok: true, outcome: "stopped", terms }],
+	["reports", { ok: true, reports: REPORTS, terms }],
+	["reports", { ok: true, reports: [], terms }],
+	["reports", { ok: true, outcome: "gone-back", terms }],
+	["close", { ok: true, closed: true, terms }],
+] as const;
+
+const OPS = ["confirm", "start", "input", "stop", "reports", "close"] as const;
+
+const start = { op: "start", task: TASK, crossed: 1, asker: "Ada", text: "do it" };
+const reportsAnswer = (...reports: unknown[]) => ({ ok: true, reports, terms });
+const ended = { ...head, kind: "ended", input: INPUT, answer: "done", cut: false };
+const failed = { ...head, kind: "failed", reason: "error", ...ends };
+
+const ids = (count: number) =>
+	Array.from({ length: count }, (_, at) => `00000000-0000-4000-8000-${String(at).padStart(12, "0")}`);
+
+describe("requests", () => {
+	it("reads every request as it was written", () => {
+		for (const request of REQUESTS) {
+			assert.deepEqual(readRequest(JSON.parse(JSON.stringify(request))), request);
+		}
+	});
+	it("refuses an unknown field on every request", () => {
+		for (const request of REQUESTS) {
+			assert.throws(() => readRequest({ ...request, more: 1 }), refused, request.op);
+		}
+	});
+	it("refuses each request with a field missing", () => {
+		for (const request of REQUESTS) {
+			for (const key of Object.keys(request).filter((key) => key !== "after")) {
+				const without = Object.fromEntries(Object.entries(request).filter(([name]) => name !== key));
+				assert.throws(() => readRequest(without), refused, `${request.op} without ${key}`);
+			}
+		}
+	});
+	it("refuses an unknown op and what is no request", () => {
+		for (const value of [{ op: "revoke" }, { op: "" }, {}, null, [], "close", 1, undefined]) {
+			assert.throws(() => readRequest(value), refused, JSON.stringify(value));
+		}
+	});
+	it("Q4 names every task and input by a lower case UUID", () => {
+		for (const id of ["", "1", TASK.toUpperCase(), `${TASK}a`, TASK.slice(1), 1]) {
+			assert.throws(() => readRequest({ ...start, task: id }), refused, `task ${id}`);
+			assert.throws(() => readRequest({ op: "input", task: TASK, input: id, text: "x" }), refused, `input ${id}`);
+			assert.throws(() => readRequest({ op: "stop", task: id }), refused, `stop ${id}`);
+		}
+	});
+	it("takes any count of links crossed from 1, so that too many can be answered", () => {
+		for (const crossed of [1, 3, 4, Number.MAX_SAFE_INTEGER]) {
+			assert.doesNotThrow(() => readRequest({ ...start, crossed }));
+		}
+		for (const crossed of [0, -1, 1.5, 2 ** 53]) {
+			assert.throws(() => readRequest({ ...start, crossed }), refused, String(crossed));
+		}
+	});
+	it("Q7 bounds a name at 80 characters", () => {
+		for (const [request, key] of [
+			[{ op: "confirm", name: "x" }, "name"],
+			[start, "asker"],
+		] as const) {
+			for (const length of [1, 79, 80]) {
+				assert.doesNotThrow(() => readRequest({ ...request, [key]: "\u{1f600}".repeat(length) }));
+			}
+			for (const value of ["", "n".repeat(81), "a\nb"]) {
+				assert.throws(() => readRequest({ ...request, [key]: value }), refused, key);
+			}
+		}
+	});
+	it("Q7 bounds a text at 131,072 bytes of UTF-8, not characters", () => {
+		assert.equal(TEXT_MAX_BYTES, 131_072);
+		// Four bytes each, so the character bound is far off when the byte bound is reached.
+		const four = "\u{1f600}".repeat(TEXT_MAX_BYTES / 4);
+		for (const request of [start, { op: "input", task: TASK, input: INPUT }]) {
+			for (const text of ["a".repeat(TEXT_MAX_BYTES - 1), "a".repeat(TEXT_MAX_BYTES), four]) {
+				assert.doesNotThrow(() => readRequest({ ...request, text }));
+			}
+			for (const text of ["", "a".repeat(TEXT_MAX_BYTES + 1), `${four}a`]) {
+				assert.throws(() => readRequest({ ...request, text }), refused);
+			}
+		}
+	});
+	it("Q7 asks for reports after a number and id together, waiting at most 25 seconds", () => {
+		assert.equal(WAIT_MAX_MS, 25_000);
+		for (const wait of [0, 1, WAIT_MAX_MS - 1, WAIT_MAX_MS]) {
+			assert.doesNotThrow(() => readRequest({ op: "reports", wait }));
+		}
+		for (const wait of [-1, WAIT_MAX_MS + 1, 0.5]) {
+			assert.throws(() => readRequest({ op: "reports", wait }), refused, String(wait));
+		}
+		for (const after of [
+			{ number: 1 },
+			{ id: REPORT },
+			{ number: 0, id: REPORT },
+			{ number: 1.5, id: REPORT },
+			null,
+		]) {
+			assert.throws(() => readRequest({ op: "reports", after, wait: 0 }), refused, JSON.stringify(after));
+		}
+	});
+});
+
+describe("refusals", () => {
+	const TABLE: Record<RefusalCode, { forNow: boolean; recorded: boolean }> = {
+		busy: { forNow: true, recorded: false },
+		unavailable: { forNow: true, recorded: false },
+		waiting: { forNow: true, recorded: false },
+		expired: { forNow: false, recorded: true },
+		not_allowed: { forNow: false, recorded: true },
+		ended: { forNow: false, recorded: true },
+		too_many_links: { forNow: false, recorded: true },
+		invalid: { forNow: false, recorded: true },
+		full: { forNow: false, recorded: false },
+		conflict: { forNow: false, recorded: false },
+		unknown_task: { forNow: false, recorded: false },
+		revoked: { forNow: false, recorded: false },
+	};
+	const codes = Object.keys(TABLE).map((code) => code as RefusalCode);
+	const refusal = (code: string, forNow: boolean) => ({ ok: false, code, text: "no", forNow, terms });
+
+	it("says for each code whether it is for now and whether it is recorded", () => {
+		for (const code of codes) {
+			assert.deepEqual({ forNow: isForNow(code), recorded: isRecorded(code) }, TABLE[code], code);
+		}
+	});
+	it("Q4 refuses a second content under an id for good, and records nothing", () => {
+		assert.equal(isForNow("conflict"), false);
+		assert.equal(isRecorded("conflict"), false);
+	});
+	it("answers every request with every refusal", () => {
+		for (const op of OPS) {
+			for (const code of codes) {
+				const answer = refusal(code, isForNow(code));
+				assert.deepEqual(readAnswer(op, answer), answer, `${op} ${code}`);
+			}
+		}
+	});
+	it("refuses a code that says other than the table whether it is for now", () => {
+		for (const code of codes) {
+			assert.throws(() => readAnswer("start", refusal(code, !isForNow(code))), refused, code);
+		}
+	});
+	it("refuses an unknown code", () => {
+		for (const forNow of [true, false]) {
+			assert.throws(() => readAnswer("start", refusal("gone", forNow)), refused);
+			assert.throws(() => readAnswer("start", refusal("toString", forNow)), refused);
+		}
+	});
+	it("Q7 bounds the words of a refusal at 200 characters", () => {
+		assert.equal(REASON_MAX_LENGTH, 200);
+		for (const length of [199, 200]) {
+			assert.doesNotThrow(() => readAnswer("start", { ...refusal("busy", true), text: "\u{1f600}".repeat(length) }));
+		}
+		assert.throws(() => readAnswer("start", { ...refusal("busy", true), text: "x".repeat(201) }), refused);
+	});
+});
+
+describe("answers", () => {
+	it("reads every answer as it was written", () => {
+		for (const [op, answer] of ANSWERS) {
+			assert.deepEqual(readAnswer(op, JSON.parse(JSON.stringify(answer))), answer);
+		}
+	});
+	it("refuses an unknown field, and an answer without terms", () => {
+		for (const [op, answer] of ANSWERS) {
+			assert.throws(() => readAnswer(op, { ...answer, more: 1 }), refused, op);
+			const { terms: _, ...bare } = answer;
+			assert.throws(() => readAnswer(op, bare), refused, op);
+		}
+		assert.throws(() => readAnswer("start", { ok: false, code: "busy", text: "no", forNow: true }), refused);
+	});
+	it("refuses another request's answer", () => {
+		assert.throws(() => readAnswer("start", { ok: true, closed: true, terms }), refused);
+		assert.throws(() => readAnswer("close", { ok: true, recorded: true, terms }), refused);
+		assert.throws(() => readAnswer("confirm", { ok: true, terms }), refused);
+	});
+	it("answers a stop with a refusal only if that refusal was recorded", () => {
+		const outcome = (reason: string) => ({ ok: true, outcome: "refused", reason, terms });
+		for (const reason of ["expired", "not_allowed", "ended", "too_many_links", "invalid"]) {
+			assert.doesNotThrow(() => readAnswer("stop", outcome(reason)));
+		}
+		for (const reason of ["busy", "waiting", "full", "conflict", "unknown_task", "revoked", "other"]) {
+			assert.throws(() => readAnswer("stop", outcome(reason)), refused, reason);
+		}
+	});
+	it("Q7 bounds each term", () => {
+		const taken = (changed: object) =>
+			readAnswer("start", { ok: true, recorded: true, terms: { ...terms, ...changed } });
+		for (const changed of [{ expiresAt: 0 }, { revision: Number.MAX_SAFE_INTEGER }]) {
+			assert.doesNotThrow(() => taken(changed));
+		}
+		for (const changed of [
+			{ expiresAt: -1 },
+			{ expiresAt: 2 ** 53 },
+			{ revision: -1 },
+			{ revision: 0.5 },
+			{ limits: { ...terms.limits, tasksAtOnce: 21 } },
+			{ limits: { ...terms.limits, more: true } },
+			{ more: 1 },
+		]) {
+			assert.throws(() => taken(changed), refused, JSON.stringify(changed));
+		}
+	});
+});
+
+describe("reports", () => {
+	it("refuses an unknown kind, reason and side", () => {
+		for (const report of [
+			{ ...head, kind: "handed-on-ended" },
+			{ ...failed, reason: "disk full" },
+			{ ...head, kind: "stopped", by: "somebody", ...ends },
+		]) {
+			assert.throws(() => readAnswer("reports", reportsAnswer(report)), refused, JSON.stringify(report));
+		}
+		for (const reason of ["no-session", "no-model", "error", "unclear"]) {
+			assert.doesNotThrow(() => readAnswer("reports", reportsAnswer({ ...failed, reason })));
+		}
+		for (const by of ["caller", "receiver"]) {
+			assert.doesNotThrow(() => readAnswer("reports", reportsAnswer({ ...head, kind: "stopped", by, ...ends })));
+		}
+	});
+	it("refuses an unknown field on every kind, and a task's end with no word on what it leaves", () => {
+		for (const report of REPORTS) {
+			assert.throws(() => readAnswer("reports", reportsAnswer({ ...report, more: 1 })), refused, report.kind);
+		}
+		for (const key of ["cutShort", "dropped", "handedOn"]) {
+			const without = Object.fromEntries(Object.entries(failed).filter(([name]) => name !== key));
+			assert.throws(() => readAnswer("reports", reportsAnswer(without)), refused, key);
+		}
+	});
+	it("ends an input with an answer or with silence, never both", () => {
+		for (const report of [
+			{ ...ended, silent: true },
+			{ ...head, kind: "ended", input: INPUT },
+			{ ...ended, cut: 1 },
+		]) {
+			assert.throws(() => readAnswer("reports", reportsAnswer(report)), refused, JSON.stringify(report));
+		}
+	});
+	it("Q7 bounds each number of a report", () => {
+		for (const report of [
+			{ ...failed, number: 0 },
+			{ ...failed, at: -1 },
+			{ ...failed, handedOn: -1 },
+			{ ...failed, handedOn: 0.5 },
+			{ ...head, kind: "handed-on-settled", left: -1 },
+		]) {
+			assert.throws(() => readAnswer("reports", reportsAnswer(report)), refused, JSON.stringify(report));
+		}
+	});
+	it("Q7 names one input cut short, and no more dropped than a link holds", () => {
+		assert.equal(LINK_MAX_INPUTS, 10_000);
+		const many = (cutShort: string[], dropped: string[]) =>
+			readAnswer("reports", reportsAnswer({ ...failed, cutShort, dropped }));
+		assert.doesNotThrow(() => many([], []));
+		assert.doesNotThrow(() => many(ids(1), ids(LINK_MAX_INPUTS - 1)));
+		assert.doesNotThrow(() => many([], ids(LINK_MAX_INPUTS)));
+		assert.throws(() => many(ids(2), []), refused);
+		assert.throws(() => many([], ids(LINK_MAX_INPUTS + 1)), refused);
+	});
+	it("T17 bounds an answer at 262,144 bytes of UTF-8, not characters", () => {
+		assert.equal(ANSWER_MAX_BYTES, 262_144);
+		const four = "\u{1f600}".repeat(ANSWER_MAX_BYTES / 4);
+		const taken = (answer: string) => readAnswer("reports", reportsAnswer({ ...ended, answer, cut: true }));
+		for (const answer of ["", "a".repeat(ANSWER_MAX_BYTES - 1), "a".repeat(ANSWER_MAX_BYTES), four]) {
+			assert.doesNotThrow(() => taken(answer));
+		}
+		assert.throws(() => taken("a".repeat(ANSWER_MAX_BYTES + 1)), refused);
+		assert.throws(() => taken(`${four}a`), refused);
+	});
+	it("Q7 bounds a page at 524,288 bytes", () => {
+		assert.equal(PAGE_MAX_BYTES, 524_288);
+		const first = { ...ended, answer: "a".repeat(ANSWER_MAX_BYTES) };
+		const bytes = (second: string) => Buffer.byteLength(JSON.stringify([first, { ...ended, answer: second }]));
+		const fill = PAGE_MAX_BYTES - bytes("");
+		const page = (length: number) =>
+			readAnswer("reports", reportsAnswer(first, { ...ended, answer: "a".repeat(length) }));
+		assert.equal(bytes("a".repeat(fill)), PAGE_MAX_BYTES);
+		assert.doesNotThrow(() => page(fill - 1));
+		assert.doesNotThrow(() => page(fill));
+		assert.throws(() => page(fill + 1), refused);
+	});
+	it("Q7 limits a message to 1,048,576 bytes", () => {
+		assert.equal(MESSAGE_MAX_BYTES, 1_048_576);
+	});
+});
+
+describe("T17: cutText", () => {
+	it("T17 leaves a text within the limit as it is", () => {
+		for (const [text, max] of [
+			["", 0],
+			["abc", 3],
+			["abc", 4],
+			["\u{1f600}", 4],
+		] as const) {
+			assert.deepEqual(cutText(text, max), { text, cut: false });
+		}
+	});
+	it("T17 cuts at the limit and says so", () => {
+		assert.deepEqual(cutText("abcd", 3), { text: "abc", cut: true });
+		assert.deepEqual(cutText("abc", 0), { text: "", cut: true });
+	});
+	it("T17 never splits a four byte character on the edge", () => {
+		for (const max of [3, 4, 5]) {
+			assert.deepEqual(cutText("ab\u{1f600}", max), { text: "ab", cut: true }, String(max));
+		}
+		assert.deepEqual(cutText("ab\u{1f600}", 6), { text: "ab\u{1f600}", cut: false });
+		assert.deepEqual(cutText("\u{1f600}\u{1f600}", 7), { text: "\u{1f600}", cut: true });
+	});
+	it("T17 never splits a character of two or three bytes", () => {
+		assert.deepEqual(cutText("a\u00e9", 2), { text: "a", cut: true });
+		assert.deepEqual(cutText("a\u20ac", 3), { text: "a", cut: true });
+	});
+});
+
+describe("Q8: versions", () => {
+	const named = (versions: number[]) => [
+		() => readAnswer("close", { ok: true, closed: true, terms: { ...terms, versions } }),
+		() => readUnsupportedVersion({ versions }),
+	];
+
+	it("Q8 speaks version 1 and says so to a version it does not speak", () => {
+		assert.equal(VERSION, 1);
+		assert.deepEqual(VERSIONS, [1]);
+		assert.deepEqual(UNSUPPORTED_VERSION, { versions: [1] });
+		assert.deepEqual(readUnsupportedVersion(JSON.parse(JSON.stringify(UNSUPPORTED_VERSION))), UNSUPPORTED_VERSION);
+	});
+	it("Q8 reads versions it does not speak, 1 to 20 of them, highest first", () => {
+		const twenty = Array.from({ length: 20 }, (_, at) => 20 - at);
+		for (const versions of [[2], [2, 1], twenty.slice(1), twenty]) {
+			for (const read of named(versions)) assert.doesNotThrow(read);
+		}
+		for (const versions of [[], [21, ...twenty], [1, 2], [1, 1], [0], [1.5], [2 ** 53]]) {
+			for (const read of named(versions)) assert.throws(read, refused, JSON.stringify(versions));
+		}
+	});
+	it("Q8 refuses anything else beside the versions", () => {
+		for (const value of [{}, { versions: [1], ok: false }, { versions: "1" }, null, [1]]) {
+			assert.throws(() => readUnsupportedVersion(value), refused, JSON.stringify(value));
+		}
+	});
+});

@@ -35,6 +35,9 @@ export const MAX_ADDRESS_LENGTH = 300;
 /** The most characters of an offer code. */
 export const MAX_CODE_LENGTH = 4000;
 
+/** The most characters of a name. */
+export const MAX_NAME_LENGTH = 80;
+
 /**
  * A name a server or a person gave: 1 to 80 characters that read as one line, in the order written (V3).
  *
@@ -42,7 +45,7 @@ export const MAX_CODE_LENGTH = 4000;
  */
 export const NameSchema = str({
 	minLength: 1,
-	maxLength: 80,
+	maxLength: MAX_NAME_LENGTH,
 	pattern: "^[^\\p{Cc}\\p{Cs}\\p{Zl}\\p{Zp}\\u061C\\u200E\\u200F\\u202A-\\u202E\\u2066-\\u2069]*$",
 });
 
@@ -62,3 +65,21 @@ export const VersionsSchema = arr(int({ minimum: 1, maximum: Number.MAX_SAFE_INT
 export function isHighestFirst(versions: readonly number[]): boolean {
 	return versions.every((version, at) => at === 0 || version < versions[at - 1]);
 }
+
+/** The most characters of the words a refusal gives. */
+export const REASON_MAX_LENGTH = 200;
+
+/** The most UTF-8 bytes of the answer in a report; a longer one is cut (T17). */
+export const ANSWER_MAX_BYTES = 256 * 1024;
+
+/** The most UTF-8 bytes of a page of reports, written as JSON (Q7). */
+export const PAGE_MAX_BYTES = 512 * 1024;
+
+/** The most bytes of a message as it travels, sealed (Q7). */
+export const MESSAGE_MAX_BYTES = 1024 * 1024;
+
+/** The longest a request for reports may ask the receiver to wait, in milliseconds. */
+export const WAIT_MAX_MS = 25_000;
+
+/** The most starts and follow-ups a link holds, with its stops for tasks it does not know (Q7). So a report never names more inputs than this. */
+export const LINK_MAX_INPUTS = 10_000;
