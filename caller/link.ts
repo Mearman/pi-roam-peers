@@ -23,6 +23,7 @@ function storeReply(result: Result<Request["op"]>) {
 /** A different signal after each commit that may give either loop work. */
 export class TaskWake {
 	#change = new AbortController();
+	readonly #sendingInputs = new Map<string, AbortController>();
 
 	get signal(): AbortSignal {
 		return this.#change.signal;
@@ -31,6 +32,21 @@ export class TaskWake {
 	notify(): void {
 		this.#change.abort();
 		this.#change = new AbortController();
+	}
+
+	/** A stop prevents an unfinished input attempt from continuing to another address. */
+	stop(task: string): void {
+		this.#sendingInputs.get(task)?.abort();
+	}
+
+	sendingInput(task: string): AbortController {
+		const controller = new AbortController();
+		this.#sendingInputs.set(task, controller);
+		return controller;
+	}
+
+	finishedInput(task: string): void {
+		this.#sendingInputs.delete(task);
 	}
 }
 
@@ -75,6 +91,8 @@ export async function runTaskLink(
 			try {
 				const request = await prepare();
 				if (request === null || signal.aborted) return null;
+				const input =
+					request.op === "start" || request.op === "input" ? wake.sendingInput(request.task) : undefined;
 				const result = send(
 					{
 						key: secret,
@@ -84,10 +102,20 @@ export async function runTaskLink(
 						version: progress.version,
 					},
 					request,
-					{ signal, deadline: Date.now() + ms },
+					{
+						signal: input === undefined ? signal : AbortSignal.any([signal, input.signal]),
+						deadline: Date.now() + ms,
+					},
 				);
 				released = true;
-				return { request, result: result.finally(() => secret.fill(0)) };
+				return {
+					request,
+					input,
+					result: result.finally(() => {
+						if (request.op === "start" || request.op === "input") wake.finishedInput(request.task);
+						secret.fill(0);
+					}),
+				};
 			} finally {
 				if (!released) secret.fill(0);
 			}
@@ -103,7 +131,7 @@ export async function runTaskLink(
 		if (sent === null) return;
 		const { request } = sent;
 		const result = await sent.result;
-		if (signal.aborted) return;
+		if (signal.aborted || sent.input?.signal.aborted) return;
 		const retry = await serial(() => store.taskReply({ ...key, request, reply: storeReply(result) }, ctx));
 		if (!retry) {
 			retries.delete(task);

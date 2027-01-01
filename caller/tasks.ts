@@ -116,7 +116,7 @@ const Inputs = peersPlugin.table("outgoing-inputs", {
 });
 const Reports = peersPlugin.table("outgoing-reports", {
 	version: 1,
-	columns: { thing: ThingId, number: int(), id: str(), record: json(unknown(), { version: 1 }) },
+	columns: { thing: ThingId, number: int(), id: str(), delivered: bool(), record: json(unknown(), { version: 1 }) },
 	key: ["thing", "number"],
 });
 const Notices = peersPlugin.table("outgoing-notices", {
@@ -134,7 +134,15 @@ export function viewTask(row: TaskRow & { record: Pick<CallerTask, "asker" | "st
 		endedAt,
 		record: { asker, state, handedOn },
 	} = row;
-	return { task, askedAt, endedAt, asker, state, handedOn };
+	// Pi diffs task lists as JSON, whose optional fields have to be absent.
+	return {
+		task,
+		askedAt,
+		asker,
+		state,
+		...(endedAt === undefined ? {} : { endedAt }),
+		...(handedOn === undefined ? {} : { handedOn }),
+	};
 }
 
 export function taskTables(self: Pick<StoreSelf<PiRoamPrincipal>, "table">) {
@@ -215,7 +223,9 @@ export function taskTables(self: Pick<StoreSelf<PiRoamPrincipal>, "table">) {
 		save,
 		tell,
 		recordReports: (tx: Tx, thing: ThingId, page: readonly Report[]) => {
-			for (const report of page) tx.put(reports, { thing, number: report.number, id: report.id, record: report });
+			for (const report of page) {
+				tx.put(reports, { thing, number: report.number, id: report.id, delivered: false, record: report });
+			}
 		},
 		endTasks,
 		forget,

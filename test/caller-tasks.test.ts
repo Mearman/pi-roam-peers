@@ -333,8 +333,8 @@ it("T9, T14 and T20: a stop overtakes an in-flight start and repeats until repor
 	const sent = await peer.take("start");
 	await live.input(task, randomUUID());
 	assert.deepEqual(await live.stop(task), { task, state: "stopping" });
-	sent.lose();
 	const stop = await peer.take("stop");
+	sent.lose();
 	const poll = await peer.take("reports");
 	stop.lose();
 	const repeat = await peer.take("stop");
@@ -391,6 +391,37 @@ for (const reason of ["revoked", "gone_back"] as const) {
 		}
 		await live.state(first, "lost");
 		await live.state(second, "lost");
+		assert.deepEqual(live.errors, []);
+	});
+}
+
+for (const code of ["unknown_task", "not_allowed"] as const) {
+	const scenario =
+		code === "unknown_task" ? "the receiver denies knowing a confirmed task" : "the receiver reports work it refused";
+	it(`R2: ends the link when ${scenario}`, async (t) => {
+		const peer = await scriptedReceiver(t);
+		const live = await caller(t, peer);
+		const task = randomUUID();
+		const input = randomUUID();
+		await live.start(task);
+		const start = await peer.take("start");
+		start.answer({ ok: true, recorded: true });
+		await live.state(task, "running");
+		const page = await peer.take("reports");
+		await live.input(task, input);
+		const followUp = await peer.take("input");
+		followUp.answer({ ok: false, forNow: false, code, text: "The input was refused." }, { ...terms, revision: 2 });
+		if (code === "not_allowed") {
+			await untilFound(async () => {
+				const row = await live.read();
+				return row?.progress.step === "formed" && row.progress.remoteTerms.revision === 2 ? row : undefined;
+			});
+			page.answer({ ok: true, reports: [report<"ended">(task, 1, { kind: "ended", input, silent: true })] });
+		}
+		const close = await peer.take("close");
+		assert.deepEqual(close.request, { op: "close", reason: "gone_back" });
+		close.answer({ ok: true, closed: true });
+		await live.state(task, "lost");
 		assert.deepEqual(live.errors, []);
 	});
 }
@@ -506,6 +537,7 @@ it("T6, T9, T11, T13 and T20: hard kills preserve asks, confirmations and report
 	const resentInput = await peer.take("input");
 	assert.deepEqual(resentInput.request, followUp.request);
 	await peer.take("reports");
+	await confirmingInput.reply("arm", "armed");
 	resentInput.answer({ ok: true, recorded: true });
 	await confirmingInput.killed();
 
@@ -514,6 +546,7 @@ it("T6, T9, T11, T13 and T20: hard kills preserve asks, confirmations and report
 	await peer.take("reports");
 	await stopping.reply("stop", { task, state: "stopping" });
 	const stop = await peer.take("stop");
+	await stopping.reply("arm", "armed");
 	stop.answer({ ok: true, recorded: true });
 	await stopping.killed();
 
