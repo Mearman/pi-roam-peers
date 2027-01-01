@@ -67,19 +67,20 @@ Binary fields are base64url without padding. Each salt gives a key of its own, s
 
 ### 4.3 Forming a link
 
-The code is `pirp1.` followed by base64url of a JSON object: offer id (16 bytes), secret (32 random bytes), addresses, the receiver's name, the limits, the days the link will last and the versions the receiver speaks, so the caller's administrator sees the terms before anything is sent (F7). The receiver keeps the offer id, the secret (in the vault, for the offer's ten minutes) and the expiry.
+The code is `pirp1.` followed by base64url of a JSON object: offer id (16 bytes), secret (32 random bytes), the public half of an X25519 pair that the receiver makes with the offer, addresses, the receiver's name, the limits, the days the link will last and the versions the receiver speaks, so the caller's administrator sees the terms before anything is sent (F7). The receiver keeps the offer id, the secret and the private half `e_r` (both in the vault, until the link is confirmed or the offer ends) and the offer's end.
 
 ```text
 caller    e_c = new X25519 pair; records the redemption (offer id, secret, e_c, request salt) in the vault before sending
 caller    { "v": 1, "offer": id, "salt", "box" }   sealed with HKDF(secret, salt, "mearman.peers/1 redeem")
                                                    { pub: e_c public, name: caller's name for itself }
-receiver  opens it (proof that the sender knows the code); e_r = new X25519 pair
-          link key = HKDF(ikm = X25519(e_r, e_c) || secret, salt = offer id, info = "mearman.peers/1 link" || e_c public || e_r public)
+receiver  opens it (proof that the sender knows the code); ikm = X25519(e_r, e_c) || secret
+          link key = HKDF(ikm, salt = offer id, info = "mearman.peers/1 link" || e_c public || e_r public)
           in one transaction: offer used, link recorded as waiting, the exact answer kept until the link is confirmed or ended
-receiver  { "v": 1, "salt", "box" }                sealed with HKDF(secret, salt, "mearman.peers/1 redeemed"), aad names the request's salt
-                                                   { pub: e_r public, link id, receiver's name, limits, expiry }
-caller    derives the same key, keeps it in the vault, forgets the code and e_c, sends the sealed request `confirm`
-receiver  on the first request it can open with the link key: link in use, the kept answer and the secret forgotten
+receiver  { "v": 1, "salt", "box" }                sealed with HKDF(ikm, salt, "mearman.peers/1 redeemed"), aad names the offer and the request's salt
+                                                   { link id, receiver's name, terms }
+caller    derives the same ikm from e_c and the public half in the code, so only the holder of e_r can have answered;
+          keeps the link key in the vault, forgets the code and e_c, sends the sealed request `confirm`
+receiver  on the first request it can open with the link key: link in use; the kept answer, the secret and e_r forgotten
 ```
 
 The same redemption (same offer, same `pub`) gets the kept answer again until the link is confirmed or removed. Another `pub` for a used offer is a stranger's (404). Both bodies are sealed whole, so names, limits and expiry are covered by the proof of the code (F3). The link's limits are the offer's: changing them before the redemption withdraws the offer.

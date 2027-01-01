@@ -26,6 +26,10 @@ Every request is a read or repeatable by id (Q3), so a dropped connection is rep
 
 One carrier Pi supports can read and impersonate, and a bearer token sent to a wrong address is a token lost. So no secret is ever sent: each message is encrypted and authenticated with a key the two servers made together, and the offer code only proves itself (F3, Q1). The cost is that the receiver keeps the key itself, not a hash of it. Both sides keep it in Pi's vault.
 
+### The code names the receiver's key
+
+A code is copied through chats and clipboards, so it can leak. If it alone were enough to seal the receiver's answer, whoever holds it could pose as the receiver to a caller that still repeats its redemption. With the public half of a key pair made for the offer in the code, a leaked code lets somebody try to redeem it, once and in sight of the receiver's administrator, and nothing else. It costs 32 bytes in the code.
+
 ### Standard primitives from Node, no new dependency
 
 Key agreement, key derivation and authenticated encryption come from `node:crypto`. The construction is small, described in the plan, reviewed on its own and tested against fixed vectors.
