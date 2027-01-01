@@ -21,7 +21,8 @@ const SERVICE = "_pi-peers._tcp.local";
 const GROUP = "224.0.0.251";
 const PORT = 5353;
 const SOURCE = "lan";
-const SEARCH_MS = 1_000;
+const REPLY_INTERVAL_MS = 1_000;
+const SEARCH_MS = 2 * REPLY_INTERVAL_MS;
 const TTL = 120;
 const MAX_DATAGRAM = 1_500;
 const MAX_RECORDS = 32;
@@ -245,14 +246,18 @@ export function lanSource(open = multicastSocket(), duration = SEARCH_MS): Sourc
 			const seen = new Map<string, Seen>();
 			const socket = await open((packet) => remember(packet, seen));
 			const wait = new AbortController();
-			try {
+			const listening = AbortSignal.any([signal, wait.signal]);
+			const questionFor = async (ms: number) => {
 				signal.throwIfAborted();
 				await socket.send(query);
-				const reason = await Promise.race([
-					socket.failure,
-					delay(duration, undefined, { signal: AbortSignal.any([signal, wait.signal]) }),
-				]);
+				const reason = await Promise.race([socket.failure, delay(ms, undefined, { signal: listening })]);
 				if (reason !== undefined) throw reason;
+			};
+			try {
+				const first = Math.min(duration, REPLY_INTERVAL_MS);
+				await questionFor(first);
+				// A peer can have answered another browse just before this socket joined the group.
+				if (first < duration) await questionFor(duration - first);
 			} finally {
 				wait.abort();
 				await socket.close();
@@ -301,7 +306,7 @@ export async function announceLan(config: Announcement, signal: AbortSignal, ope
 	let respond: (() => void) | undefined;
 	let lastReply = -Infinity;
 	const socket = await open((packet) => {
-		if (respond === undefined || signal.aborted || performance.now() - lastReply < 1_000) return;
+		if (respond === undefined || signal.aborted || performance.now() - lastReply < REPLY_INTERVAL_MS) return;
 		const message = readDatagram(packet);
 		if (
 			message?.response === false &&
