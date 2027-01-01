@@ -78,6 +78,7 @@ function stored(server: TestServer, thing: ThingId) {
 
 async function receiver(t: TestContext) {
 	const requests: string[] = [];
+	const closeReasons: ("gone_back" | undefined)[] = [];
 	const secrets: string[] = [];
 	let closed = 0;
 	let confirmations = 0;
@@ -129,6 +130,7 @@ async function receiver(t: TestContext) {
 				break;
 			case "close":
 				closed++;
+				closeReasons.push(request.reason);
 				if (holdClose) res.destroy();
 				else say({ ok: true, closed: true });
 				break;
@@ -162,6 +164,7 @@ async function receiver(t: TestContext) {
 		code,
 		offer,
 		requests,
+		closeReasons,
 		secrets,
 		terms,
 		get confirmations() {
@@ -437,4 +440,23 @@ it("Q8: a stored caller version that Pi no longer speaks ends at startup", async
 	assert.equal(closed.why, "version");
 	assert.equal(closed.confirmed, false);
 	assert.equal(peer.confirmations + peer.closed, 0);
+});
+
+it("R2: an outgoing link carries the restored-records reason when it closes", async (t) => {
+	const peer = await receiver(t);
+	const live = await caller(t);
+	const workspace = await live.server.host.root(async (ctx) => (await ctx.get(Things, {})).pi({}, ctx), context);
+	const thing = await makeLink(live.server, workspace);
+	await seedKey(live.server, peer, workspace, thing, "formed");
+	await live.server.host.root(async (ctx) => {
+		const store = await ctx.get(OutgoingStore, {});
+		assert.equal(await store.endLink({ thing, end: { kind: "close", why: "gone-back" } }, ctx), true);
+	}, context);
+	const closed = await poll(async () => {
+		const row = await stored(live.server, thing);
+		return row?.progress.step === "closed" ? row.progress : undefined;
+	});
+	assert.equal(closed.why, "gone-back");
+	assert.equal(closed.confirmed, true);
+	assert.deepEqual(peer.closeReasons, ["gone_back"]);
 });
