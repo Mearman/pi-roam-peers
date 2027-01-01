@@ -2,9 +2,9 @@ import type { ReachFailure } from "../contract.ts";
 import { parseAddress } from "../core/address.ts";
 import { CoreError } from "../core/error.ts";
 import { MESSAGE_MAX_BYTES } from "../core/limits.ts";
-import { type RedemptionState, finishRedemption } from "../core/pairing.ts";
+import { finishRedemption, type RedemptionState } from "../core/pairing.ts";
 import { openAnswer, sealRequest } from "../core/seal.ts";
-import { type Answer, readAnswer, readUnsupportedVersion, type Request, VERSION } from "../core/wire.ts";
+import { type Answer, type Request, readAnswer, readUnsupportedVersion, VERSION } from "../core/wire.ts";
 
 const ROUTE = "/x/mearman.peers/v1";
 
@@ -123,20 +123,17 @@ async function exchange<T>(
 }
 
 /** Sends one request to the accepted origins. An answer must open for this link and request and satisfy its schema. */
-export async function send<R extends Request>(
-	link: CallLink,
-	request: R,
-	options: SendOptions,
-): Promise<Result<R["op"]>> {
+export function send<R extends Request>(link: CallLink, request: R, options: SendOptions): Promise<Result<R["op"]>>;
+export async function send(link: CallLink, request: Request, options: SendOptions): Promise<Result<Request["op"]>> {
 	if (link.version !== undefined && link.version !== VERSION) throw new CoreError("bad-message");
 	const { message, salt } = sealRequest(link.key, link.link, request);
 	const result = await exchange(link, message, options, (value) =>
-		readAnswer<R["op"]>(request.op, openAnswer(link.key, link.link, salt, value)),
+		readAnswer(request.op, openAnswer(link.key, link.link, salt, value)),
 	);
 	if (result.kind === "unreachable") return result;
-	// Pi's mapped wire answer loses the ok discriminant when indexed by a generic operation.
-	if (result.answer.ok) return { ...result, answer: result.answer as Extract<Answer<R["op"]>, { ok: true }> };
-	return { ...result, kind: "refused", answer: result.answer as Extract<Answer<R["op"]>, { ok: false }> };
+	const { address, answer } = result;
+	if (answer.ok) return { kind: "answer", address, answer };
+	return { kind: "refused", address, answer };
 }
 
 /** Sends the exact recorded redemption, accepting only the receiver's proof for that redemption. */

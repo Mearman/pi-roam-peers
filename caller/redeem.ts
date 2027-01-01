@@ -19,7 +19,7 @@ import { decodeCode, type Offer } from "../core/code.ts";
 import { CoreError } from "../core/error.ts";
 import { NameSchema } from "../core/limits.ts";
 import { beginRedemption, type RedemptionState } from "../core/pairing.ts";
-import { type Request, type Terms as WireTerms, VERSION, VERSIONS } from "../core/wire.ts";
+import { type Request, VERSION, VERSIONS, type Terms as WireTerms } from "../core/wire.ts";
 import { type CallLink, send, sendRedemption } from "./client.ts";
 import { type LinkRecord, newRecord, OutgoingStore, type Progress } from "./store.ts";
 
@@ -406,6 +406,7 @@ export class CallerLinks {
 	): Promise<void> {
 		const { thing, run } = prepared.row;
 		const secrets = await ctx.get(Secrets, {});
+		const request = progress.step === "closing" ? ({ op: "close" } as const) : confirm();
 		const ask = (key: Uint8Array) => {
 			const link: CallLink = {
 				key,
@@ -414,7 +415,7 @@ export class CallerLinks {
 				lastAddress: progress.lastAddress,
 				version: progress.version,
 			};
-			return progress.step === "closing" ? send(link, { op: "close" }, prepared) : send(link, confirm(), prepared);
+			return send(link, request, prepared);
 		};
 		const custody = progress.step === "closing" ? progress.key : { token: progress.token };
 		const result =

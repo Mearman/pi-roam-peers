@@ -3,8 +3,8 @@ import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { it, type TestContext } from "node:test";
 import {
-	BACKGROUND_CONTEXT as context,
 	type Ctx,
+	BACKGROUND_CONTEXT as context,
 	PI_WORKSPACE,
 	type PiRoamPrincipal,
 	sleep,
@@ -14,7 +14,8 @@ import {
 	type WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
-import { Things } from "@earendil-works/pi-roam/v1/server";
+import { FileVaultKind } from "@earendil-works/pi-roam/v1/secrets";
+import { OneThing, Things } from "@earendil-works/pi-roam/v1/server";
 import { Secrets, valueUnavailable } from "@earendil-works/pi-roam/v1/server/secrets";
 import { owner, type TestServer, testServer, within } from "@earendil-works/pi-roam/v1/testing";
 import { newRecord, OutgoingStore } from "../caller/store.ts";
@@ -35,6 +36,10 @@ async function caller(t: TestContext) {
 		await server.close(context);
 		await copy.remove();
 	});
+	await server.host.root(async (ctx) => {
+		const { thing } = await ctx.get(OneThing, { kind: FileVaultKind.name });
+		await until(thing, (id) => id !== "", within("the server's file vault", ctx));
+	}, context);
 	return {
 		get server() {
 			return server;
@@ -102,11 +107,12 @@ async function receiver(t: TestContext) {
 			else res.end(JSON.stringify(answer.answer));
 			return;
 		}
-		assert.ok(answer);
-		const { value, salt } = openRequest(answer.linkKey, parsed);
+		const linked = answer;
+		assert.ok(linked);
+		const { value, salt } = openRequest(linked.linkKey, parsed);
 		const request = readRequest(value);
 		const say = (reply: object) => {
-			res.end(JSON.stringify(sealAnswer(answer.linkKey, answer.link, salt, { ...reply, terms })));
+			res.end(JSON.stringify(sealAnswer(linked.linkKey, linked.link, salt, { ...reply, terms })));
 		};
 		switch (request.op) {
 			case "confirm":
