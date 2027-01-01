@@ -234,6 +234,7 @@ async function seedKey(
 	workspace: WorkspaceId,
 	thing: ThingId,
 	step: "key-stored" | "confirm-pending" | "formed",
+	version = 1,
 ) {
 	const redemption = beginRedemption(peer.offer, randomBytes, "Caller");
 	const answer = peer.formedLink(redemption.message);
@@ -247,7 +248,7 @@ async function seedKey(
 					progress: {
 						step,
 						token,
-						version: 1,
+						version,
 						link: toBase64url(answer.link),
 						lastAddress: peer.offer.addresses[0]!.origin,
 						lastAnswerAt: Date.now(),
@@ -420,4 +421,20 @@ it("L8: giving up an unreachable close ends its retries", async (t) => {
 	});
 	const closed = await stored(live.server, thing);
 	assert.equal(closed?.progress.step, "closed");
+});
+
+it("Q8: a stored caller version that Pi no longer speaks ends at startup", async (t) => {
+	const peer = await receiver(t);
+	const live = await caller(t);
+	const workspace = await live.server.host.root(async (ctx) => (await ctx.get(Things, {})).pi({}, ctx), context);
+	const thing = await makeLink(live.server, workspace);
+	await seedKey(live.server, peer, workspace, thing, "formed", 2);
+	await live.restart();
+	const closed = await poll(async () => {
+		const row = await stored(live.server, thing);
+		return row?.progress.step === "closed" ? row.progress : undefined;
+	});
+	assert.equal(closed.why, "version");
+	assert.equal(closed.confirmed, false);
+	assert.equal(peer.confirmations + peer.closed, 0);
 });
