@@ -10,7 +10,7 @@ import {
 	ThingId,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
-import { chord } from "@earendil-works/pi-roam/v1/worker";
+import { chord, type TaskId } from "@earendil-works/pi-roam/v1/worker";
 import { answered, defineTool } from "@earendil-works/pi-roam/v1/worker/harness";
 import { Asked, Id, Name, OutgoingKind, Text, ToolsKind } from "../contract.ts";
 import { LinkCards, PeerToolReads, TaskCards } from "./cards.ts";
@@ -24,8 +24,10 @@ const START_NAMESPACE = "78c10a12113b4aec8b1bc4aa7a92e1b6";
 const INPUT_NAMESPACE = "8518ae4349524504a9362528f86a2b95";
 
 /** UUIDv5 of Durable's persistent call task id, under the namespace of the ask (T10). */
-function askId(namespace: string, call: string): string {
-	const hash = createHash("sha1").update(Buffer.from(namespace, "hex")).update(call).digest();
+function askId(namespace: string, call: TaskId, ctx: Ctx<PiRoamPrincipal>): string {
+	// Durable's numeric call ids belong to one session's store.
+	const name = `${workerSession(ctx)}:${call}`;
+	const hash = createHash("sha1").update(Buffer.from(namespace, "hex")).update(name).digest();
 	hash[6] = (hash[6]! & 0x0f) | 0x50;
 	hash[8] = (hash[8]! & 0x3f) | 0x80;
 	const hex = hash.subarray(0, 16).toString("hex");
@@ -38,9 +40,13 @@ async function linkOf(task: string, ctx: Ctx<PiRoamPrincipal>): Promise<ThingId>
 	return link;
 }
 
-function openLink(link: ThingId, ctx: Ctx<PiRoamPrincipal>) {
+function workerSession(ctx: Ctx<PiRoamPrincipal>) {
 	if (ctx.principal?.kind !== "worker") throw new Error("Peer tools need a session worker.");
-	return ctx.get(OutgoingKind.contract, { workspace: ctx.principal.session, thing: link });
+	return ctx.principal.session;
+}
+
+function openLink(link: ThingId, ctx: Ctx<PiRoamPrincipal>) {
+	return ctx.get(OutgoingKind.contract, { workspace: workerSession(ctx), thing: link });
 }
 
 export function peerTools() {
@@ -63,9 +69,9 @@ export function peerTools() {
 			scope: "main",
 			replay: "safe",
 			execute: async ({ link, text, name }, api, context) => {
-				const task = askId(START_NAMESPACE, api.taskId);
 				return answered(
 					await chord(async (ctx) => {
+						const task = askId(START_NAMESPACE, api.taskId, ctx);
 						const ref = withTicks(await openLink(link, ctx), "use");
 						if (ref === undefined) throw forbidden("You may not use this link.");
 						return ref.start({ task, text, ...(name === undefined ? {} : { name }) }, ctx);
@@ -81,9 +87,9 @@ export function peerTools() {
 			scope: "main",
 			replay: "safe",
 			execute: async ({ task, text }, api, context) => {
-				const input = askId(INPUT_NAMESPACE, api.taskId);
 				return answered(
 					await chord(async (ctx) => {
+						const input = askId(INPUT_NAMESPACE, api.taskId, ctx);
 						const ref = withTicks(await openLink(await linkOf(task, ctx), ctx), "use");
 						if (ref === undefined) throw forbidden("You may not use this link.");
 						return ref.send({ task, input, text }, ctx);
