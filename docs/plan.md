@@ -1,6 +1,6 @@
 # Linking servers: implementation plan
 
-How the [design](design.md) is built as a plugin for [Pi Roam](https://github.com/earendil-works/pi/tree/main/apps/roam), and in what order. Requirement ids (L1, Q3, T7) are the design's. Choices with reasons are in [decisions.md](decisions.md). An issue exists for every work item here and carries its id (W1, W2, ...).
+How the [design](design.md) is built as a plugin for [Pi Roam](https://github.com/earendil-works/pi/tree/main/apps/roam), and in what order. Requirement ids (L1, Q3, T7) are the design's. Choices with reasons are in [decisions.md](decisions.md). The pieces, their order and the milestones are in [work.md](work.md), one GitHub issue each.
 
 ## 1. Ground
 
@@ -67,7 +67,7 @@ Binary fields are base64url without padding. Each salt gives a key of its own, s
 
 ### 4.3 Forming a link
 
-The code is `pirp1.` followed by base64url of a JSON object: offer id (16 bytes), secret (32 bytes), addresses, receiver's name, expiry. The receiver keeps the offer id, the secret (in the vault, for the offer's ten minutes) and the expiry.
+The code is `pirp1.` followed by base64url of a JSON object: offer id (16 bytes), secret (32 random bytes), addresses, the receiver's name, the limits and the link's expiry, so the caller's administrator sees the terms before anything is sent (F7). The receiver keeps the offer id, the secret (in the vault, for the offer's ten minutes) and the expiry.
 
 ```text
 caller    e_c = new X25519 pair; records the redemption (offer id, secret, e_c, request salt) in the vault before sending
@@ -82,7 +82,7 @@ caller    derives the same key, keeps it in the vault, forgets the code and e_c,
 receiver  on the first request it can open with the link key: link in use, the kept answer and the secret forgotten
 ```
 
-The same redemption (same offer, same `pub`) gets the kept answer again. Another `pub` for a used offer is a stranger's (404).
+The same redemption (same offer, same `pub`) gets the kept answer again until the link is confirmed or removed. Another `pub` for a used offer is a stranger's (404). Both bodies are sealed whole, so names, limits and expiry are covered by the proof of the code (F3). The link's limits are the offer's: changing them before the redemption withdraws the offer.
 
 ### 4.4 Requests
 
@@ -95,7 +95,9 @@ The same redemption (same offer, same `pub`) gets the kept answer again. Another
 | `reports` | the last report's number and id, how long to wait (at most 25 s) | reports after it, limits and expiry, or "read again from the start" |
 | `close` | none | closed |
 
-Ids are UUIDv7 texts made by the caller. A text is at most 128 KiB of UTF-8, an answer in a report at most 256 KiB, a page of reports at most 512 KiB. A refusal has a code: `expired`, `not_allowed`, `busy` (for now), `conflict`, `unknown_task`, `ended`, `too_many_links`, `invalid`, `unavailable` (for now).
+Ids are UUIDv7 texts made by the caller. A text is at most 128 KiB of UTF-8, an answer in a report at most 256 KiB, a page of reports at most 512 KiB. A refusal has a code. For now, and not recorded: `busy`, `unavailable`. For good, and recorded against the id of a start or an input: `expired`, `not_allowed`, `ended`, `too_many_links`, `invalid`. Besides these, `conflict` (Q4), `unknown_task`, and `revoked`, which is the only answer a revoked link gives and is sealed like any other (L7).
+
+Each report carries its number in the link's list and a random id. `reports` names both of the last report the caller holds. When the list has another id at that number, or ends before it, the answer is "read again from the start" and the caller asks from zero (T13).
 
 ## 5. Receiver
 
@@ -109,15 +111,17 @@ Ids are UUIDv7 texts made by the caller. A text is at most 128 KiB of UTF-8, an 
 4. Record the outcome and its report in one transaction.
 5. When a stop is recorded: `SessionControl.stop` until the session is at rest, then record Stopped.
 
-**Long poll**: `reports` waits on the store's commit for its link, or until the time asked.
+**Long poll**: `reports` waits on the store's commit for its link, or until the time asked. One per link: a newer one answers the older at once with nothing new.
 
-**Ends**: revoke, close, a removed place or thing, and the person losing the place go through one function, so each stops the tasks the same way.
+**Ends**: revoke, close, a removed place or thing, and the person losing the place go through one function, so each stops the tasks the same way. A revoked link's record keeps its key until the link's expiry for the one answer it still gives. A removed thing takes its record and key with it, so its caller meets a stranger.
+
+**Restored store**: the store holds a random mark, and a file beside it in the server's data folder holds the same one. Pi's backup carries stores and not that file. When the two differ at a start, every incoming link waits for an administrator's confirmation before it answers anything but `unavailable`, and every outgoing link reads its reports from the start.
 
 ## 6. Caller
 
 **Store** (`caller/store.ts`): `outgoing`, `tasks`, `inputs`, `stops`, `reports` with whether each was delivered. Pure rules in `core/caller-task.ts`.
 
-**Sender** and **follower** (`caller/link.ts`): one loop each per usable link, started when the plugin goes live. The sender delivers what is recorded and not confirmed, in order per task, with `core/backoff.ts`. The follower keeps one `reports` request open while the link has unfinished tasks, and records each page with its last report in one transaction.
+**Sender** and **follower** (`caller/link.ts`): one loop each per usable link, started when the plugin goes live. The sender delivers what is recorded and not confirmed, in order per task, with `core/backoff.ts`. The follower keeps one `reports` request open while the link has unfinished tasks, and records each page with its last report in one transaction. An answer that does not open under the link's key changes only what the link shows about being reached (Q6). Answers are read up to a limit of 1 MiB and cut off past it (Q7).
 
 **Delivery** (`caller/deliver.ts`): a report for a session goes in with `SessionControl.send`, its id as `requestId`, as the plugin's own entry kind, so the transcript draws it with its origin and the agent reads it inside a marked block.
 
