@@ -9,6 +9,18 @@ import { peersPlugin } from "../plugin.ts";
 
 const [dataDir, plugin, thing, workspace, task, cut] = process.argv.slice(2);
 assert.ok(dataDir && plugin && task && compile(ThingId).check(thing) && compile(WorkspaceId).check(workspace));
+if (cut === "before-wire") {
+	const fetch = globalThis.fetch;
+	globalThis.fetch = async (input, init) => {
+		if (typeof input !== "string" || !input.endsWith("/x/mearman.peers/v1")) return fetch(input, init);
+		const signal = init?.signal;
+		assert.ok(signal);
+		signal.throwIfAborted();
+		const { promise, reject } = Promise.withResolvers<Response>();
+		signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+		return promise;
+	};
+}
 const server = await testServer({ dataDir, plugins: [plugin] }, context);
 const runtime = (await server.host.registry(ServerRuntime, context)).value;
 const commit = runtime.store.commit.bind(runtime.store);

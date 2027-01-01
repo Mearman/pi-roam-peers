@@ -1,6 +1,6 @@
 // Links to other servers on the server facet. Formation and closing are backed by the caller store.
 
-import { type FacetHost, type PiRoamPrincipal } from "@earendil-works/pi-roam/v1";
+import type { FacetHost, PiRoamPrincipal } from "@earendil-works/pi-roam/v1";
 import { ServerRuntime, thingServer } from "@earendil-works/pi-roam/v1/server";
 import { OutgoingKind } from "../contract.ts";
 import { LINK_MAX_INPUTS } from "../core/limits.ts";

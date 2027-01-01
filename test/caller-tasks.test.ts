@@ -8,16 +8,20 @@ import {
 	type Ctx,
 	BACKGROUND_CONTEXT as context,
 	type PiRoamPrincipal,
+	sessionOf,
 	sleep,
 	type ThingId,
+	withAbortSignal,
 	until,
 	Workspace,
 	type WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
+import { Project } from "@earendil-works/pi-roam/v1/coding";
 import { FileVaultKind } from "@earendil-works/pi-roam/v1/secrets";
-import { OneThing, Things } from "@earendil-works/pi-roam/v1/server";
+import { makeWorkspace, OneThing, Things } from "@earendil-works/pi-roam/v1/server";
 import { Secrets } from "@earendil-works/pi-roam/v1/server/secrets";
-import { owner, type TestServer, testServer, within } from "@earendil-works/pi-roam/v1/testing";
+import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import { ids, owner, type TestServer, testServer, within } from "@earendil-works/pi-roam/v1/testing";
 import { newRecord, OutgoingStore } from "../caller/store.ts";
 import { OutgoingKind } from "../contract.ts";
 import { randomBytes, toBase64url } from "../core/bytes.ts";
@@ -90,11 +94,15 @@ function asOwner<T>(server: TestServer, run: (ctx: Ctx<PiRoamPrincipal>) => Prom
 	return owner(server, context).then((principal) => server.host.root(run, context, { principal }));
 }
 
-async function seed(server: TestServer, peer: Peer): Promise<{ thing: ThingId; workspace: WorkspaceId }> {
+async function seed(
+	server: TestServer,
+	peer: Peer,
+	place?: WorkspaceId,
+): Promise<{ thing: ThingId; workspace: WorkspaceId }> {
 	const workspace = await server.host.root(async (ctx) => {
 		const { thing } = await ctx.get(OneThing, { kind: FileVaultKind.name });
 		await until(thing, (id) => id !== "", within("the server's file vault", ctx));
-		return (await ctx.get(Things, {})).pi({}, ctx);
+		return place ?? (await (await ctx.get(Things, {})).pi({}, ctx));
 	}, context);
 	const { thing } = await asOwner(server, async (ctx) => {
 		const place = await ctx.get(Workspace, { workspace });
@@ -160,16 +168,29 @@ async function caller(t: TestContext, peer: Peer) {
 				assert.ok(stop);
 				return stop({ task }, ctx);
 			}),
-		state: (task: string, state: string) =>
-			asOwner(server, async (ctx) => {
-				const ref = await ctx.get(OutgoingKind.contract, target);
-				assert.ok(ref.tasks);
-				return until(
-					ref.tasks,
-					(tasks) => tasks.some((row) => row.task === task && row.state === state),
-					within(state, ctx),
+		state: async (task: string, state: string) => {
+			try {
+				return await asOwner(server, async (ctx) => {
+					const ref = await ctx.get(OutgoingKind.contract, target);
+					assert.ok(ref.tasks);
+					return until(
+						ref.tasks,
+						(tasks) => tasks.some((row) => row.task === task && row.state === state),
+						withAbortSignal(AbortSignal.timeout(15_000), ctx),
+					);
+				});
+			} catch (error) {
+				const status = await server.host.root(async (ctx) => {
+					const store = await ctx.get(OutgoingStore, {});
+					const row = await store.read({ thing: target.thing }, ctx);
+					return row?.progress.step;
+				}, context);
+				throw new Error(
+					`Task did not reach ${state}; link state ${status}; server errors ${JSON.stringify(server.errors)}`,
+					{ cause: error },
 				);
-			}),
+			}
+		},
 		async restart() {
 			server = await server.restart(context);
 		},
@@ -229,13 +250,78 @@ it("T6, T11, T13, T14, Q6 and Q7: retries a lost start, commits each page with i
 	assert.deepEqual(await live.input(task, input), { task, state: "answered" });
 	const follow = await peer.take("input");
 	assert.deepEqual(follow.request, { op: "input", task, input, text: "Follow up" });
-	follow.answer({ ok: true, recorded: true }, { ...terms, revision: 2 });
+	follow.lose();
+	const retriedInput = await peer.take("input");
+	assert.deepEqual(retriedInput.request, follow.request);
+	retriedInput.answer({ ok: true, recorded: true }, { ...terms, revision: 2 });
 	await live.state(task, "running");
 	const row = await live.read();
 	assert.equal(row?.progress.step, "formed");
 	assert.equal(row.progress.remoteTerms.revision, 3);
+	await live.restart();
+	await peer.take("reports");
 	assert.equal(peer.seen.filter((request) => request.op === "start").length, 2);
+	assert.equal(peer.seen.filter((request) => request.op === "input").length, 2);
 	assert.deepEqual(live.errors, []);
+});
+
+it("L9: agents can stop their own task with the switch off, while new work and other sessions' stops are refused", async (t) => {
+	const peer = await scriptedReceiver(t);
+	const copy = await pluginCopy();
+	const server = await testServer({ plugins: [copy.path] }, context);
+	t.after(async () => {
+		await server.close(context);
+		await copy.remove();
+	});
+	const { person } = await owner(server, context);
+	const by = { kind: "person", person } as const;
+	const { place, first, second } = await server.host.root(async (ctx) => {
+		const things = await ctx.get(Things, {});
+		const pi = await things.pi({}, ctx);
+		const { workspace: place } = await makeWorkspace(
+			things,
+			Project,
+			{ workspace: pi, name: "Task callers", input: { folder: ids.folder(server.home) }, by },
+			ctx,
+		);
+		const makeSession = (name: string) =>
+			makeWorkspace(things, SessionWorkspace, { workspace: place, name, input: {}, by }, ctx);
+		return {
+			place,
+			first: (await makeSession("First asker")).workspace,
+			second: (await makeSession("Second asker")).workspace,
+		};
+	}, context);
+	const target = await seed(server, peer, place);
+	const task = randomUUID();
+	const asAgent = (workspace: WorkspaceId, run: (ctx: Ctx<PiRoamPrincipal>) => Promise<void>) =>
+		server.host.root(run, context, { principal: { kind: "worker", session: sessionOf(workspace) } });
+	await asAgent(first, async (ctx) => {
+		const { start } = await ctx.get(OutgoingKind.contract, { ...target, workspace: first });
+		assert.ok(start);
+		assert.deepEqual(await start({ task, text: "Session work" }, ctx), { task, state: "waiting" });
+	});
+	const sent = await peer.take("start");
+	sent.answer({ ok: true, recorded: true });
+	await asOwner(server, async (ctx) => {
+		const { setAgentsMayUse } = await ctx.get(OutgoingKind.contract, target);
+		assert.ok(setAgentsMayUse);
+		await setAgentsMayUse({ allowed: false }, ctx);
+	});
+	await asAgent(second, async (ctx) => {
+		const { stop } = await ctx.get(OutgoingKind.contract, { ...target, workspace: second });
+		assert.ok(stop);
+		await assert.rejects(stop({ task }, ctx), { code: "forbidden" });
+	});
+	await asAgent(first, async (ctx) => {
+		const { start, send, stop } = await ctx.get(OutgoingKind.contract, { ...target, workspace: first });
+		assert.ok(start && send && stop);
+		await assert.rejects(start({ task: randomUUID(), text: "New work" }, ctx), { code: "forbidden" });
+		await assert.rejects(send({ task, input: randomUUID(), text: "More work" }, ctx), { code: "forbidden" });
+		assert.deepEqual(await stop({ task }, ctx), { task, state: "stopping" });
+	});
+	const stop = await peer.take("stop");
+	assert.deepEqual(stop.request, { op: "stop", task });
 });
 
 it("T9, T14 and T20: a stop overtakes an in-flight start and repeats until reports settle the task and onward work", async (t) => {
@@ -323,7 +409,7 @@ async function childCaller(t: TestContext, peer: Peer, task: string) {
 		await initial.close(context);
 		await copy.remove();
 	});
-	return async (cut: "ask" | "page" | "none") => {
+	return async (cut: "ask" | "page" | "before-wire" | "none") => {
 		const child = fork(
 			fileURLToPath(new URL("./caller-task-child.ts", import.meta.url)),
 			[initial.dataDir, copy.path, target.thing, target.workspace, task, cut],
@@ -416,4 +502,32 @@ it("T6, T9, T11, T13 and T20: hard kills preserve an unsent ask, an unconfirmed 
 	await stopping.reply("stopped", "stopped");
 	assert.equal(peer.seen.filter((request) => request.op === "start").length, 2);
 	await stopping.close();
+});
+
+it("T6 and T9: after a stop and a crash, a start that never went on the wire stays unsent", async (t) => {
+	const peer = await scriptedReceiver(t);
+	const task = randomUUID();
+	const boot = await childCaller(t, peer, task);
+	const blocked = await boot("before-wire");
+	await blocked.reply("start", { task, state: "waiting" });
+	await blocked.reply("stop", { task, state: "stopping" });
+	await blocked.kill();
+	assert.deepEqual(peer.seen, []);
+
+	const resumed = await boot("none");
+	const stop = await peer.take("stop");
+	assert.deepEqual(stop.request, { op: "stop", task });
+	stop.answer({ ok: true, recorded: true });
+	const poll = await peer.take("reports");
+	const stopped = report<"stopped">(task, 1, {
+		kind: "stopped",
+		by: "caller",
+		handedOn: 0,
+		cutShort: [],
+		dropped: [task],
+	});
+	poll.answer({ ok: true, reports: [stopped] });
+	await resumed.reply("stopped", "stopped");
+	assert.deepEqual(peer.seen.map(({ op }) => op).sort(), ["reports", "stop"]);
+	await resumed.close();
 });
