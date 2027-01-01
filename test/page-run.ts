@@ -1,6 +1,6 @@
 // Pi's files stay outside the plugin for its component harness; the plugin's production dependencies stay inside for its build.
 import { spawn } from "node:child_process";
-import { cp, mkdtemp, rm, symlink } from "node:fs/promises";
+import { cp, mkdtemp, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,6 +14,19 @@ try {
 		recursive: true,
 		filter: (path) => !["node_modules", ".git", "e2e"].includes(basename(path)),
 	});
+	// Register the scripted sources only on the component harness's copy of the server.
+	await rename(join(plugin, "server.ts"), join(plugin, "server-under-test.ts"));
+	await writeFile(
+		join(plugin, "server.ts"),
+		`import { defineFacet } from "@earendil-works/pi-roam/v1";
+import server from "./server-under-test.ts";
+import { registerScriptedSources } from "./test/discovery-fixture.ts";
+export default defineFacet((host, self) => {
+	server.setup(host, self);
+	registerScriptedSources(self);
+});
+`,
+	);
 	for (const dependency of await dependencies(root)) {
 		await cp(join(root, dependency), join(plugin, dependency), { recursive: true });
 	}

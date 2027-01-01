@@ -33,6 +33,7 @@ const MANAGE = [
 	"read",
 	"readCode",
 	"redeem",
+	"searchPeers",
 	"send",
 	"setAddresses",
 	"setAgentsMayUse",

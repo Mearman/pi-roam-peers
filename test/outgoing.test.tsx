@@ -170,4 +170,32 @@ it("L9: a viewer can see the outgoing state without management fields", async ()
 	await page.screen.findByText("No code entered yet");
 	assert.equal(page.screen.queryByRole("textbox"), null);
 	assert.equal(page.screen.queryByRole("switch"), null);
+	assert.equal(page.screen.queryByRole("button", { name: "Find Pis" }), null);
+});
+
+it("D1 D3 D4 D5: search starts on request and selecting a result only fills the address field", async () => {
+	const page = await componentPage({ as: "admin" });
+	const outgoing = await page.make(OutgoingKind);
+	const render = () => page.render(<ThingPart part="Settings" workspace={page.team} thing={outgoing} />);
+	render();
+	const find = await page.screen.findByRole("button", { name: "Find Pis" });
+	assert.ok(!page.calls.log.some(({ method }) => method === "searchPeers"));
+	await page.user.click(find);
+	await page.screen.findByText("Failing source: search failed");
+	await page.screen.findByText(/No greeting. Unverified./);
+	await page.user.click(await page.screen.findByRole("button", { name: "Scripted Pi" }));
+	const field = page.screen.getByRole<HTMLInputElement>("textbox", { name: "Additional receiver address" });
+	assert.equal(field.value, "http://127.0.0.1:1");
+	assert.ok(page.screen.getByText("No code entered yet"));
+	assert.equal(page.screen.queryByRole("button", { name: "Form link" }), null);
+	assert.deepEqual(
+		page.calls.log.filter(({ contract }) => contract === OutgoingKind.contract.name).map(({ method }) => method),
+		["searchPeers"],
+	);
+	page.render(null);
+	render();
+	assert.equal(
+		(await page.screen.findByRole<HTMLInputElement>("textbox", { name: "Additional receiver address" })).value,
+		"",
+	);
 });

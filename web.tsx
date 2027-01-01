@@ -4,6 +4,8 @@ import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
 import { LinkIcon, thingPage } from "@earendil-works/pi-roam/v1/web";
 import { entryRenderer } from "@earendil-works/pi-roam/v1/web/transcript";
 import { IncomingKind, LinkInventoryKind, OutgoingKind, PeerReport } from "./contract.ts";
+import { AnnouncingKind } from "./discovery/announcing-kind.ts";
+import { ANNOUNCING_READ, AnnouncingSettings } from "./discovery/settings.tsx";
 import { messages } from "./messages.ts";
 import { INCOMING_READ, IncomingMake, IncomingSettings } from "./page/incoming.tsx";
 import { INVENTORY_READ, LinkInventory } from "./page/inventory.tsx";
@@ -30,6 +32,13 @@ export default defineFacet((_host, self) => {
 		configuration: true,
 		settings: { component: OutgoingSettings, read: OUTGOING_READ },
 		views: [{ ...view, component: OutgoingTasks }],
+	});
+	thingPage(self, AnnouncingKind, {
+		title: messages.message("peerDiscovery"),
+		icon: LinkIcon,
+		configuration: true,
+		views: [],
+		settings: { component: AnnouncingSettings, read: ANNOUNCING_READ },
 	});
 	thingPage(self, LinkInventoryKind, {
 		title: messages.message("kindLinkInventory"),

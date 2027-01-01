@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { it, type TestContext } from "node:test";
 import {
+	awaitWithContext,
 	type Ctx,
 	BACKGROUND_CONTEXT as context,
 	PI_WORKSPACE,
@@ -27,6 +28,7 @@ import { DEFAULT_LIMITS } from "../core/limits.ts";
 import { answerRedemption, beginRedemption, makePairingKey, readRedemption } from "../core/pairing.ts";
 import { openRequest, readEnvelope, sealAnswer } from "../core/seal.ts";
 import { readRequest } from "../core/wire.ts";
+import { makeOffer } from "../receiver/offer.ts";
 import { pluginCopy } from "./plugin-copy.ts";
 
 async function caller(t: TestContext) {
@@ -460,4 +462,50 @@ it("R2: an outgoing link carries the restored-records reason when it closes", as
 	assert.equal(closed.why, "gone-back");
 	assert.equal(closed.confirmed, true);
 	assert.deepEqual(peer.closeReasons, ["gone_back"]);
+});
+
+it("D1 D4: formation needs a code and tries the accepted address after the code's own addresses", async (t) => {
+	const { server } = await caller(t);
+	const thing = await makeLink(server, PI_WORKSPACE);
+	const seen: string[] = [];
+	const complete = Promise.withResolvers<void>();
+	const origins = await Promise.all(
+		["code", "additional"].map(async (label) => {
+			const peer = createServer((req, res) => {
+				assert.equal(req.method, "POST");
+				seen.push(label);
+				res.writeHead(404).end();
+				if (seen.length === 2) complete.resolve();
+			});
+			await new Promise<void>((resolve) => peer.listen(0, "127.0.0.1", resolve));
+			t.after(() => {
+				peer.closeAllConnections();
+				return new Promise<void>((resolve) => peer.close(() => resolve()));
+			});
+			const socket = peer.address();
+			assert.ok(socket && typeof socket === "object");
+			return `http://127.0.0.1:${socket.port}`;
+		}),
+	);
+	const [codeOrigin, address] = origins;
+	assert.ok(codeOrigin && address);
+	const { code, offer, privateKey } = makeOffer({
+		receiver: "Test Pi",
+		origins: [codeOrigin],
+		limits: DEFAULT_LIMITS,
+		lifeDays: 30,
+		now: Date.now(),
+	});
+	offer.secret.fill(0);
+	privateKey.fill(0);
+	await asOwner(server, async (ctx) => {
+		const link = await ctx.get(OutgoingKind.contract, { thing, workspace: PI_WORKSPACE });
+		assert.ok(link.redeem && link.readCode);
+		await assert.rejects(link.redeem({ code: "pirp1.bad", address }, ctx), { code: "invalid" });
+		assert.deepEqual((await link.readCode({ code }, ctx)).addresses, [codeOrigin]);
+		assert.deepEqual(seen, []);
+		await link.redeem({ code, address }, ctx);
+		await awaitWithContext(complete.promise, within("both redemption addresses", ctx));
+	});
+	assert.deepEqual(seen.slice(0, 2), ["code", "additional"]);
 });

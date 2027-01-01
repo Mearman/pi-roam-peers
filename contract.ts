@@ -40,6 +40,7 @@ import {
 	TimeSchema,
 	VersionsSchema,
 } from "./core/limits.ts";
+import { SearchResults } from "./discovery/contract.ts";
 import { messages } from "./messages.ts";
 import { peersPlugin } from "./plugin.ts";
 
@@ -320,7 +321,9 @@ export const OutgoingKind = peersPlugin.thing("outgoing", {
 		/** The terms a code states, with nothing sent (F7). */
 		readCode: method(obj({ code: Code }), OfferPreview),
 		/** Redeems a code's offer. */
-		redeem: method(obj({ code: Code })),
+		redeem: method(obj({ code: Code, address: opt(Address), replaceLast: opt(bool()) })),
+		/** Looks for unverified address suggestions while the person has the search open. */
+		searchPeers: method(obj({}), SearchResults),
 		setAddresses: method(obj({ addresses: Addresses })),
 		/** Lets the agents of its place use the link, or stops them all (L9). */
 		setAgentsMayUse: method(obj({ allowed: bool() })),
@@ -355,7 +358,17 @@ export const OutgoingKind = peersPlugin.thing("outgoing", {
 		manage: {
 			label: messages.message("tickOutgoingManage"),
 			for: "people",
-			gives: ["read", "readCode", "redeem", "setAddresses", "setAgentsMayUse", "close", "giveUp", "stop"],
+			gives: [
+				"read",
+				"readCode",
+				"redeem",
+				"searchPeers",
+				"setAddresses",
+				"setAgentsMayUse",
+				"close",
+				"giveUp",
+				"stop",
+			],
 			atLeast: admin,
 		},
 	},
