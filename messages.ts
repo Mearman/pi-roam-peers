@@ -8,6 +8,7 @@ import type {
 	OutgoingFailure,
 	OutgoingLink,
 	OutgoingTaskState,
+	ReachFailure,
 } from "./contract.ts";
 import { peersPlugin } from "./plugin.ts";
 
@@ -53,9 +54,11 @@ export const messages = peersPlugin.messages({
 		outgoingEndRestored: "This server was restored from a backup",
 		outgoingEndGoneBack: "The other server went back to older records",
 		outgoingGivenUp: "The other server never confirmed the closing: tasks may still run there",
-		outgoingFailureUnanswered: "The other server did not answer in time",
+		outgoingFailureUnanswered: "No answer came in time. The code may have been used, withdrawn or too old.",
 		reachable: "The other server can be reached",
-		unreachable: "The other server cannot be reached now",
+		unreachable: "No connection to the other server",
+		notThisServer: "The answer could not be verified as coming from the other server",
+		otherVersion: (versions: string) => `Unverified hint: the address advertised protocol versions ${versions}`,
 
 		taskWaiting: "Waiting to be confirmed",
 		taskAccepted: "Accepted",
@@ -139,3 +142,11 @@ export const OUTGOING_TASK_KEYS = {
 	refused: "taskRefused",
 	lost: "taskLost",
 } as const satisfies Record<OutgoingTaskState, Key>;
+
+/** Words for the last attempt to reach a receiver. */
+export const REACHABILITY_KEYS = {
+	reachable: "reachable",
+	"no-connection": "unreachable",
+	"not-this-server": "notThisServer",
+	"other-version": "otherVersion",
+} as const satisfies Record<ReachFailure["reason"] | "reachable", Key>;

@@ -31,6 +31,7 @@ import {
 	NameSchema,
 	TextSchema,
 	TimeSchema,
+	VersionsSchema,
 } from "./core/limits.ts";
 import { messages } from "./messages.ts";
 import { peersPlugin } from "./plugin.ts";
@@ -104,6 +105,17 @@ export type OutgoingEnd = Static<typeof OutgoingEnd>;
 /** Why forming a link to another server failed. */
 export const OutgoingFailure = oneOf("unanswered");
 
+/** The last result of reaching a receiver. An unsealed version list is only a hint. */
+export const ReachFailure = union([
+	obj({ reason: lit("no-connection") }),
+	obj({ reason: lit("not-this-server") }),
+	obj({ reason: lit("other-version"), versions: VersionsSchema }),
+]);
+
+export type ReachFailure = Static<typeof ReachFailure>;
+
+const Reachability = union([obj({ reason: lit("reachable") }), ReachFailure]);
+
 /** Why forming a link to another server failed (see `OutgoingFailure`). */
 export type OutgoingFailure = Static<typeof OutgoingFailure>;
 
@@ -116,7 +128,7 @@ const ending = { why: OutgoingEnd, ...receiver, expiresAt: opt(Time), lastAnswer
 /** What of a formed link changes with the receiver's answers. */
 const answered = { ...receiver, expiresAt: Time, lastAnswerAt: Time } as const;
 
-/** A link to another server, as its Settings shows it. `reachable` says whether the receiver can be reached now. */
+/** A link to another server, as its Settings shows it. */
 export const OutgoingLink = union([
 	obj({ state: lit("new") }),
 	obj({
@@ -125,19 +137,19 @@ export const OutgoingLink = union([
 		lifeDays: LifeDays,
 		expiresAt: opt(Time),
 		lastAnswerAt: opt(Time),
-		reachable: bool(),
+		reachability: Reachability,
 	}),
-	obj({ state: lit("in-use"), ...answered, reachable: bool() }),
-	obj({ state: lit("expired"), ...answered, reachable: bool() }),
+	obj({ state: lit("in-use"), ...answered, reachability: Reachability }),
+	obj({ state: lit("expired"), ...answered, reachability: Reachability }),
 	obj({ state: lit("revoked"), ...answered }),
-	obj({ state: lit("closing"), ...ending, reachable: bool() }),
+	obj({ state: lit("closing"), ...ending, reachability: Reachability }),
 	obj({
 		state: lit("closed"),
 		...ending,
 		/** Whether the receiver confirmed the closing: if not, tasks may still run there (L8). */
 		confirmed: bool(),
 	}),
-	obj({ state: lit("failed"), reason: OutgoingFailure, ...receiver }),
+	obj({ state: lit("failed"), reason: OutgoingFailure, reachability: ReachFailure, ...receiver }),
 ]);
 
 /** A link to another server (see `OutgoingLink`). */

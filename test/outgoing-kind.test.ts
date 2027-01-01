@@ -98,20 +98,26 @@ describe("who is given what of a link to another server", () => {
 		});
 	});
 
-	it("answers every change with not built yet", async () => {
+	it("answers task operations with not built yet", async () => {
 		await k.holding(await personAs(k, place, "admin"), place, thing, async (ref, ctx) => {
 			const calls = [
-				() => ref.readCode!({ code: "pirp1.x" }, ctx),
-				() => ref.redeem!({ code: "pirp1.x" }, ctx),
-				() => ref.setAddresses!({ addresses: ["https://example.com"] }, ctx),
-				() => ref.setAgentsMayUse!({ allowed: false }, ctx),
-				() => ref.close!(ctx),
-				() => ref.giveUp!(ctx),
 				() => ref.start!({ task: ID, text: "Run the tests" }, ctx),
 				() => ref.send!({ task: ID, input: ID, text: "And again" }, ctx),
 				() => ref.stop!({ task: ID }, ctx),
 			];
 			for (const call of calls) await assert.rejects(call, { code: "invalid", message: NOT_BUILT });
+		});
+	});
+
+	it("F7 and L9: invalid codes are refused and the agents' switch is stored independently", async () => {
+		const admin = await personAs(k, place, "admin");
+		await k.holding(admin, place, thing, async (ref, ctx) => {
+			await assert.rejects(ref.readCode!({ code: "pirp1.x" }, ctx), { code: "invalid" });
+			await ref.setAgentsMayUse!({ allowed: false }, ctx);
+		});
+		await k.reload();
+		await k.holding(admin, place, thing, async (ref, ctx) => {
+			await until(ref.agentsMayUse!, (allowed) => allowed === false, within("the persisted switch", ctx));
 		});
 	});
 
