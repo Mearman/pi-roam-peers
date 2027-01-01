@@ -41,7 +41,9 @@ for (const viewport of [
 		await page.screen.findByText("Elsewhere");
 		assert.ok(page.screen.queryByRole("textbox", { name: "Offer code" }) === null);
 		page.render(settings);
-		await page.user.click(await page.screen.findByRole("button", { name: "Withdraw offer" }));
+		const withdraw = await page.screen.findByRole("button", { name: "Withdraw offer" });
+		assert.ok(page.screen.queryByRole("textbox", { name: "Offer code" }) === null);
+		await page.user.click(withdraw);
 		await page.screen.findByText("No offer made yet");
 		assert.ok(page.screen.queryByRole("textbox", { name: "Offer code" }) === null);
 	});
@@ -77,8 +79,8 @@ it("F7 L4 L6 L7 V2: form, edit, revoke and remove a link", async () => {
 	);
 	await page.user.click(page.screen.getByRole("button", { name: /^Revoke$/ }));
 	await page.screen.findByText("Revoked here");
-	await page.user.click(page.screen.getByRole("button", { name: "Remove from the list" }));
-	await page.user.click(page.screen.getByRole("button", { name: "Remove ended link" }));
+	await page.user.click(await page.screen.findByRole("button", { name: "Remove from the list" }));
+	await page.user.click(await page.screen.findByRole("button", { name: "Remove ended link" }));
 	await page.loaded();
 	assert.equal(page.screen.queryByText("Revoked here"), null);
 });
