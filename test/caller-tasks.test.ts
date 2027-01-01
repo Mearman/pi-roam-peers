@@ -993,7 +993,7 @@ it("T6 and T9: after a stop and a crash, a start that never went on the wire sta
 	await resumed.close();
 });
 
-it("T15: a server killed after sending queries the session and delivers each outcome once", async (t) => {
+it("T15: outcomes from one page arrive in report order once, across a crash after sending", async (t) => {
 	const peer = await scriptedReceiver(t);
 	const copy = await pluginCopy();
 	const main = join(copy.path, "server.ts");
@@ -1018,9 +1018,20 @@ it("T15: a server killed after sending queries the session and delivers each out
 	});
 	const target = await seed(server, peer);
 	const session = await makeDeliverySession(server, target.workspace);
-	const task = randomUUID();
+	// The follow-up sorts before the first input by notice id, but its report comes afterwards.
+	const task = "ffffffff-ffff-4fff-bfff-ffffffffffff";
+	const input = "00000000-0000-4000-8000-000000000000";
 	await startForSession(server, target.thing, session, task);
 	await peer.take("start");
+	await server.host.root(
+		async (ctx) => {
+			const { send } = await ctx.get(OutgoingKind.contract, { workspace: session, thing: target.thing });
+			assert.ok(send);
+			await send({ task, input, text: "Follow up" }, ctx);
+		},
+		context,
+		{ principal: { kind: "worker", session } },
+	);
 	await peer.take("reports");
 	await server.stop(context);
 	const dataDir = server.dataDir;
@@ -1036,18 +1047,21 @@ it("T15: a server killed after sending queries the session and delivers each out
 		child?.once("exit", (_code, signal) => resolve(signal)),
 	);
 	(await peer.take("start")).answer({ ok: true, recorded: true });
+	(await peer.take("input")).answer({ ok: true, recorded: true });
 	const first = report<"ended">(task, 1, { kind: "ended", input: task, answer: "Answer from the peer", cut: false });
-	const second = report<"stopped">(task, 2, {
+	const second = report<"ended">(task, 2, { kind: "ended", input, answer: "Follow-up answer", cut: false });
+	const stop = report<"stopped">(task, 3, {
 		kind: "stopped",
 		by: "receiver",
 		cutShort: [],
 		dropped: [],
 		handedOn: 0,
 	});
-	(await peer.take("reports")).answer({ ok: true, reports: [first, second] });
+	(await peer.take("reports")).answer({ ok: true, reports: [first, second, stop] });
 	assert.equal(await exited, "SIGKILL");
 	server = await testServer({ plugins, dataDir }, context);
 	await waitForNotice(server, target.thing, `input:${task}:${task}`, "sent");
+	await waitForNotice(server, target.thing, `input:${task}:${input}`, "sent");
 	await waitForNotice(server, target.thing, `task:${task}`, "sent");
 
 	const conversation = await taskSessions(server.host, () => 0, context).conversation(session);
@@ -1061,7 +1075,7 @@ it("T15: a server killed after sending queries the session and delivers each out
 					return [];
 				return [drawnInput({ kind: PeerReport.kind, data: "data" in item ? item.data : undefined })];
 			});
-			return reports.length >= 2 ? reports : undefined;
+			return reports.length >= 3 ? reports : undefined;
 		}, context),
 	);
 	assert.deepEqual(entries, [
@@ -1076,6 +1090,15 @@ it("T15: a server killed after sending queries the session and delivers each out
 		},
 		{
 			author: { kind: "plugin", plugin: "mearman.peers", name: "Peer" },
+			data: {
+				from: "Peer",
+				task: `Delivery task (${task})`,
+				text: "Follow-up answer",
+				status: "Input answered.",
+			},
+		},
+		{
+			author: { kind: "plugin", plugin: "mearman.peers", name: "Peer" },
 			data: { from: "Peer", task: `Delivery task (${task})`, status: "Task stopped by the receiver." },
 		},
 	]);
@@ -1085,7 +1108,7 @@ async function makeDeliverySession(server: TestServer, place: WorkspaceId) {
 	const by = await owner(server, context);
 	const provider = await testModelProvider(
 		server,
-		{ workspace: place, by, script: ["I read it.", "I read the next one."] },
+		{ workspace: place, by, script: ["I read it.", "I read the next one.", "I read the last one."] },
 		context,
 	);
 	return server.host.root(async (ctx) => {
