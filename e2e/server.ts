@@ -41,6 +41,8 @@ export type PiServer = {
 	pid(): Promise<number>;
 	/** The plugins the server has, as its command lists them. */
 	plugins(): Promise<readonly ListedPlugin[]>;
+	/** Advertises a loopback proxy through Pi's public-address registry. */
+	advertiseProxy(origin: string): Promise<void>;
 	/** Ends the server process with SIGKILL; resolves once the supervisor's new one answers on the port. */
 	kill9(): Promise<void>;
 	/** Stops the server and starts it again on the same directory and port. */
@@ -180,6 +182,25 @@ export async function startServer({ name, model }: { name: string; model: Server
 			pid,
 			stop,
 			plugins: async () => listedPlugins(await pi("plugin", "list", "--json")),
+			advertiseProxy: async (origin) => {
+				const fixture = join(root, "proxy-address");
+				await mkdir(fixture);
+				await writeFile(
+					join(fixture, "plugin.json"),
+					JSON.stringify({ name: "mearman.peers-test-address", title: "Test proxy address" }),
+				);
+				await writeFile(
+					join(fixture, "server.ts"),
+					`import { defineFacet } from "@earendil-works/pi-roam/v1";
+import { PublicAddresses } from "@earendil-works/pi-roam/v1/server";
+
+export default defineFacet((_host, self) => {
+	self.contribute(PublicAddresses, { kind: "host", origin: ${JSON.stringify(origin)} });
+});
+`,
+				);
+				await pi("plugin", "install", fixture, "--yes");
+			},
 			restart: async () => {
 				try {
 					await pi("restart", "--port", String(port));

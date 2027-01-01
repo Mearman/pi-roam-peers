@@ -6,6 +6,8 @@ import { buffer } from "node:stream/consumers";
 import { pipeline } from "node:stream/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 
+type Forwarded = { method: string; path: string; status?: number; dropped?: true };
+
 export type Proxy = {
 	/** Where to send what is meant for the target. */
 	readonly origin: string;
@@ -16,8 +18,10 @@ export type Proxy = {
 	mend(): void;
 	/** Holds every request from now on for `ms` before passing it on; 0 ends it. */
 	delay(ms: number): void;
+	/** Holds requests before forwarding; returns a function that releases them. */
+	hold(): () => void;
 	/** The requests passed on to the target, oldest first. */
-	seen(): readonly { readonly method: string; readonly path: string }[];
+	seen(): readonly Readonly<Forwarded>[];
 	close(): Promise<void>;
 };
 
@@ -25,18 +29,21 @@ export type Proxy = {
 export async function proxy(target: string): Promise<Proxy> {
 	const to = new URL(target);
 	const sockets = new Set<Socket>();
-	const passed: { method: string; path: string }[] = [];
+	const passed: Forwarded[] = [];
 	let dropping = 0;
 	let isCut = false;
 	let delayMs = 0;
+	let held: Promise<void> | undefined;
 
 	const forward = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
 		const body = await buffer(request);
+		if (held !== undefined) await held;
 		if (delayMs > 0) await sleep(delayMs);
 		// A connection cut while the request waited takes the request with it.
 		if (request.socket.destroyed) return;
 		const { method = "GET", url = "/" } = request;
-		passed.push({ method, path: url });
+		const entry: Forwarded = { method, path: url };
+		passed.push(entry);
 		const drop = dropping > 0;
 		if (drop) dropping -= 1;
 		const answer = await new Promise<IncomingMessage>((resolve, reject) => {
@@ -54,9 +61,11 @@ export async function proxy(target: string): Promise<Proxy> {
 				.once("error", reject)
 				.end(body);
 		});
+		entry.status = answer.statusCode ?? 502;
 		if (drop) {
 			// Read whole first, so the target has done all it does before the answer is lost.
 			for await (const _ of answer);
+			entry.dropped = true;
 			request.socket.destroy();
 			return;
 		}
@@ -98,7 +107,15 @@ export async function proxy(target: string): Promise<Proxy> {
 		delay(ms) {
 			delayMs = ms;
 		},
-		seen: () => [...passed],
+		hold() {
+			const gate = Promise.withResolvers<void>();
+			held = gate.promise;
+			return () => {
+				held = undefined;
+				gate.resolve();
+			};
+		},
+		seen: () => passed.map((entry) => ({ ...entry })),
 		close: () =>
 			new Promise<void>((resolve) => {
 				server.close(() => resolve());

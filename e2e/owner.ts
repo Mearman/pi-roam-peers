@@ -14,9 +14,10 @@ import type { PiServer } from "./server.ts";
 // One redemption per server: the link works once, and the token it gives lasts.
 const tokens = new WeakMap<PiServer, Promise<string>>();
 
-async function redeem(link: string): Promise<string> {
+async function redeem(server: PiServer, link: string): Promise<string> {
 	const url = new URL(link);
-	const response = await fetch(`${url.origin}${url.pathname}`, {
+	// Owner administration stays available even when the advertised proxy is cut.
+	const response = await fetch(new URL(url.pathname, server.origin), {
 		method: "POST",
 		headers: { "content-type": "application/json" },
 		body: JSON.stringify({ token: url.hash.slice(1) }),
@@ -33,7 +34,7 @@ export async function asOwner<T>(server: PiServer, fn: (ctx: Ctx<PiRoamPrincipal
 	let token = tokens.get(server);
 	if (token === undefined) {
 		// The link is asked for only now: a server forgets it when it restarts.
-		token = server.ownerLink().then(redeem);
+		token = server.ownerLink().then((link) => redeem(server, link));
 		tokens.set(server, token);
 	}
 	const socket = new WebSocket(`ws://127.0.0.1:${server.port}/chord`, [
