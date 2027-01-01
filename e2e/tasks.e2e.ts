@@ -15,8 +15,8 @@ describe("agents hand work over between two Pi Roam servers", () => {
 	});
 	after(async () => cleanup?.());
 
-	it("T1, T4, T14: one session answers a start and then a queued follow-up", async () => {
-		const pair = await taskPair(servers, "Follow-up");
+	it("T1, T4, T14: one session answers a start and then a queued follow-up", async (t) => {
+		const pair = await taskPair(t, servers, "Follow-up");
 		const { task, state } = await pair.start("initial HOLD:initial");
 		assert.equal(state, "waiting");
 		await pair.running("HOLD:initial");
@@ -49,8 +49,8 @@ describe("agents hand work over between two Pi Roam servers", () => {
 		);
 	});
 
-	it("T20: the caller's stop stays unconfirmed until the receiver comes to rest", async () => {
-		const pair = await taskPair(servers, "Caller stop");
+	it("T20: the caller's stop stays unconfirmed until the receiver comes to rest", async (t) => {
+		const pair = await taskPair(t, servers, "Caller stop");
 		const { task } = await pair.start("stop me HOLD:callerStop");
 		await pair.running("HOLD:callerStop");
 		await pair.callerTask(task, "running");
@@ -73,8 +73,8 @@ describe("agents hand work over between two Pi Roam servers", () => {
 		await pair.counts([{ task, inputs: 1, reports: [CUT_SHORT, CALLER_STOP] }]);
 	});
 
-	it("T20, T21: a person stops the receiver's session and the asking agent hears", async () => {
-		const pair = await taskPair(servers, "Person stops");
+	it("T20, T21: a person stops the receiver's session and the asking agent hears", async (t) => {
+		const pair = await taskPair(t, servers, "Person stops");
 		const { task } = await pair.start("stop me here HOLD:personStop");
 		await pair.running("HOLD:personStop");
 		const [remote] = await pair.receiverSessions();
@@ -86,8 +86,8 @@ describe("agents hand work over between two Pi Roam servers", () => {
 		await pair.counts([{ task, inputs: 1, reports: [CUT_SHORT, RECEIVER_STOP], session: remote.session }]);
 	});
 
-	it("T1, T3: a fourth task waits for a slot", async () => {
-		const pair = await taskPair(servers, "Three slots");
+	it("T1, T3: a fourth task waits for a slot", async (t) => {
+		const pair = await taskPair(t, servers, "Three slots");
 		const first = [];
 		const markers = ["slotOne", "slotTwo", "slotThree", "slotFour"];
 		for (const marker of markers.slice(0, 3)) {
