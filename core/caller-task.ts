@@ -77,6 +77,16 @@ export type Notice = { id: string; asker: string; task: string } & (
 	| { kind: "task"; end: TaskEnd }
 );
 
+/** The durable notice id for an input outcome. */
+export function inputNoticeId(task: string, input: string): string {
+	return `input:${task}:${input}`;
+}
+
+/** The durable notice id for a task's terminal outcome. */
+export function taskNoticeId(task: string): string {
+	return `task:${task}`;
+}
+
 type Change = { task: CallerTask; tell: readonly Notice[]; linkEnd?: LinkEnd };
 
 /** Make the record for a new start. The caller upserts by `request.task` and uses the existing record on a repeated ask (T6, T10). Invalid wire content throws before recording (Q7). */
@@ -119,7 +129,7 @@ function settleInput(task: CallerTask, input: CallerInput, outcome: InputOutcome
 	if (input.phase === "ended") return input;
 	tell.push({
 		kind: "input",
-		id: `input:${task.id}:${input.id}`,
+		id: inputNoticeId(task.id, input.id),
 		task: task.id,
 		input: input.id,
 		asker: input.asker,
@@ -131,7 +141,7 @@ function settleInput(task: CallerTask, input: CallerInput, outcome: InputOutcome
 function finish(task: CallerTask, end: TaskEnd, outcomeFor: (input: CallerInput) => InputOutcome): Change {
 	const tell: Notice[] = [];
 	const inputs = mapInputs(task.inputs, (input) => settleInput(task, input, outcomeFor(input), tell));
-	tell.push({ kind: "task", id: `task:${task.id}`, task: task.id, asker: task.asker, end });
+	tell.push({ kind: "task", id: taskNoticeId(task.id), task: task.id, asker: task.asker, end });
 	return { task: { ...task, ...end, inputs }, tell };
 }
 

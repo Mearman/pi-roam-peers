@@ -148,6 +148,7 @@ export const messages = peersPlugin.messages({
 		handedOnPending: (count: number) => `${count} tasks handed on are awaiting confirmation as ended. Last reported`,
 		handedOnLeft: (count: number) => `${count} tasks handed on could not be confirmed as ended. Last reported`,
 		lastTaskAnswer: "Last answer",
+		possiblyUndelivered: "Report possibly not delivered",
 		noTaskReply: "No reply",
 		taskReplyCut: "Answer truncated by the receiver",
 		inputCutShort: "Cut short, may have run",
