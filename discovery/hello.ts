@@ -37,10 +37,11 @@ export function serveHello(host: FacetHost<PiRoamPrincipal>): void {
 		return {
 			announcement: setting,
 			setAnnouncement: async ({ enabled, name }, ctx) => {
-				if (enabled && name === undefined) throw invalid("args", "Choose a name to announce.");
+				const chosen = name?.trim();
+				if (enabled && !chosen) throw invalid("args", "Choose a name to announce.");
 				await setting.change((draft) => {
 					draft.enabled = enabled;
-					if (name !== undefined) draft.name = name;
+					if (chosen) draft.name = chosen;
 				}, ctx);
 				return null;
 			},
@@ -67,7 +68,7 @@ export function serveHello(host: FacetHost<PiRoamPrincipal>): void {
 			routes: {
 				[`GET ${HELLO_PATH}`]: {
 					crossSite: true,
-					handler: () => {
+					handler: async () => {
 						const { enabled, name } = setting.announcement.value;
 						if (!enabled) return { kind: "error", status: 404 };
 						return {

@@ -81,15 +81,20 @@ export async function searchPeers(sources: readonly Source[], visit?: AbortSigna
 					const address = originOf(candidate.address);
 					if (address === undefined || seen.has(address)) continue;
 					seen.add(address);
-					const name = await greet(address, signal);
-					candidates.push({
+					const found = {
 						source: nameOfSource,
 						title,
 						address,
-						name: name ?? text(candidate.name),
-						greeted: name !== undefined,
-					});
+						name: text(candidate.name),
+						greeted: false,
+					};
+					candidates.push(found);
+					const name = await greet(address, signal);
 					signal.throwIfAborted();
+					if (name !== undefined) {
+						found.name = name;
+						found.greeted = true;
+					}
 				}
 			};
 			try {

@@ -3,10 +3,13 @@
 import { DEFAULT_LIFE_DAYS, DEFAULT_LIMITS } from "../contract.ts";
 import { makeOffer } from "../receiver/offer.ts";
 
-export async function offlineOffer(pastDeadline: boolean): Promise<string> {
+export async function offlineOffer(
+	pastDeadline: boolean,
+	origins: readonly string[] = ["http://127.0.0.1:1"],
+): Promise<string> {
 	const { code, offer, privateKey } = makeOffer({
 		receiver: "Offline test Pi",
-		origins: ["http://127.0.0.1:1"],
+		origins,
 		limits: DEFAULT_LIMITS,
 		lifeDays: DEFAULT_LIFE_DAYS,
 		now: pastDeadline ? 0 : Date.now(),

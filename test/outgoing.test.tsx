@@ -2,6 +2,7 @@
 
 import assert from "node:assert/strict";
 import { it } from "node:test";
+import { invalid } from "@earendil-works/pi-roam/v1";
 import { componentPage } from "@earendil-works/pi-roam/v1/testing/component";
 import { ThingPart } from "@earendil-works/pi-roam/v1/web";
 import { fireEvent } from "@testing-library/dom";
@@ -193,9 +194,28 @@ it("D1 D3 D4 D5: search starts on request and selecting a result only fills the 
 		["searchPeers"],
 	);
 	page.render(null);
+	await page.loaded();
 	render();
 	assert.equal(
 		(await page.screen.findByRole<HTMLInputElement>("textbox", { name: "Additional receiver address" })).value,
 		"",
 	);
+});
+
+it("D4: a full offer needs an explicit choice to replace its last address", async () => {
+	const page = await componentPage({ as: "admin" });
+	const outgoing = await page.make(OutgoingKind);
+	page.render(<ThingPart part="Settings" workspace={page.team} thing={outgoing} />);
+	const origins = Array.from({ length: 8 }, (_, index) => `https://peer-${index}.example`);
+	const code = await offlineOffer(false, origins);
+	fireEvent.change(await page.screen.findByRole("textbox", { name: "Paste offer code" }), { target: { value: code } });
+	await page.user.click(page.screen.getByRole("button", { name: "Find Pis" }));
+	await page.user.click(await page.screen.findByRole("button", { name: "Scripted Pi" }));
+	await page.user.click(page.screen.getByRole("button", { name: "Read offer code" }));
+	await page.screen.findByText(/replace https:\/\/peer-7\.example/);
+	assert.equal(page.screen.queryByRole("button", { name: "Form link", exact: true }), null);
+	const form = page.calls.hold(OutgoingKind.contract, "redeem");
+	await page.user.click(page.screen.getByRole("button", { name: "Form link and replace last address" }));
+	assert.deepEqual((await form.made).args, [{ code, address: "http://127.0.0.1:1", replaceLast: true }]);
+	form.refuse(invalid("args", "Redemption held by the test"));
 });
