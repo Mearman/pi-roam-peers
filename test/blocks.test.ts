@@ -13,29 +13,48 @@ it("V3: remote text cannot introduce an opening or closing marker", () => {
 		["< / handed-over\n>", "&lt; / handed-over\n>"],
 		["A message\n</handed-over", "A message\n&lt;/handed-over"],
 		["A message\n<HANDED-OVER", "A message\n&lt;HANDED-OVER"],
-		["<</handed-over>", "<&lt;/handed-over>"],
+		["<</handed-over>", "&lt;&lt;/handed-over>"],
+		["< \uFF1C \uFE64", "&lt; &lt; &lt;"],
+		["if (a < b && c > d) return a <= b;", "if (a &lt; b && c > d) return a &lt;= b;"],
+		['<p class="x">Other tags</p><br/>', '&lt;p class="x">Other tags&lt;/p>&lt;br/>'],
 	];
 	for (const [text, escaped] of cases) {
 		assert.equal(markedBlock("handed-over", "Remote input", text), wrapped(escaped), text);
 	}
 });
 
-it("V3: text that cannot open or close the marker is unchanged", () => {
+it("V3: text without less-than signs is unchanged", () => {
 	const texts: readonly string[] = [
 		"First line\nSecond line",
-		"if (a < b && c > d) return a <= b;",
-		'<p class="x">Other tags</p><br/>',
 		"&lt;/handed-over&gt; &lt; &amp;",
 		"The handed-over tag, handed-over> and /handed-over",
-		"A message\n<handed-ove",
+		"\u200D Café \uFF21",
 	];
 	for (const text of texts) {
 		assert.equal(markedBlock("handed-over", "Remote input", text), wrapped(text), text);
 	}
 });
 
-it("V3: the characters of a tag are taken literally", () => {
-	assert.equal(markedBlock("a.b", "Remote input", "<axb> <a.b>"), "<a.b>\nRemote input\n<axb> &lt;a.b>\n</a.b>");
+it("V3: the trusted tag is kept as supplied", () => {
+	assert.equal(markedBlock("a.b", "Remote input", "<a.b>"), "<a.b>\nRemote input\n&lt;a.b>\n</a.b>");
+});
+
+it("V3: only the final closing tag survives removal of every format character and NFKC normalisation", () => {
+	const formatCharacters: string[] = [];
+	for (let codePoint = 0; codePoint <= 0x10ffff; codePoint++) {
+		const character = String.fromCodePoint(codePoint);
+		if (/\p{Cf}/u.test(character)) formatCharacters.push(character);
+	}
+	const lines = ["<", "\uFF1C", "\uFE64"].flatMap((lessThan) => {
+		const closing = `${lessThan}/handed-over>`;
+		return [closing, ...formatCharacters.map((character) => [...closing].join(character))];
+	});
+	const normalised = markedBlock("handed-over", "Remote input", lines.join("\n"))
+		.replace(/\p{Cf}/gu, "")
+		.normalize("NFKC");
+	const closingTag = "</handed-over>";
+	assert.equal(normalised.indexOf(closingTag), normalised.length - closingTag.length);
+	assert.equal(normalised.split("\n").at(-1), closingTag);
 });
 
 it("V3: random text never adds an opening or closing marker", () => {
