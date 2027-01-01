@@ -1,7 +1,7 @@
 // Links to other servers on the server facet. Formation and closing are backed by the caller store.
 
 import { constant, type FacetHost, invalid, type PiRoamPrincipal } from "@earendil-works/pi-roam/v1";
-import { thingServer } from "@earendil-works/pi-roam/v1/server";
+import { ServerRuntime, thingServer } from "@earendil-works/pi-roam/v1/server";
 import { OutgoingKind } from "../contract.ts";
 import { NOT_BUILT } from "../messages.ts";
 import { CallerLinks, readCode } from "./redeem.ts";
@@ -23,13 +23,14 @@ export function serveOutgoingKind(host: FacetHost<PiRoamPrincipal>): void {
 		deleted: (thing, ctx) => links.remove(thing, ctx),
 		implement: ({ thing, workspace, self }) => {
 			const store = self.get(OutgoingStore, {});
+			const runtime = self.registry(ServerRuntime);
 			const view = self.liveQuery(store.view.at, { thing }, { first: 1 });
 			return {
 				link: () => self.derive([view], ([{ rows }]) => rows[0]?.link ?? { state: "new" }),
 				tasks: () => constant([]),
 				agentsMayUse: () => self.derive([view], ([{ rows }]) => rows[0]?.agentsMayUse ?? true),
 				readCode: async ({ code }) => readCode(code),
-				redeem: ({ code }, ctx) => links.redeem(thing, workspace, code, ctx),
+				redeem: ({ code }, ctx) => links.redeem(thing, workspace, code, runtime.value.machine.hostname, ctx),
 				setAddresses: ({ addresses }, ctx) => links.setAddresses(thing, addresses, ctx),
 				setAgentsMayUse: ({ allowed }, ctx) => links.setAgentsMayUse(thing, workspace, allowed, ctx),
 				close: (ctx) => links.close(thing, ctx),
