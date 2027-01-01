@@ -54,7 +54,7 @@ for (const viewport of [
 		});
 		await page.user.click(addressField);
 		await page.user.keyboard("{Control>}a{/Control}");
-		await page.user.type(addressField, addressField.value.replace("127.0.0.1", "localhost"));
+		await page.user.type(addressField, `${addressField.value}\nhttp://localhost:12345`);
 		await page.user.click(page.screen.getByRole("button", { name: "Save addresses" }));
 		await page.screen.findByText(/^http:\/\/localhost:/);
 		await page.user.click(page.screen.getByRole("button", { name: "Close link" }));
