@@ -8,9 +8,10 @@ import { OutgoingKind } from "../contract.ts";
 import { NOT_BUILT } from "../messages.ts";
 import { AGENTS, made, peersServer, personAs, ROLES, SESSION } from "./parties.ts";
 
-const READ = ["link", "read", "tasks"];
-const USE = ["link", "read", "send", "start", "stop", "tasks", "use"];
+const READ = ["agentsMayUse", "link", "read", "tasks"];
+const USE = ["agentsMayUse", "link", "read", "send", "start", "stop", "tasks", "use"];
 const MANAGE = [
+	"agentsMayUse",
 	"close",
 	"giveUp",
 	"link",
@@ -20,6 +21,7 @@ const MANAGE = [
 	"redeem",
 	"send",
 	"setAddresses",
+	"setAgentsMayUse",
 	"start",
 	"stop",
 	"tasks",
@@ -88,10 +90,11 @@ describe("who is given what of a link to another server", () => {
 		assert.deepEqual(await k.granted(AGENTS, place, thing), READ);
 	});
 
-	it("shows a new link with no tasks", async () => {
+	it("shows a new link with no tasks, which the agents of its place may use", async () => {
 		await k.holding(await personAs(k, place, "viewer"), place, thing, async (ref, ctx) => {
 			await until(ref.link!, (link) => link?.state === "new", within("the link", ctx));
 			await until(ref.tasks!, (tasks) => tasks?.length === 0, within("the tasks", ctx));
+			await until(ref.agentsMayUse!, (allowed) => allowed === true, within("the agents' switch", ctx));
 		});
 	});
 
@@ -101,6 +104,7 @@ describe("who is given what of a link to another server", () => {
 				() => ref.readCode!({ code: "pirp1.x" }, ctx),
 				() => ref.redeem!({ code: "pirp1.x" }, ctx),
 				() => ref.setAddresses!({ addresses: ["https://example.com"] }, ctx),
+				() => ref.setAgentsMayUse!({ allowed: false }, ctx),
 				() => ref.close!(ctx),
 				() => ref.giveUp!(ctx),
 				() => ref.start!({ task: ID, text: "Run the tests" }, ctx),

@@ -22,6 +22,7 @@ export const messages = peersPlugin.messages({
 		tickOutgoingRead: "See the link and its tasks",
 		tickOutgoingUse: "Start, follow up and stop tasks",
 		tickOutgoingManage: "Manage the link",
+		agentsMayUse: "Agents here may use this link",
 		// A name another server gave itself is never shown as fact (V2).
 		claimedName: (name: string) => `Calls itself “${name}”`,
 		claimedAsker: (name: string) => `Asked by “${name}”, as the other server states it`,
