@@ -10,7 +10,7 @@ import {
 	step,
 } from "../core/caller-task.ts";
 import { DEFAULT_LIMITS, TEXT_MAX_BYTES, WAIT_MAX_MS } from "../core/limits.ts";
-import { type Report, type Request, VERSION } from "../core/wire.ts";
+import { type Report, type Request, sizeOf, VERSION } from "../core/wire.ts";
 
 const TASK = "00000000-0000-0000-0000-000000000001";
 const FIRST = "00000000-0000-0000-0000-000000000002";
@@ -91,7 +91,11 @@ describe("recording and choosing what to send", () => {
 	});
 
 	it("Q7 refuses overlong input before recording it", () => {
-		const text = "\u0000".repeat(TEXT_MAX_BYTES / 6);
+		const limit = "\u0000".repeat(TEXT_MAX_BYTES / 6);
+		assert.equal(sizeOf(limit), TEXT_MAX_BYTES);
+		assert.equal(startTask({ ...start, text: limit }, "starter").inputs[0].request.text, limit);
+		const text = `${limit}a`;
+		assert.equal(sizeOf(text), TEXT_MAX_BYTES + 1);
 		assert.throws(() => startTask({ ...start, text }, "starter"));
 		assert.throws(() =>
 			advance(waiting(), { kind: "input-asked", request: { ...first, text }, asker: "first asker" }),
