@@ -1,0 +1,183 @@
+// The public v1 route: the envelope is only for routing; an open is the admission.
+
+import { type Ctx, contribute, type FacetHost, type PiRoamPrincipal, sleep } from "@earendil-works/pi-roam/v1";
+import { Http, type HttpRequest, type HttpResponse } from "@earendil-works/pi-roam/v1/server";
+import { Secrets, valueUnavailable, withSecret } from "@earendil-works/pi-roam/v1/server/secrets";
+import { randomBytes, toBase64url } from "../core/bytes.ts";
+import { CoreError } from "../core/error.ts";
+import { MESSAGE_MAX_BYTES } from "../core/limits.ts";
+import { openRequest, readEnvelope, sealAnswer } from "../core/seal.ts";
+import {
+	type Answer,
+	type Request,
+	readAnswer,
+	readRequest,
+	type Terms,
+	UNSUPPORTED_VERSION,
+	VERSION,
+	VERSIONS,
+} from "../core/wire.ts";
+import { peersPlugin } from "../plugin.ts";
+import { type IncomingRow, IncomingStore } from "./store.ts";
+
+export const RECEIVER_PATH = peersPlugin.route("v1");
+const stranger: HttpResponse = { kind: "json", status: 404, value: {} };
+const SWEEP_INTERVAL_MS = 1000;
+
+type RequestHandler = (request: Request, link: IncomingRow, terms: Terms, ctx: Ctx) => Promise<Answer>;
+
+const refusals = {
+	expired: "The link has expired",
+	gone_back: "A server went back to older records",
+	revoked: "The link was revoked",
+	unavailable: "This request is unavailable",
+	waiting: "The link is waiting for confirmation",
+};
+
+function refused(code: keyof typeof refusals, terms: Terms): Answer {
+	const text = refusals[code];
+	if (code === "unavailable" || code === "waiting") return { ok: false, code, forNow: true, text, terms };
+	return { ok: false, code, forNow: false, text, terms };
+}
+
+function open(key: Uint8Array, message: unknown): ReturnType<typeof openRequest> | undefined {
+	try {
+		return openRequest(key, message);
+	} catch (error) {
+		if (error instanceof CoreError && error.code === "not-ours") return undefined;
+		throw error;
+	}
+}
+
+/** Registers the public route and returns the registration point for the task operations. */
+export function serveReceiverRoute(host: FacetHost<PiRoamPrincipal>) {
+	const handlers = new Map<Request["op"], RequestHandler>();
+
+	async function receive(http: HttpRequest, ctx: Ctx): Promise<HttpResponse> {
+		let message: Awaited<ReturnType<HttpRequest["json"]>>;
+		try {
+			message = await http.json(MESSAGE_MAX_BYTES);
+		} catch {
+			// Pi's body reader rejects malformed, truncated and oversized bodies before any lookup.
+			return stranger;
+		}
+		const envelope = readEnvelope(message);
+		if (envelope.kind === "malformed") return stranger;
+		if (envelope.kind === "other-version") return { kind: "json", value: UNSUPPORTED_VERSION };
+		const store = await ctx.get(IncomingStore, {});
+		if (envelope.kind === "redemption") {
+			const answer = await store.redeem(
+				{
+					v: VERSION,
+					offer: toBase64url(envelope.offer),
+					salt: toBase64url(envelope.salt),
+					box: toBase64url(envelope.box),
+				},
+				ctx,
+			);
+			return answer === null ? stranger : { kind: "json", value: { ...answer } };
+		}
+		const id = toBase64url(envelope.link);
+		const row = await store.byLink({ id }, ctx);
+		const link = row?.link;
+		if (row === null || link === undefined) {
+			open(randomBytes(32), message);
+			return stranger;
+		}
+		const secrets = await ctx.get(Secrets, {});
+		try {
+			return await withSecret(
+				secrets,
+				{ thing: row.thing, token: link.key },
+				async (key) => {
+					const opened = open(key, message);
+					if (opened === undefined) return stranger;
+					let request: Request;
+					try {
+						request = readRequest(opened.value);
+					} catch (error) {
+						if (!(error instanceof CoreError && error.code === "bad-message")) throw error;
+						const terms = {
+							limits: row.limits,
+							expiresAt: link.expiresAt,
+							revision: link.revision,
+							versions: [...VERSIONS],
+						};
+						const value = sealAnswer(key, envelope.link, opened.salt, {
+							ok: false,
+							forNow: false,
+							code: "invalid",
+							text: "The request is invalid",
+							terms,
+						});
+						return { kind: "json", value: { ...value } };
+					}
+					const checked = await store.check(
+						{
+							thing: row.thing,
+							id,
+							op: request.op,
+							goneBack: request.op === "close" && request.reason === "gone_back",
+						},
+						ctx,
+					);
+					if (checked?.row.link === undefined) return stranger;
+					const { decision, row: current } = checked;
+					const terms = {
+						limits: current.limits,
+						expiresAt: checked.row.link.expiresAt,
+						revision: checked.row.link.revision,
+						versions: [...VERSIONS],
+					};
+					let answer: Answer;
+					switch (decision) {
+						case "confirmed":
+							answer = { ok: true, terms };
+							break;
+						case "closed":
+							answer = { ok: true, closed: true, terms };
+							break;
+						case "dispatch":
+						case "expired": {
+							const handle = handlers.get(request.op);
+							// A task handler checks its recorded outcome before deciding whether expiry applies.
+							answer =
+								handle === undefined
+									? refused(decision === "expired" ? "expired" : "unavailable", terms)
+									: await handle(request, current, terms, ctx);
+							break;
+						}
+						default:
+							answer = refused(decision, terms);
+					}
+					const value = sealAnswer(key, envelope.link, opened.salt, readAnswer(request.op, answer));
+					return { kind: "json", value: { ...value } };
+				},
+				ctx,
+			);
+		} catch (error) {
+			if (!valueUnavailable(error)) throw error;
+			open(randomBytes(32), message);
+			return stranger;
+		}
+	}
+
+	contribute(host, peersPlugin.id("receiver"), (self) => {
+		self.contribute(Http, { routes: { [`POST ${RECEIVER_PATH}`]: { public: true, handler: receive } } });
+		self.onLive(async (ctx) => {
+			const store = await ctx.get(IncomingStore, {});
+			await store.recover(ctx);
+			while (!ctx.abortSignal?.aborted) {
+				await store.sweep(ctx);
+				await sleep(SWEEP_INTERVAL_MS, ctx);
+			}
+		});
+	});
+
+	return {
+		registerRequest(op: Request["op"], handler: RequestHandler): void {
+			if (op === "confirm" || op === "close" || handlers.has(op)) throw new Error("Request already registered");
+			handlers.set(op, handler);
+		},
+	};
+}

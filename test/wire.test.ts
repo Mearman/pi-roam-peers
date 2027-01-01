@@ -35,7 +35,7 @@ const INPUT = "0190b6a2-7c1e-4d3a-9f10-2b7c5e8a1d45";
 const REPORT = "0190b6a2-7c1e-4d3a-9f10-2b7c5e8a1d46";
 
 const REQUESTS: ReadonlyArray<Request> = [
-	{ op: "confirm", name: "Laptop" },
+	{ op: "confirm" },
 	{ op: "start", task: TASK, crossed: 1, asker: "Ada", text: "do it" },
 	{ op: "start", task: TASK, crossed: 1, asker: "Ada", name: "Tidy up", text: "do it" },
 	{ op: "input", task: TASK, input: INPUT, text: "and this" },
@@ -65,7 +65,7 @@ const REPORTS: ReadonlyArray<Report> = [
 
 /** Every answer of each request, refusals aside. */
 const ANSWERS = [
-	["confirm", { ok: true, name: "Workstation", terms }],
+	["confirm", { ok: true, terms }],
 	["start", { ok: true, recorded: true, terms }],
 	["input", { ok: true, recorded: true, terms }],
 	["stop", { ok: true, recorded: true, terms }],
@@ -155,7 +155,6 @@ describe("requests", () => {
 	});
 	it("Q7 bounds a name at 80 characters", () => {
 		for (const [request, key] of [
-			[{ op: "confirm", name: "x" }, "name"],
 			[start, "asker"],
 			[start, "name"],
 		] as const) {
@@ -289,7 +288,7 @@ describe("answers", () => {
 	it("refuses another request's answer", () => {
 		assert.throws(() => readAnswer("start", { ok: true, closed: true, terms }), refused);
 		assert.throws(() => readAnswer("close", { ok: true, recorded: true, terms }), refused);
-		assert.throws(() => readAnswer("confirm", { ok: true, terms }), refused);
+		assert.throws(() => readAnswer("confirm", { ok: true, closed: true, terms }), refused);
 	});
 	it("answers a stop with a refusal only if that refusal was recorded", () => {
 		const outcome = (reason: string) => ({ ok: true, outcome: "refused", reason, terms });
@@ -300,10 +299,11 @@ describe("answers", () => {
 			assert.throws(() => readAnswer("stop", outcome(reason)), refused, reason);
 		}
 	});
-	it("Q7 bounds the receiver's name at 80 characters", () => {
-		const taken = (name: string) => readAnswer("confirm", { ok: true, name, terms });
-		for (const length of [1, 79, 80]) assert.doesNotThrow(() => taken("\u{1f600}".repeat(length)));
-		for (const name of ["", "n".repeat(81), "a\nb"]) assert.throws(() => taken(name), refused);
+	it("F6 confirmation carries no name in either direction", () => {
+		assert.deepEqual(readRequest({ op: "confirm" }), { op: "confirm" });
+		assert.deepEqual(readAnswer("confirm", { ok: true, terms }), { ok: true, terms });
+		assert.throws(() => readRequest({ op: "confirm", name: "Caller" }), refused);
+		assert.throws(() => readAnswer("confirm", { ok: true, name: "Receiver", terms }), refused);
 	});
 	it("Q7 bounds each term", () => {
 		const taken = (changed: object) =>
