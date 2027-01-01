@@ -14,15 +14,16 @@ try {
 		recursive: true,
 		filter: (path) => !["node_modules", ".git", "e2e"].includes(basename(path)),
 	});
-	// Register the scripted sources only on the component harness's copy of the server.
+	// The component harness searches only loopback and also has scripted suggestions.
 	await rename(join(plugin, "server.ts"), join(plugin, "server-under-test.ts"));
 	await writeFile(
 		join(plugin, "server.ts"),
 		`import { defineFacet } from "@earendil-works/pi-roam/v1";
-import server from "./server-under-test.ts";
+import { servePeers } from "./server-under-test.ts";
+import { multicastSocket } from "./discovery/mdns.ts";
 import { registerScriptedSources } from "./test/discovery-fixture.ts";
 export default defineFacet((host, self) => {
-	server.setup(host, self);
+	servePeers(host, self, undefined, multicastSocket({ group: "239.255.39.32", iface: "127.0.0.1" }));
 	registerScriptedSources(self);
 });
 `,

@@ -13,7 +13,7 @@ import { VERSIONS } from "../core/wire.ts";
 import { peersPlugin } from "../plugin.ts";
 import { Announcement, AnnouncingKind, SetAnnouncement } from "./announcing-kind.ts";
 import { HELLO_PATH } from "./contract.ts";
-import { followLanAnnouncement, lanOrigin } from "./mdns.ts";
+import { followLanAnnouncement, lanOrigin, type OpenMulticast } from "./mdns.ts";
 
 const Setting = peersPlugin.document("announcement", {
 	version: 1,
@@ -34,7 +34,7 @@ const Announcing = peersPlugin.local("announcing-setting", {
 });
 
 /** Serves the setting and the anonymous greeting. The setting is read on every request. */
-export function serveHello(host: FacetHost<PiRoamPrincipal>): void {
+export function serveHello(host: FacetHost<PiRoamPrincipal>, multicast: OpenMulticast): void {
 	host.serve(Announcing, (_params, self) => {
 		const setting = self.document(Setting);
 		const addresses = self.registry(PublicAddresses);
@@ -74,7 +74,7 @@ export function serveHello(host: FacetHost<PiRoamPrincipal>): void {
 			...announcement,
 			origin: lanOrigin(addresses),
 		}));
-		self.onLive((ctx) => followLanAnnouncement(lan, ctx));
+		self.onLive((ctx) => followLanAnnouncement(lan, ctx, multicast));
 		self.contribute(Http, {
 			routes: {
 				[`GET ${HELLO_PATH}`]: {

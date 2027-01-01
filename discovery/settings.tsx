@@ -15,6 +15,7 @@ import { NameSchema } from "../core/limits.ts";
 import { messages } from "../messages.ts";
 import type { AnnouncingKind } from "./announcing-kind.ts";
 
+/** State read by the peer discovery settings part. */
 export const ANNOUNCING_READ = ["announcement", "lanAddressReady"] as const;
 
 /** Sets the public name and enables or disables the greeting for this Pi. */
