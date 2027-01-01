@@ -156,7 +156,6 @@ async function receiver(t: TestContext) {
 		requests,
 		secrets,
 		terms,
-		pair,
 		get confirmations() {
 			return confirmations;
 		},
@@ -221,6 +220,62 @@ it("F3, F5, F6, F7 and V5: resumes the exact redemption and then the durable con
 	assert.deepEqual(live.server.errors, []);
 });
 
+async function seedKey(
+	server: TestServer,
+	peer: Awaited<ReturnType<typeof receiver>>,
+	workspace: WorkspaceId,
+	thing: ThingId,
+	step: "key-stored" | "confirm-pending",
+) {
+	const redemption = beginRedemption(peer.offer, randomBytes, "Caller");
+	const answer = peer.formedLink(redemption.message);
+	const token = await server.host.root(async (ctx) => {
+		const token = await (await ctx.get(Secrets, {})).put({ thing, value: answer.linkKey }, ctx);
+		await (await ctx.get(OutgoingStore, {})).write(
+			{
+				row: {
+					...newRecord(thing, workspace),
+					run: randomUUID(),
+					progress: {
+						step,
+						token,
+						version: 1,
+						link: toBase64url(answer.link),
+						lastAddress: peer.offer.addresses[0]!.origin,
+						lastAnswerAt: Date.now(),
+						remoteTerms: peer.terms,
+						terms: {
+							claimedName: peer.offer.receiver,
+							addresses: peer.offer.addresses.map(({ origin }) => origin),
+							limits: peer.offer.limits,
+							lifeDays: peer.offer.lifeDays,
+						},
+					},
+				},
+				start: false,
+			},
+			ctx,
+		);
+		return token;
+	}, context);
+	return { key: toBase64url(answer.linkKey), token };
+}
+
+it("F5: restarts after the link key was stored and records confirmation pending before asking", async (t) => {
+	const peer = await receiver(t);
+	const live = await caller(t);
+	const workspace = await live.server.host.root(async (ctx) => (await ctx.get(Things, {})).pi({}, ctx), context);
+	const thing = await makeLink(live.server, workspace);
+	await seedKey(live.server, peer, workspace, thing, "key-stored");
+	assert.equal(peer.confirmations, 0);
+	await live.restart();
+	await poll(async () => (peer.confirmations > 0 ? true : undefined));
+	assert.equal((await stored(live.server, thing))?.progress.step, "confirm-pending");
+	await poll(async () => ((await stored(live.server, thing))?.progress.step === "formed" ? true : undefined));
+	assert.equal(peer.requests.length, 0);
+	assert.deepEqual(live.server.errors, []);
+});
+
 for (const { step, settle } of [
 	{ step: "key-stored", settle: "forget" },
 	{ step: "confirm-pending", settle: "answer" },
@@ -235,37 +290,7 @@ for (const { step, settle } of [
 			return top.makeWorkspace({ kind: Project.name, name: "Caller", input: { folder: live.server.home } }, ctx);
 		});
 		const thing = await makeLink(live.server, workspace);
-		const redemption = beginRedemption(peer.offer, randomBytes, "Caller");
-		const answer = peer.formedLink(redemption.message);
-		const token = await live.server.host.root(async (ctx) => {
-			const token = await (await ctx.get(Secrets, {})).put({ thing, value: answer.linkKey }, ctx);
-			await (await ctx.get(OutgoingStore, {})).write(
-				{
-					row: {
-						...newRecord(thing, workspace),
-						run: randomUUID(),
-						progress: {
-							step,
-							token,
-							version: 1,
-							link: toBase64url(answer.link),
-							lastAddress: peer.offer.addresses[0]!.origin,
-							lastAnswerAt: Date.now(),
-							remoteTerms: peer.terms,
-							terms: {
-								claimedName: peer.offer.receiver,
-								addresses: peer.offer.addresses.map(({ origin }) => origin),
-								limits: peer.offer.limits,
-								lifeDays: peer.offer.lifeDays,
-							},
-						},
-					},
-					start: false,
-				},
-				ctx,
-			);
-			return token;
-		}, context);
+		const { key, token } = await seedKey(live.server, peer, workspace, thing, step);
 		peer.setHoldClose(true);
 		await asOwner(live.server, async (ctx) => {
 			const top = await ctx.get(Workspace, { workspace: PI_WORKSPACE });
@@ -282,7 +307,7 @@ for (const { step, settle } of [
 			assert.ok(closing.progress.forgetAt);
 			assert.ok(closing.progress.forgetAt > Date.now());
 			assert.ok("sealed" in closing.progress.key);
-			assert.equal(JSON.stringify(closing).includes(toBase64url(answer.linkKey)), false);
+			assert.equal(JSON.stringify(closing).includes(key), false);
 			if (settle === "expire") {
 				const before = peer.closed;
 				await live.server.host.root(async (ctx) => {
