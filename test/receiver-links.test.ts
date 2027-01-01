@@ -2,9 +2,24 @@ import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, before, it } from "node:test";
-import { type Ctx, BACKGROUND_CONTEXT as context, type PiRoamPrincipal, until } from "@earendil-works/pi-roam/v1";
+import {
+	type Ctx,
+	BACKGROUND_CONTEXT as context,
+	type PiRoamPrincipal,
+	sleep,
+	until,
+	type WorkspaceId,
+} from "@earendil-works/pi-roam/v1";
+import { Project } from "@earendil-works/pi-roam/v1/coding";
 import { FileVaultKind } from "@earendil-works/pi-roam/v1/secrets";
-import { makeThing, OneThing, ServerRuntime, ThingRecords, Things } from "@earendil-works/pi-roam/v1/server";
+import {
+	makeThing,
+	makeWorkspace,
+	OneThing,
+	ServerRuntime,
+	ThingRecords,
+	Things,
+} from "@earendil-works/pi-roam/v1/server";
 import { Secrets } from "@earendil-works/pi-roam/v1/server/secrets";
 import { ids, owner, type TestServer, testServer, within } from "@earendil-works/pi-roam/v1/testing";
 import { IncomingKind } from "../contract.ts";
@@ -39,11 +54,11 @@ after(async () => {
 	await copy?.remove();
 });
 
-async function makeLink() {
-	const principal = await owner(server, context);
+async function makeLink(place?: WorkspaceId, principal?: Awaited<ReturnType<typeof owner>>) {
+	const person = principal ?? (await owner(server, context));
 	return server.host.root(async (ctx) => {
 		const things = await ctx.get(Things, {});
-		const workspace = await things.pi({}, ctx);
+		const workspace = place ?? (await things.pi({}, ctx));
 		const { thing } = await makeThing(
 			things,
 			IncomingKind,
@@ -51,14 +66,14 @@ async function makeLink() {
 				workspace,
 				name: "From the laptop",
 				input: { limits: LIMITS, lifeDays: LIFE_DAYS },
-				by: { kind: "person", person: principal.person },
+				by: { kind: "person", person: person.person },
 			},
 			ctx,
 		);
 		const manage = <T>(fn: (ref: Awaited<ReturnType<typeof hold>>, call: Ctx<PiRoamPrincipal>) => Promise<T>) =>
-			server.host.root(async (call) => fn(await hold(call), call), context, { principal });
+			server.host.root(async (call) => fn(await hold(call), call), context, { principal: person });
 		const hold = (call: Ctx<PiRoamPrincipal>) => call.get(IncomingKind.contract, { thing, workspace });
-		return { thing, manage };
+		return { thing, workspace, manage };
 	}, context);
 }
 
@@ -397,4 +412,158 @@ it("V5: the offer and link secrets are absent from the state, persisted files an
 	for (const folder of new Set([runtime.stateDir, runtime.dataDir]))
 		await searchFiles(folder, [...bytes.map((value) => Buffer.from(value)), ...texts]);
 	for (const text of texts) assert.equal(JSON.stringify(server.errors).includes(text), false);
+});
+
+it("L4 L6: limits and expiry increment the revision and take effect on the next request", async (t) => {
+	const initial = Date.now();
+	let now = initial;
+	t.mock.method(Date, "now", () => now);
+	const local = await makeLink();
+	const remote = await redeem(local);
+	await request(remote, { op: "confirm" });
+	now = remote.expiresAt;
+	await request(remote, { op: "reports", wait: 0 });
+	assert.equal((await inspectLink(remote.link))?.link?.expired, false);
+	const limits = { followUps: true, tasksAtOnce: 1, onward: true };
+	await local.manage(async (ref, ctx) => {
+		assert.ok(ref.setLimits && ref.setExpiry);
+		await ref.setLimits({ limits }, ctx);
+		const changed = await request(remote, { op: "confirm" });
+		assert.deepEqual(changed.terms, { ...changed.terms, limits, revision: remote.revision + 1 });
+		await ref.setExpiry({ lifeDays: 365 }, ctx);
+	});
+	const changed = await request(remote, { op: "confirm" });
+	assert.deepEqual(changed.terms, {
+		limits,
+		expiresAt: now + 365 * 24 * 60 * 60 * 1000,
+		revision: remote.revision + 2,
+		versions: [1],
+	});
+});
+
+it("L5 L7: a revocation refuses every operation and preserves the first refusal", async (t) => {
+	let now = Date.now();
+	t.mock.method(Date, "now", () => now);
+	const local = await makeLink();
+	const remote = await redeem(local);
+	await request(remote, { op: "confirm" });
+	await local.manage(async (ref, ctx) => {
+		assert.ok(ref.revoke);
+		await ref.revoke(ctx);
+	});
+	assert.equal((await inspectLink(remote.link))?.link?.callerTold, false);
+	const first = now;
+	const task = "0190b6a2-7c1e-4d3a-9f10-2b7c5e8a1d46";
+	for (const body of [
+		{ op: "start", task, crossed: 1, asker: "Ada", text: "do it" },
+		{ op: "input", task, input: "0190b6a2-7c1e-4d3a-9f10-2b7c5e8a1d47", text: "again" },
+		{ op: "stop", task },
+		{ op: "reports", wait: 0 },
+		{ op: "confirm" },
+		{ op: "close" },
+	] satisfies Request[]) {
+		const answer = await request(remote, body);
+		assert.equal(!answer.ok && answer.code, "revoked");
+		now += 1;
+	}
+	const link = (await inspectLink(remote.link))?.link;
+	assert.equal(link?.firstToldAt, first);
+	assert.equal(link?.ended, "revoked");
+});
+
+it("L8 R2: a lost close answer can be fetched again and the end reason stands", async () => {
+	const remote = await redeem(await makeLink());
+	await request(remote, { op: "confirm" });
+	await request(remote, { op: "close", reason: "gone_back" });
+	const repeat = await request(remote, { op: "close" });
+	assert.ok(repeat.ok && "closed" in repeat && repeat.closed);
+	const reports = await request(remote, { op: "reports", wait: 0 });
+	assert.equal(!reports.ok && reports.code, "gone_back");
+	assert.equal((await inspectLink(remote.link))?.link?.ended, "gone-back");
+});
+
+it("L7 L10: a removed thing leaves an authenticated refusal for 30 days", async (t) => {
+	let now = Date.now();
+	t.mock.method(Date, "now", () => now);
+	const local = await makeLink();
+	const remote = await redeem(local);
+	await request(remote, { op: "confirm" });
+	await onServer(async (ctx) => {
+		await (await ctx.get(Things, {})).remove({ workspace: local.workspace, thing: local.thing }, ctx);
+	});
+	await waitForRetention(remote.link);
+	const retained = await inspectLink(remote.link);
+	assert.equal(retained?.link?.ended, "revoked");
+	assert.ok(retained?.link?.sealedKey);
+	const answer = await request(remote, { op: "reports", wait: 0 });
+	assert.equal(!answer.ok && answer.code, "revoked");
+	now += 30 * 24 * 60 * 60 * 1000;
+	await onServer(async (ctx) => (await ctx.get(IncomingStore, {})).sweep(ctx));
+	const { message } = sealRequest(remote.linkKey, remote.link, { op: "confirm" });
+	await stranger(message);
+});
+
+async function waitForRetention(id: Uint8Array): Promise<void> {
+	const waiting = within("the removed link's retained key", context);
+	while ((await inspectLink(id))?.link?.sealedKey === undefined) await sleep(10, waiting);
+}
+
+async function makePlace(): Promise<{ workspace: WorkspaceId; parent: WorkspaceId }> {
+	const person = (await owner(server, context)).person;
+	return onServer(async (ctx) => {
+		const things = await ctx.get(Things, {});
+		const parent = await things.pi({}, ctx);
+		const { workspace } = await makeWorkspace(
+			things,
+			Project,
+			{ workspace: parent, name: "Receiver", input: { folder: server.home }, by: { kind: "person", person } },
+			ctx,
+		);
+		return { workspace, parent };
+	});
+}
+
+it("L10: removing a place revokes its formed links and withdraws unused offers", async () => {
+	const { workspace, parent } = await makePlace();
+	const formed = await redeem(await makeLink(workspace));
+	await request(formed, { op: "confirm" });
+	const unused = await offer(await makeLink(workspace));
+	const unusedRedemption = beginRedemption(decodeCode(unused.code), randomBytes, CALLER);
+	await onServer(async (ctx) => (await ctx.get(Things, {})).removeWorkspace({ parent, workspace }, ctx));
+	await waitForRetention(formed.link);
+	const answer = await request(formed, { op: "confirm" });
+	assert.equal(!answer.ok && answer.code, "revoked");
+	await stranger(unusedRedemption.message);
+});
+
+it("L3: taking away the offerer's right to make sessions refuses new work without ending the link", async () => {
+	const { workspace } = await makePlace();
+	const source = { kind: "plugin", plugin: ids.plugin("test.maker") } as const;
+	const person = await onServer(async (ctx) =>
+		(await ctx.get(Things, {})).createPerson({ name: "Offerer", madeBy: source }, ctx),
+	);
+	const role = (role: "admin" | "none") =>
+		onServer(async (ctx) =>
+			(await ctx.get(Things, {})).setRole(
+				{ workspace, party: { kind: "person", person }, role, source, by: source },
+				ctx,
+			),
+		);
+	await role("admin");
+	const remote = await redeem(await makeLink(workspace, { kind: "person", person, name: "Offerer" }));
+	await request(remote, { op: "confirm" });
+	await role("none");
+	const start = {
+		op: "start",
+		task: "0190b6a2-7c1e-4d3a-9f10-2b7c5e8a1d46",
+		crossed: 1,
+		asker: "Ada",
+		text: "do it",
+	} satisfies Request;
+	const refused = await request(remote, start);
+	assert.equal(!refused.ok && refused.code, "not_allowed");
+	assert.equal((await inspectLink(remote.link))?.link?.ended, undefined);
+	await role("admin");
+	const restored = await request(remote, { ...start, task: "0190b6a2-7c1e-4d3a-9f10-2b7c5e8a1d47" });
+	assert.notEqual(!restored.ok && restored.code, "not_allowed");
 });

@@ -5,7 +5,6 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import { until, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { type KindServer, refused, within } from "@earendil-works/pi-roam/v1/testing";
 import { DEFAULT_LIFE_DAYS, DEFAULT_LIMITS, IncomingKind, MAX_LIFE_DAYS } from "../contract.ts";
-import { NOT_BUILT } from "../messages.ts";
 import { AGENTS, made, peersServer, personAs, ROLES, SESSION } from "./parties.ts";
 
 const INPUT = { limits: DEFAULT_LIMITS, lifeDays: DEFAULT_LIFE_DAYS };
@@ -82,30 +81,16 @@ describe("who is given what of a link into this server", () => {
 		});
 	});
 
-	it("answers the W13 changes with not built yet", async () => {
-		await k.holding(await personAs(k, place, "admin"), place, thing, async (ref, ctx) => {
-			const calls = [
-				() => ref.setLimits!({ limits: DEFAULT_LIMITS }, ctx),
-				() => ref.setExpiry!({ lifeDays: MAX_LIFE_DAYS }, ctx),
-				() => ref.revoke!(ctx),
-			];
-			for (const call of calls) await assert.rejects(call, { code: "invalid", message: NOT_BUILT });
-		});
-	});
-
 	it("L6: refuses an expiry more than 365 days ahead before anything runs", async () => {
 		await k.holding(await personAs(k, place, "admin"), place, thing, async (ref, ctx) => {
-			await assert.rejects(
-				ref.setExpiry!({ lifeDays: MAX_LIFE_DAYS + 1 }, ctx),
-				(error: Error) => error.message !== NOT_BUILT,
-			);
+			await assert.rejects(ref.setExpiry!({ lifeDays: MAX_LIFE_DAYS + 1 }, ctx), { code: "invalid" });
 		});
 	});
 
 	it("refuses the next call once the right is taken away while the link is held", async () => {
 		const admin = await personAs(k, place, "admin");
 		await k.holding(admin, place, thing, async (ref, ctx) => {
-			await assert.rejects(ref.revoke!(ctx), { message: NOT_BUILT });
+			await ref.setLimits!({ limits: DEFAULT_LIMITS }, ctx);
 			await k.role(place, place, { kind: "person", person: admin.person }, "editor");
 			await refused(ref.revoke!(ctx));
 		});

@@ -233,7 +233,7 @@ async function seedKey(
 	peer: Awaited<ReturnType<typeof receiver>>,
 	workspace: WorkspaceId,
 	thing: ThingId,
-	step: "key-stored" | "confirm-pending",
+	step: "key-stored" | "confirm-pending" | "formed",
 ) {
 	const redemption = beginRedemption(peer.offer, randomBytes, "Caller");
 	const answer = peer.formedLink(redemption.message);
@@ -334,7 +334,12 @@ for (const { step, settle } of [
 			} else {
 				peer.setHoldClose(false);
 				await live.restart();
-				await poll(async () => ((await stored(live.server, thing)) === null ? true : undefined));
+				const ended = await poll(async () => {
+					const row = await stored(live.server, thing);
+					return row?.progress.step === "closed" ? row.progress : undefined;
+				});
+				assert.equal(ended.confirmed, true);
+				assert.equal(ended.forgetAt, closing.progress.forgetAt);
 			}
 		}
 		await poll(async () =>
@@ -395,4 +400,24 @@ it("F5, F6 and L8: real incoming and outgoing links form and close through Pi's 
 		]);
 	});
 	assert.deepEqual(server.errors, []);
+});
+
+it("L8: giving up an unreachable close ends its retries", async (t) => {
+	const peer = await receiver(t);
+	const live = await caller(t);
+	const workspace = await live.server.host.root(async (ctx) => (await ctx.get(Things, {})).pi({}, ctx), context);
+	const thing = await makeLink(live.server, workspace);
+	await seedKey(live.server, peer, workspace, thing, "formed");
+	peer.setHoldClose(true);
+	await asOwner(live.server, async (ctx) => {
+		const ref = await ctx.get(OutgoingKind.contract, { thing, workspace });
+		assert.ok(ref.close && ref.giveUp && ref.link);
+		await ref.close(ctx);
+		await poll(async () => (peer.closed > 0 ? true : undefined));
+		await ref.giveUp(ctx);
+		const closed = await until(ref.link, (link) => link.state === "closed", within("the closing given up", ctx));
+		assert.equal(closed.state === "closed" && closed.confirmed, false);
+	});
+	const closed = await stored(live.server, thing);
+	assert.equal(closed?.progress.step, "closed");
 });

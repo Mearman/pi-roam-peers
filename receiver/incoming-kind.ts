@@ -12,14 +12,9 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { PublicAddresses, ServerRuntime, thingServer } from "@earendil-works/pi-roam/v1/server";
 import { IncomingKind } from "../contract.ts";
-import { NOT_BUILT } from "../messages.ts";
 import { peersPlugin } from "../plugin.ts";
 import { offerOrigins } from "./offer.ts";
 import { IncomingStore } from "./store.ts";
-
-const notBuilt = (): never => {
-	throw invalid("args", NOT_BUILT);
-};
 
 const OfferSite = peersPlugin.local("offer-site", {
 	version: 1,
@@ -61,9 +56,9 @@ export function serveIncomingKind(host: FacetHost<PiRoamPrincipal>): void {
 					return store.publish({ thing, person: caller.person, ...site }, ctx);
 				},
 				withdraw: (ctx) => store.withdraw({ thing }, ctx),
-				setLimits: notBuilt,
-				setExpiry: notBuilt,
-				revoke: notBuilt,
+				setLimits: ({ limits }, ctx) => store.setLimits({ thing, limits }, ctx),
+				setExpiry: ({ lifeDays }, ctx) => store.setExpiry({ thing, lifeDays }, ctx),
+				revoke: (ctx) => store.endLink({ thing, why: "revoked" }, ctx),
 			};
 		},
 	});

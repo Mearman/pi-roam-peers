@@ -68,7 +68,7 @@ export const Text = TextSchema;
 const formed = { limits: Limits, expiresAt: Time } as const;
 
 /** Why a link into this server ended. */
-export const IncomingEnd = oneOf("revoked", "closed", "unconfirmed", "restored", "gone-back");
+export const IncomingEnd = oneOf("revoked", "closed", "unconfirmed", "restored", "gone-back", "version");
 
 /** Why a link into this server ended (see `IncomingEnd`). */
 export type IncomingEnd = Static<typeof IncomingEnd>;
@@ -97,7 +97,7 @@ export const IncomingLink = union([
 export type IncomingLink = Static<typeof IncomingLink>;
 
 /** Why a link to another server was closed on this side. */
-export const OutgoingEnd = oneOf("administrator", "restored", "gone-back");
+export const OutgoingEnd = oneOf("administrator", "restored", "gone-back", "version");
 
 /** Why a link to another server was closed on this side (see `OutgoingEnd`). */
 export type OutgoingEnd = Static<typeof OutgoingEnd>;

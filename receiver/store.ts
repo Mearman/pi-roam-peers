@@ -22,18 +22,20 @@ import {
 	type PiRoamPrincipal,
 	queries,
 	query,
+	reportWarning,
 	type Reference,
 	type Schema,
 	type Static,
 	str,
 	ThingId,
+	type Tx,
 	union,
 	until,
 	WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import { FileVaultKind } from "@earendil-works/pi-roam/v1/secrets";
 import { OneThing } from "@earendil-works/pi-roam/v1/server";
-import { Secrets, withSecret } from "@earendil-works/pi-roam/v1/server/secrets";
+import { Sealed as SealedKey, Secrets, withSecret } from "@earendil-works/pi-roam/v1/server/secrets";
 import { IncomingEnd, IncomingLink, LifeDays, Limits } from "../contract.ts";
 import { fromBase64url, randomBytes, toBase64url } from "../core/bytes.ts";
 import { CoreError } from "../core/error.ts";
@@ -41,6 +43,7 @@ import { answerRedemption, readRedemption, sameRedemption } from "../core/pairin
 import { VERSION, VERSIONS } from "../core/wire.ts";
 import { peersPlugin } from "../plugin.ts";
 import { CONFIRM_LIFETIME_MS, makeOffer, redemptionOffer } from "./offer.ts";
+import { stopTasks } from "./tasks.ts";
 
 const SealedFields = { v: lit(VERSION), salt: str(), box: str() };
 const Sealed = obj(SealedFields);
@@ -63,6 +66,8 @@ const Pending = obj({
 const Link = obj({
 	id: str(),
 	key: str(),
+	sealedKey: opt(SealedKey),
+	version: opt(int()),
 	person: PersonId,
 	claimedName: str(),
 	expiresAt: int(),
@@ -70,6 +75,8 @@ const Link = obj({
 	expired: bool(),
 	pending: opt(Pending),
 	ended: opt(IncomingEnd),
+	closedByCaller: opt(bool()),
+	firstToldAt: opt(int()),
 	callerTold: bool(),
 	lastAskedAt: opt(int()),
 });
@@ -104,8 +111,8 @@ const NO_DEADLINE = Number.MAX_SAFE_INTEGER;
 
 const ThingField = { thing: ThingId };
 const Thing = obj(ThingField);
-const Ops = oneOf("confirm", "start", "input", "stop", "reports", "close");
-const Decision = oneOf("confirmed", "closed", "waiting", "expired", "revoked", "gone_back", "dispatch");
+const Ops = oneOf("invalid", "confirm", "start", "input", "stop", "reports", "close");
+const Decision = oneOf("invalid", "confirmed", "closed", "waiting", "expired", "revoked", "gone_back", "dispatch");
 const Checked = obj({ decision: Decision, row: Row });
 const nullable = <S extends Schema>(schema: S) => union([schema, nul()]);
 
@@ -117,6 +124,9 @@ export const IncomingStore = peersPlugin.local("incoming-store", {
 		links: queries(IncomingLink, { ofThing: Thing }),
 		create: method(obj({ ...ThingField, place: WorkspaceId, ...Settings })),
 		remove: method(Thing),
+		endLink: method(obj({ ...ThingField, why: IncomingEnd })),
+		setLimits: method(obj({ ...ThingField, limits: Limits })),
+		setExpiry: method(obj({ ...ThingField, lifeDays: LifeDays })),
 		publish: method(
 			obj({ ...ThingField, person: PersonId, receiver: str(), origins: arr(str()) }),
 			obj({ code: str(), omittedAddresses: arr(str()) }),
@@ -150,10 +160,6 @@ function withoutOffer(row: Row): Row {
 	return { ...row, offer: undefined, offerId: NO_ID, deadline: NO_DEADLINE };
 }
 
-function ended(row: Row, link: Link, why: Static<typeof IncomingEnd>): Row {
-	return { ...withoutOffer(row), link: { ...link, pending: undefined, ended: why } };
-}
-
 async function retire(secrets: Reference<typeof Secrets>, row: Row, ctx: Context): Promise<void> {
 	if (row.offer === undefined) return;
 	const { thing, offer } = row;
@@ -164,11 +170,47 @@ async function retire(secrets: Reference<typeof Secrets>, row: Row, ctx: Context
 const BATCH_SIZE = 100;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const INITIAL_REVISION = 1;
+const REMOVAL_RETENTION_MS = 30 * DAY_MS;
+
+function noticeExpiry(link: Link, op: Static<typeof Ops>, now: number): boolean {
+	return link.expired || ((op === "start" || op === "input") && now >= link.expiresAt);
+}
+
+function supported(link: Link): boolean {
+	// Rows written before version was stored were all formed in version 1.
+	return VERSIONS.some((version) => version === (link.version ?? 1));
+}
 
 export function serveIncomingStore(host: FacetHost<PiRoamPrincipal>): void {
 	host.serve(IncomingStore, (_params, self) => {
 		const links = self.table(Links);
 		let recovered: Promise<void> | undefined;
+
+		async function endLink(
+			tx: Tx,
+			thing: Row["thing"],
+			why: IncomingEnd,
+			closedByCaller = false,
+		): Promise<Row | undefined> {
+			const row = await tx.get(links, { thing });
+			const link = row?.link;
+			if (row === undefined || link === undefined || link.ended !== undefined) return row;
+			await stopTasks(tx, thing);
+			const next = { ...withoutOffer(row), link: { ...link, pending: undefined, ended: why, closedByCaller } };
+			tx.put(links, next);
+			return next;
+		}
+
+		async function changeTerms(thing: Row["thing"], change: (row: Row) => Row, ctx: Ctx): Promise<null> {
+			return self.tx(async (tx) => {
+				const row = await tx.get(links, { thing });
+				if (row === undefined || row.link?.ended !== undefined) throw invalid("args", "This link has ended");
+				const next = change(row);
+				if (next.link !== undefined) next.link = { ...next.link, revision: next.link.revision + 1 };
+				tx.put(links, next);
+				return null;
+			}, ctx);
+		}
 
 		const recover = async (ctx: Ctx): Promise<null> => {
 			recovered ??= (async () => {
@@ -179,13 +221,19 @@ export function serveIncomingStore(host: FacetHost<PiRoamPrincipal>): void {
 					const remaining = cursor === undefined ? all : all.where((row) => gt(row.thing, cursor));
 					const page = await self.tx((tx) => tx.page(links, remaining, BATCH_SIZE), ctx);
 					for (const row of page.items) {
+						after = row.thing;
+						if (row.link?.sealedKey !== undefined) continue;
+						const current =
+							row.link !== undefined && row.link.ended === undefined && !supported(row.link)
+								? await self.tx((tx) => endLink(tx, row.thing, "version"), ctx)
+								: row;
+						if (current === undefined) continue;
 						const secrets = await ctx.get(Secrets, {});
 						const tokens = [
-							...(row.offer === undefined ? [] : [row.offer.secret, row.offer.privateKey]),
-							...(row.link === undefined ? [] : [row.link.key]),
+							...(current.offer === undefined ? [] : [current.offer.secret, current.offer.privateKey]),
+							...(current.link === undefined ? [] : [current.link.key]),
 						];
 						await secrets.keepOnly({ thing: row.thing, tokens }, ctx);
-						after = row.thing;
 					}
 					if (page.items.length < BATCH_SIZE) return;
 				}
@@ -215,11 +263,59 @@ export function serveIncomingStore(host: FacetHost<PiRoamPrincipal>): void {
 					}
 					return null;
 				}, ctx),
-			remove: ({ thing }, ctx) =>
-				self.tx((tx) => {
-					tx.delete(links, { thing });
+			remove: async ({ thing }, ctx) => {
+				const removedAt = Date.now();
+				const row = await self.tx(async (tx) => {
+					const row = await tx.get(links, { thing });
+					if (row?.link === undefined) {
+						tx.delete(links, { thing });
+						return undefined;
+					}
+					return endLink(tx, thing, "revoked");
+				}, ctx);
+				const link = row?.link;
+				if (link === undefined || link.sealedKey !== undefined) return null;
+				// Pi retires the thing's vault tokens after its deleted hook completes.
+				const secrets = await ctx.get(Secrets, {});
+				const sealedKey = await withSecret(
+					secrets,
+					{ thing, token: link.key },
+					(value) => secrets.seal({ value }, ctx),
+					ctx,
+				);
+				return self.tx(async (tx) => {
+					const current = await tx.get(links, { thing });
+					if (current?.link !== undefined && current.link.sealedKey === undefined) {
+						tx.put(links, {
+							...current,
+							deadline: removedAt + REMOVAL_RETENTION_MS,
+							link: { ...current.link, sealedKey },
+						});
+					}
 					return null;
-				}, ctx),
+				}, ctx);
+			},
+			endLink: async ({ thing, why }, ctx) => {
+				const previous = await self.tx(async (tx) => {
+					const row = await tx.get(links, { thing });
+					if (row === undefined) return undefined;
+					if (row.link === undefined) tx.put(links, withoutOffer(row));
+					else await endLink(tx, thing, why);
+					return row;
+				}, ctx);
+				if (previous?.offer !== undefined) await retire(await ctx.get(Secrets, {}), previous, ctx);
+				return null;
+			},
+			setLimits: ({ thing, limits }, ctx) => changeTerms(thing, (row) => ({ ...row, limits }), ctx),
+			setExpiry: ({ thing, lifeDays }, ctx) =>
+				changeTerms(
+					thing,
+					(row) =>
+						row.link === undefined
+							? { ...row, lifeDays }
+							: { ...row, link: { ...row.link, expiresAt: Date.now() + lifeDays * DAY_MS, expired: false } },
+					ctx,
+				),
 			recover,
 			publish: async ({ thing, person, receiver, origins }, ctx) => {
 				const current = await self.tx((tx) => tx.get(links, { thing }), ctx);
@@ -362,7 +458,14 @@ export function serveIncomingStore(host: FacetHost<PiRoamPrincipal>): void {
 										Date.now() < prior.endsAt && sameRedemption(prior.request, message) ? prior.answer : null,
 									kept: false,
 								};
-							if (Date.now() >= offer.endsAt) return { answer: null, kept: false };
+							if (
+								Date.now() >= offer.endsAt ||
+								row.lifeDays !== found.lifeDays ||
+								row.limits.followUps !== found.limits.followUps ||
+								row.limits.tasksAtOnce !== found.limits.tasksAtOnce ||
+								row.limits.onward !== found.limits.onward
+							)
+								return { answer: null, kept: false };
 							const linkId = toBase64url(formed.link);
 							const deadline = now + CONFIRM_LIFETIME_MS;
 							tx.put(links, {
@@ -372,6 +475,7 @@ export function serveIncomingStore(host: FacetHost<PiRoamPrincipal>): void {
 								link: {
 									id: linkId,
 									key,
+									version: VERSION,
 									person: offer.person,
 									claimedName: redemption.name,
 									expiresAt: now + row.lifeDays * DAY_MS,
@@ -416,35 +520,31 @@ export function serveIncomingStore(host: FacetHost<PiRoamPrincipal>): void {
 					const link = row?.link;
 					if (row === undefined || link?.id !== id) return null;
 					const now = Date.now();
-					if (link.pending !== undefined && now >= link.pending.endsAt) {
-						const finished = { ...link, lastAskedAt: now, callerTold: true };
-						const next = ended(row, finished, "unconfirmed");
-						tx.put(links, next);
-						return { decision: "revoked", row: next, retire: row } as const;
-					}
-					if (link.ended !== undefined) {
-						const next = { ...row, link: { ...link, callerTold: true, lastAskedAt: now } };
+					if (link.sealedKey !== undefined && now >= row.deadline) return null;
+
+					const timedOut = link.pending !== undefined && now >= link.pending.endsAt;
+					const closing = op === "close" && !timedOut && link.ended === undefined;
+					if (link.ended !== undefined || timedOut || closing) {
+						const why = timedOut ? "unconfirmed" : goneBack ? "gone-back" : "closed";
+						const ended = link.ended === undefined ? await endLink(tx, thing, why, closing) : row;
+						if (ended?.link === undefined) throw new Error("The ending link disappeared in its transaction");
+						const next = {
+							...ended,
+							link: { ...ended.link, callerTold: true, firstToldAt: link.firstToldAt ?? now, lastAskedAt: now },
+						};
 						tx.put(links, next);
 						const decision =
-							op === "close" && (link.ended === "closed" || link.ended === "gone-back")
+							op === "close" && (next.link.ended === "closed" || next.link.closedByCaller)
 								? "closed"
-								: link.ended === "gone-back"
+								: next.link.ended === "gone-back"
 									? "gone_back"
 									: "revoked";
-						return { decision, row: next } as const;
+						return { decision, row: next, retire: link.ended === undefined ? row : undefined } as const;
 					}
-					if (op === "close") {
-						const next = ended(
-							row,
-							{ ...link, lastAskedAt: now, callerTold: true },
-							goneBack ? "gone-back" : "closed",
-						);
-						tx.put(links, next);
-						return { decision: "closed", row: next, retire: row } as const;
-					}
+					if (op === "invalid") return { decision: "invalid", row } as const;
 					if (link.pending !== undefined && op !== "confirm") return { decision: "waiting", row } as const;
 
-					const updated = { ...link, lastAskedAt: now, expired: link.expired || now >= link.expiresAt };
+					const updated = { ...link, lastAskedAt: now, expired: noticeExpiry(link, op, now) };
 					if (link.pending !== undefined) {
 						const next = { ...withoutOffer(row), link: { ...updated, pending: undefined } };
 						tx.put(links, next);
@@ -478,8 +578,9 @@ export function serveIncomingStore(host: FacetHost<PiRoamPrincipal>): void {
 							)
 						).items[0];
 						if (row !== undefined) {
-							const next = row.link === undefined ? withoutOffer(row) : ended(row, row.link, "unconfirmed");
-							tx.put(links, next);
+							if (row.link?.sealedKey !== undefined) tx.delete(links, { thing: row.thing });
+							else if (row.link === undefined) tx.put(links, withoutOffer(row));
+							else await endLink(tx, row.thing, "unconfirmed");
 						}
 						return row;
 					}, ctx);
@@ -506,23 +607,25 @@ function checkStranger(id: Uint8Array, message: Static<typeof Redeem>): void {
 /** Provides a routing key only while its callback runs. A vault read failure has the same admission result as a missing key. */
 export async function withReceiverKey<T>(
 	ctx: Ctx,
-	reference: { thing: Row["thing"]; token: string },
+	reference: { thing: Row["thing"]; token: string; sealed?: Static<typeof SealedKey> },
 	use: (key: Uint8Array, secrets: Reference<typeof Secrets>) => T | Promise<T>,
 ): Promise<T | undefined> {
 	let opened = false;
 	try {
 		const secrets = await ctx.get(Secrets, {});
-		return await withSecret(
-			secrets,
-			reference,
-			(key) => {
-				opened = true;
-				return use(key, secrets);
-			},
-			ctx,
-		);
+		const key =
+			reference.sealed === undefined
+				? await secrets.get({ thing: reference.thing, token: reference.token }, ctx)
+				: await secrets.unseal({ sealed: reference.sealed }, ctx);
+		opened = true;
+		try {
+			return await use(key, secrets);
+		} finally {
+			key.fill(0);
+		}
 	} catch (error) {
 		if (opened || ctx.abortSignal?.aborted) throw error;
+		reportWarning(`mearman.peers: cannot read vault entry for incoming link ${reference.thing}`, ctx);
 		return undefined;
 	}
 }
