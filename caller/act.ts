@@ -6,7 +6,7 @@ import { startTask, step } from "../core/caller-task.ts";
 import { NameSchema, TEXT_MAX_BYTES } from "../core/limits.ts";
 import { sizeOf } from "../core/wire.ts";
 import type { LinkRecord } from "./store.ts";
-import { TaskRequest, type TaskTables } from "./tasks.ts";
+import type { TaskRequest, TaskTables } from "./tasks.ts";
 
 export const Actor = obj({ key: str(), agent: bool(), use: bool(), manage: bool() });
 export type Actor = Static<typeof Actor>;
