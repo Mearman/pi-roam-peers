@@ -28,6 +28,7 @@ import {
 import {
 	AgentConversation,
 	SessionControl,
+	SessionStart,
 	SessionSummary,
 	SessionWorkspace,
 } from "@earendil-works/pi-roam/v1/sessions";
@@ -119,7 +120,7 @@ export function taskSessions(
 		/** Reads the key to keep with the session, even if its main conversation changes later. */
 		conversation: (session: SessionId): Promise<ConversationKey> =>
 			host.root(async (ctx) => {
-				return mainOf(await ctx.get(Workspace, { workspace: session }), ctx);
+				return mainOf(session, ctx);
 			}, context),
 
 		/** Hands over one input. Pi scopes its durable request id by conversation and author. */
@@ -227,8 +228,7 @@ export function taskSessions(
 				await stopOne(target, ctx);
 				for (const session of await helpers(target.session, ctx)) {
 					if ((await gone(session, ctx)) !== undefined) continue;
-					const workspace = await ctx.get(Workspace, { workspace: session });
-					await stopOne({ session, conversation: await mainOf(workspace, ctx) }, ctx);
+					await stopOne({ session, conversation: await mainOf(session, ctx) }, ctx);
 				}
 			}, context),
 
@@ -238,7 +238,7 @@ export function taskSessions(
 				const workspace = await ctx.get(Workspace, { workspace: session });
 				const { name, parent } = await until(workspace.info, () => true, ctx);
 				if (parent === null || !STRAY_SUFFIX.test(name)) throw new Error("Cannot remove a recorded task session");
-				const conversation = await mainOf(workspace, ctx);
+				const conversation = await mainOf(session, ctx);
 				const reader = sessionTranscript(await ctx.get(AgentConversation, { session, conversation }));
 				if ((await reader.entries({ limit: 1 }, ctx)).items.length > 0)
 					throw new Error("Cannot remove a stray session with a transcript");
@@ -261,9 +261,13 @@ function recoveredName(linkName: string, task: string, taskName?: string): strin
 	return `${clipped.replace(/[\uD800-\uDBFF]$/u, "").trimEnd()}${suffix}`;
 }
 
-async function mainOf(ref: Reference<typeof Workspace>, ctx: Context): Promise<ConversationKey> {
-	const workspace = withTicks(ref, "present");
+async function mainOf(session: SessionId, ctx: ServerContext): Promise<ConversationKey> {
+	const workspace = withTicks(await ctx.get(Workspace, { workspace: session }), "present");
 	if (workspace === undefined) throw new Error("The server cannot read the task session");
+	const initial = await until(workspace.activity, () => true, ctx);
+	if (initial.summary !== null) return sessionSummary(initial.summary).main;
+	// A cold session's row can lack a summary until its worker reports the main conversation.
+	await ctx.get(SessionStart, { session });
 	const { summary } = await until(workspace.activity, ({ summary }) => summary !== null, ctx);
 	return sessionSummary(summary).main;
 }
