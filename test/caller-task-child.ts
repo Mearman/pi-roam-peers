@@ -26,8 +26,8 @@ const runtime = (await server.host.registry(ServerRuntime, context)).value;
 const commit = runtime.store.commit.bind(runtime.store);
 const table = (name: string) => `${OutgoingStore.name}:${peersPlugin.id(name)}`;
 
-if (cut === "ask" || cut === "page") {
-	const boundary = cut === "ask" ? table("outgoing-inputs") : table("outgoing-reports");
+if (cut === "ask" || cut === "page" || cut === "reply") {
+	const boundary = table(cut === "ask" ? "outgoing-inputs" : cut === "page" ? "outgoing-reports" : "outgoing-links");
 	assert.ok(runtime.store.tables.has(boundary));
 	runtime.store.commit = async (writes, fence, call) => {
 		let crossed = false;
@@ -70,6 +70,15 @@ process.on("message", async (command: unknown) => {
 				if (command === "stop") {
 					assert.ok(link.stop);
 					return link.stop({ task }, ctx);
+				}
+				if (
+					typeof command === "object" &&
+					command !== null &&
+					"input" in command &&
+					typeof command.input === "string"
+				) {
+					assert.ok(link.send);
+					return link.send({ task, input: command.input, text: "Crash-safe follow-up" }, ctx);
 				}
 				if (command === "running" || command === "answered" || command === "stopped") {
 					assert.ok(link.tasks);
