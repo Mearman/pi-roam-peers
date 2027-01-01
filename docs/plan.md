@@ -75,7 +75,7 @@ caller    { "v": 1, "offer": id, "salt", "box" }   sealed with HKDF(secret, salt
                                                    { pub: e_c public, name: caller's name for itself }
 receiver  opens it (proof that the sender knows the code); e_r = new X25519 pair
           link key = HKDF(ikm = X25519(e_r, e_c) || secret, salt = offer id, info = "mearman.peers/1 link" || e_c public || e_r public)
-          in one transaction: offer used, link recorded as waiting, the exact answer kept until the link is confirmed
+          in one transaction: offer used, link recorded as waiting, the exact answer kept until the link is confirmed or ended
 receiver  { "v": 1, "salt", "box" }                sealed with HKDF(secret, salt, "mearman.peers/1 redeemed"), aad names the request's salt
                                                    { pub: e_r public, link id, receiver's name, limits, expiry }
 caller    derives the same key, keeps it in the vault, forgets the code and e_c, sends the sealed request `confirm`
@@ -89,15 +89,17 @@ The same redemption (same offer, same `pub`) gets the kept answer again until th
 | Request | Fields | Answer |
 | --- | --- | --- |
 | `confirm` | caller's name | limits, expiry, receiver's name |
-| `start` | task, links crossed, who asked, text, whether it was sent before | recorded, or refused |
+| `start` | task, links crossed, who asked, text | recorded, or refused |
 | `input` | task, input, text | recorded, or refused |
-| `stop` | task | recorded |
-| `reports` | the last report's number and id, how long to wait (at most 25 s) | reports after it, limits and expiry, or "read again from the start" |
+| `stop` | task | recorded, or how the task ended |
+| `reports` | the last report's number and id, how long to wait (at most 25 s) | reports after it, or `gone-back` |
 | `close` | none | closed |
 
-Ids are UUIDv7 texts made by the caller. A text is at most 128 KiB of UTF-8, an answer in a report at most 256 KiB, a page of reports at most 512 KiB. A refusal has a code. For now, and not recorded: `busy`, `unavailable`. For good, and recorded against the id of a start or an input: `expired`, `not_allowed`, `ended`, `too_many_links`, `invalid`. Besides these, `conflict` (Q4), `unknown_task`, and `revoked`, which is the only answer a revoked link gives and is sealed like any other (L7).
+Every answer that is not a refusal also carries the link's limits and expiry as they are then (L6).
 
-Each report carries its number in the link's list and a random id. `reports` names both of the last report the caller holds. When the list has another id at that number, or ends before it, the answer is "read again from the start" and the caller asks from zero (T13).
+Ids are UUID texts made by the caller. A text is at most 128 KiB of UTF-8, an answer in a report at most 256 KiB, a page of reports at most 512 KiB. A refusal has a code. For now, and not recorded: `busy`, `unavailable`. For good, and recorded against the id of a start or an input: `expired`, `not_allowed`, `ended`, `too_many_links`, `full`, `invalid`. Besides these, `conflict` (Q4), `unknown_task`, and `revoked`, which is the only answer a revoked link gives and is sealed like any other (L7).
+
+Each report carries its number in the link's list and a random id. `reports` names both of the last report the caller holds. When the list has another id at that number, or ends before it, one of the two went back to older records: the answer is `gone-back`, and both end the link (R2).
 
 ## 5. Receiver
 
@@ -106,16 +108,16 @@ Each report carries its number in the link's list and a random id. `reports` nam
 **Lane** (`receiver/lane.ts`): one worker per unfinished task, started from the store when the plugin goes live and when a task is recorded. It takes the next step the rows ask for and records it:
 
 1. Make the session in the link's place as the person who made the offer (`makeWorkspace` with `SessionWorkspace`), then record its id. A session whose id was never recorded is removed on the next start: sessions made for a link are named with the task's id until recorded.
-2. Record "placing" for the next input with the time of the newest answer so far, then `SessionControl.send` with the recorded conversation, a fixed author and the input's id as `requestId`. The same call after a crash places nothing twice.
+2. Look whether a person has written since the last look (that ends the task, T21). Record "placing" for the next input with the time of the newest answer so far, then `SessionControl.send` with the recorded conversation, a fixed author and the input's id as `requestId`. The same call after a crash places nothing twice.
 3. Wait for the session to come to rest: its row's summary in the place's `children` (`run`, `busy`, `answeredAt`), then `SessionControl.answer`.
 4. Record the outcome and its report in one transaction.
 5. When a stop is recorded: `SessionControl.stop` until the session is at rest, then record Stopped.
 
 **Long poll**: `reports` waits on the store's commit for its link, or until the time asked. One per link: a newer one answers the older at once with nothing new.
 
-**Ends**: revoke, close, a removed place or thing, and the person losing the place go through one function, so each stops the tasks the same way. A revoked link's record keeps its key until the link's expiry for the one answer it still gives. A removed thing takes its record and key with it, so its caller meets a stranger.
+**Ends**: revoke, close, a removed place or thing, and the person losing the place go through one function, so each stops the tasks the same way. A revoked link's record keeps its key for the one answer it still gives, until an administrator removes the thing. A removed thing takes its record and key with it, so its caller meets a stranger.
 
-**Restored store**: the store holds a random mark, and a file beside it in the server's data folder holds the same one. Pi's backup carries stores and not that file. When the two differ at a start, every incoming link waits for an administrator's confirmation before it answers anything but `unavailable`, every offer is withdrawn, and every outgoing link reads its reports from the start. A link that went through this remembers it, and refuses an unknown `start` marked as sent before (T11).
+**Restored store**: the store holds a random mark, and a file beside it in the server's data folder holds the same one. Pi's backup carries stores and not that file. When the two differ at a start, or the file is missing while the store holds a mark, the store was restored: before the route or any loop starts, every link is ended, incoming ones as revoked and outgoing ones as closed, every offer is withdrawn, and both marks are made new (R1).
 
 ## 6. Caller
 
@@ -125,7 +127,7 @@ Each report carries its number in the link's list and a random id. `reports` nam
 
 **Delivery** (`caller/deliver.ts`): a report for a session goes in with `SessionControl.send`, its id as `requestId`, as the plugin's own entry kind, so the transcript draws it with its origin and the agent reads it inside a marked block.
 
-**No chaining**: before recording a task, the caller's server looks up the asking session and, through who made each session, its ancestors, in the receiver's `tasks`. Found: refused unless every link on the way allows it, and the count of links crossed goes up by one.
+**No chaining**: the server keeps a table of the sessions that work on, or were reached by, a received task: the task's own session, every session its agents made (Pi records who made a session), and every session that got a message from one of these (a part of the plugin in each session's worker reports an input whose author is another session). Before recording a task the caller's server looks the asking session up there. Found: refused unless every link on the way allows it, and the count of links crossed goes up by one.
 
 ## 7. Agents and people
 
@@ -139,7 +141,7 @@ People: a Settings part per link kind (offer and its code once, enter a code, li
 
 ## 9. Checks
 
-- **Unit**: every pure module in `core/`, with fixed vectors for the seal and the pairing, and property tests that run random sequences of events, crashes, repeats and reorderings through both state machines and check T7, T10, T12, T17.
+- **Unit**: every pure module in `core/`, with fixed vectors for the seal and the pairing, and property tests that run random sequences of events, crashes, repeats and reorderings through both state machines and check T8, T11, T13, T18 and R2.
 - **Server**: each store, route and lane on Pi's `testServer`, with crash points forced between every two recorded steps.
 - **Page**: component tests in Chromium for the Settings parts.
 - **End to end** (`npm run e2e`): two Pi Roam processes from the installed package, each with its own folder and port and the plugin installed by `pi-roam plugin install`, a scripted model on loopback, and a proxy between them that can drop an answer after the request reached the other side.

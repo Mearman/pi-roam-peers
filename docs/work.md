@@ -64,9 +64,9 @@ verify: a table test per state and event
 
 ### W9 Both sides under every disturbance
 depends: W7 W8
-implements: T8 T11 T13 T18 T20 T22 Q3
+implements: T8 T11 T13 T18 T20 T22 Q3 R2
 care: deep
-verify: random runs with crashes, repeats, losses, reordering and restores hold every listed requirement, and each rule broken on purpose makes a run fail
+verify: random runs with crashes, repeats, losses, reordering and unnoticed restores hold every listed requirement, and each rule broken on purpose makes a run fail
 `test/simulation.test.ts`: both rule sets joined by a simulated network and a simulated session.
 
 ## M3 Links
@@ -146,7 +146,7 @@ verify: harness tests with a scripted agent for each tool, each switch off, and 
 depends: W13 W16 W17
 implements: C1 C2 C3 T19
 care: deep
-verify: server tests with a session made by a task's agents, at two removes, with and without the permission
+verify: server tests with a session made by a task's agents and one messaged by them, at two removes, with and without the permission
 The check before a task is recorded, and stopping onward tasks.
 
 ### W21 Two servers hand over, follow up and stop
@@ -167,7 +167,7 @@ verify: `npm run e2e` with `kill -9` of either server in the middle of a task, a
 depends: W13
 implements: F1 F7 L4 L6 L7 C4 V2
 care: routine
-verify: page tests: make an offer, see the code once, change limits, revoke, and the line that says whether the place lets a task's agent write to other sessions
+verify: page tests: make an offer, see the code once, change limits, revoke, and take an ended link off the list
 `page/incoming.tsx`.
 
 ### W24 Settings of a link to another server
@@ -195,10 +195,10 @@ README, `docs/` pages for a tailnet, a local network and Radius, and the accepte
 
 ### W27 A server restored from a backup
 depends: W16 W17
-implements: T11 T13
+implements: R1 R2
 care: deep
-verify: server tests that open a copied older store beside a newer peer
-Recognises a restored store by a mark kept outside it, and holds its links until an administrator looks.
+verify: server tests that open a copied older store beside a newer peer, with and without the mark
+Recognises a restored store by a mark kept outside it, and ends its links.
 
 ### W28 Security review
 depends: W20 W22 W27

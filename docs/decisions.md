@@ -52,6 +52,14 @@ It makes the answer, the failure and the stop of a task those of its session, an
 
 Pi checks a session maker's rights when a session is made. Making the session in that person's name means a link can never do more than they can at that moment (L3), and it stops working when they lose the place.
 
+### A restored server ends its links
+
+After a restore the two sides remember different things, and nothing in the restored records tells a link revoked since from a live one, or an input that ran since from one that did not. Merging the two histories needs a rule for each kind of record and still leaves cases open. Forming a link again takes one code. Reopen if people restore often enough for that to matter.
+
+### A person who writes in a task's session takes it over
+
+Otherwise the agent's next answer to the caller could repeat what that person wrote, and nobody could say which answer belongs to whom. Allowing or refusing a step the agent asks about is not writing. The caller can start a new task.
+
 ### One input in the session at a time
 
 Pi keeps a plugin's waiting input through a Stop and runs it next, so an input queued behind a run would start after the task was stopped. The receiver therefore keeps follow-ups in its own records and places one only when the session is idle. It also makes each answer belong to one input. The cost is that a follow-up cannot reach an agent in the middle of its work.
