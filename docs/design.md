@@ -52,7 +52,7 @@ Out of scope, each with the reason:
   Starting a task, reading its reports and stopping it are always part of a link.
 - **L5 Only its own tasks.** A caller can name only tasks it started over the same link. It cannot list, read or affect any other session, place, person or link of the receiver, and a request that tries is answered as if the thing named did not exist.
 - **L6 Expiry.** After its expiry a link accepts no new task and no follow-up. Reading reports and stopping still work, so work already handed over can be followed and ended. An administrator of the receiver may set a later expiry, and may tighten or loosen the limits in L4; the change applies from the next request. Tightening does not end tasks already running.
-- **L7 Ended by the receiver.** An administrator of the receiver can revoke a link at any time, whether or not the caller is reachable. From that moment every request over it is refused, including reading and stopping, its key is destroyed, and its unfinished tasks are stopped. A revoked link never works again.
+- **L7 Ended by the receiver.** An administrator of the receiver can revoke a link at any time, whether or not the caller is reachable. From that moment every request over it, including reading and stopping, gets one answer, that the link was revoked, and its unfinished tasks are stopped. The receiver keeps the key for that answer alone until the link's expiry, then destroys it. A revoked link never works again.
 - **L8 Ended by the caller.** An administrator of the caller can remove a link. The caller first asks the receiver to close it, which does on the receiver what revoking does. If the receiver cannot be reached, the caller keeps asking until it is answered or the link's expiry passes, shows that the closing is not confirmed, and uses the link for nothing else meanwhile.
 - **L9 Who may use it on the caller.** A link belongs to a place on the caller. Agents and people there may use it only as that place's administrators allow, and agents may be refused it altogether.
 
@@ -73,9 +73,10 @@ Out of scope, each with the reason:
 - **Q3 Safe to repeat.** Every request is either a read or carries an id chosen by the caller that makes a repeat have no further effect. No request undoes another. So a request delayed, repeated or replayed by anyone, at any time, changes nothing that its first delivery did not change.
 - **Q4 Same id, same content.** A repeat of an id with different content is refused and changes nothing.
 - **Q5 Refusals are uniform to strangers.** Somebody without a valid key gets the same answer whether or not the link, task or offer they name exists. Somebody with a valid key is told why in words.
-- **Q6 Bounded.** The receiver limits the size of every message, and the work it does for a message before it has authenticated it does not grow with the number of its links or tasks.
-- **Q7 Versions.** Each message names its protocol version. A server answers a version it does not support by naming those it does. There is no fallback to weaker protection.
-- **Q8 No wandering.** The caller sends requests only to the addresses its administrator accepted, does not follow redirections, and refuses an address that gives no transport encryption unless it is the same machine.
+- **Q6 Only the receiver's word ends anything.** The caller changes the state of a task or a link only on an answer it has authenticated, on its own administrator's act, or when the expiry it was told has passed by more than a day. An answer that is not authenticated, such as a stranger's refusal or an error from a carrier, counts as no answer: the caller shows that the receiver cannot be reached and keeps trying (T9).
+- **Q7 Bounded.** The receiver limits the size of every message, and the work it does for a message before it has authenticated it does not grow with the number of its links or tasks.
+- **Q8 Versions.** Each message names its protocol version. A server answers a version it does not support by naming those it does. There is no fallback to weaker protection.
+- **Q9 No wandering.** The caller sends requests only to the addresses its administrator accepted, does not follow redirections, and refuses an address that gives no transport encryption unless it is the same machine.
 
 ## 6. Tasks
 
@@ -83,50 +84,55 @@ Out of scope, each with the reason:
 
 A task has one state on each side. The receiver's is the truth; the caller's says what the caller knows.
 
-Receiver:
-
-| State | Meaning | Next |
+| Receiver's state | Meaning | Next |
 | --- | --- | --- |
 | Accepted | Recorded, its session or first input not yet in place | Working, Failed, Stopped |
 | Working | An input is being worked on or waits its turn | Answered, Failed, Stopped |
-| Answered | Every input has been worked on and answered | Working (a follow-up), Failed, Stopped |
+| Answered | Every input has ended (T5) | Working (a follow-up), Failed, Stopped |
 | Failed | The task cannot go on | none |
-| Stopped | Ended by the caller, by a person at the receiver, or with its link | none |
+| Stopped | Ended by the caller or at the receiver | none |
 
-Caller, in addition: **Waiting** (not yet confirmed by the receiver), **Stopping** (a stop is asked for and not yet confirmed), **Refused** (the receiver refused it for good), **Lost** (the receiver no longer knows a task it had confirmed).
+| Caller's state | Meaning | Next |
+| --- | --- | --- |
+| Waiting | Recorded, not yet confirmed by the receiver | any other |
+| Accepted, Working, Answered, Failed, Stopped | As the receiver last reported | as the receiver's, or Stopping, Lost |
+| Stopping | A stop is asked for and not yet confirmed | Stopped, Failed, Refused, Lost |
+| Refused | The receiver refused the start for good, so nothing ran | none |
+| Lost | How the task ended cannot be known any more: the receiver does not know it, or the link ended first | none |
 
 - **T1 One session per task.** Each task runs in a new session made for it, which no other task shares. Its name and its first input say which link it came through and that the text came from another server.
 - **T2 Ends are final.** Failed, Stopped, Refused and Lost never change. Work that should go on after an end is a new task.
-- **T3 Unfinished.** Accepted and Working tasks count towards "tasks at once". A start over that limit is refused for now: the caller keeps the task Waiting and tries again.
-- **T4 Follow-ups.** The receiver holds a follow-up until the task's agent has finished the work under way, then places it. Inputs of one task are worked on one at a time, in the order the caller gave them.
+- **T3 Tasks at once.** Accepted and Working tasks count towards the limit in L4. A start over the limit, and a follow-up that would make an Answered task count again, is refused for now. A refusal for now is not recorded against the id, and the caller tries again (T9).
+- **T4 Follow-ups.** The receiver holds a follow-up until the task's agent has finished the work under way, then places it. Inputs of one task are worked on one at a time, in the order the caller gave them. Each input has its own outcome on the caller: waiting, accepted, ended, or refused. A refused follow-up leaves its task as it is, and whoever asked is told.
+- **T5 End of an input.** An input ends when the work it started in the session has come to rest. It ends with an answer, which is the agent's last message of that work, or without one, with the reason in words: the agent wrote no reply, or a person at the receiver wrote in the session before the work came to rest, in which case the reply is not reported (T16). Work that ends in an error the session does not recover from by itself ends the task as Failed.
 
 ### 6.2 Once, never twice
 
-- **T5 Written before sent.** The caller records a task, with its id, before the first attempt to send it, and the same for every follow-up and stop. After a restart it goes on from the record.
-- **T6 Written before done.** The receiver records a task's id and content before it acts on it, and answers a repeat from the record. It remembers ids for as long as the link exists.
-- **T7 At most once.** An input is placed in front of an agent at most once, whatever crashes, repeats, restarts or losses happen on either side or between. When the receiver cannot tell whether an input was placed, it finds out before it acts again, and never places it on a guess.
-- **T8 Until it is known.** The caller keeps trying to deliver a recorded task until the receiver confirms or refuses it, somebody stops it, or the link ends. Attempts grow further apart, up to one minute. What is not confirmed is never shown as done.
-- **T9 A repeated ask is one task.** An agent's request to hand work over that is run again after a restart of the caller gives the same task, not another one.
-- **T10 Not sent again after confirmation.** The caller never sends the start of a task the receiver once confirmed. If the receiver does not know such a task (restored from an older backup), the caller marks it Lost and tells whoever asked.
+- **T6 Written before sent.** The caller records every start, follow-up and stop, with its id, before the first attempt to send it. After a restart it goes on from the record.
+- **T7 Written before done.** The receiver records the id and content of every start, follow-up and stop it accepts before it acts on it, and answers a repeat from the record. It remembers ids for as long as the link exists.
+- **T8 At most once.** An input is placed in front of an agent at most once, whatever crashes, repeats, restarts or losses happen on either side or between. When the receiver does not know after a crash whether an input was placed, it finds out from the session before it acts again. If the session cannot tell, the task ends as Failed with that reason.
+- **T9 Until it is known.** The caller keeps trying to deliver a start, follow-up or stop until the receiver confirms it or refuses it for good, or the link ends. Attempts grow further apart, up to one minute. A start or follow-up is also given up when its task is stopped; the stop itself is still delivered. What is not confirmed is never shown as done.
+- **T10 A repeated ask is one task.** An agent's request to hand work over that is run again after a restart of the caller gives the same task, not another one.
+- **T11 Not sent again after confirmation.** The caller never sends the start of a task the receiver once confirmed. If the receiver does not know such a task (restored from an older backup), the caller marks it Lost and tells whoever asked.
 
 The session's own recovery is the receiver's: after a crash a server may ask its model again for the step it was in, as it does for its own sessions. That is one input, worked on once to its end.
 
 ### 6.3 Reports
 
-- **T11 Numbered.** The receiver keeps, per link, a numbered list of reports: a task was accepted, an input was answered (with the answer), a task failed (with a reason in words) or was stopped (by whom: caller, receiver or link). A report is recorded with the change it tells.
-- **T12 Followed from where it stopped.** The caller remembers the number of the last report it has recorded and asks for the ones after it. After a restart or a lost connection on either side it goes on from there, so no report is missed and none counts twice.
-- **T13 Soon.** While both servers are up and connected, a report reaches the caller without waiting for a fixed polling interval.
-- **T14 Delivered once to who asked.** An answer or an end of a task that a session's agent started is put in front of that agent once, marked as coming from another server. If that session is gone, the report stays with the task, where people can read it.
-- **T15 Only the caller's own.** An answer is reported only if it answers an input of the caller's. What people at the receiver write in the session, and what the agent answers them, is not reported.
-- **T16 Limited size.** An answer longer than the protocol's limit is cut at the limit, and the report says so.
+- **T12 Numbered.** The receiver keeps, per link, a numbered list of reports: a task was accepted, an input ended (with its answer or the reason there is none), a task failed (with a reason in words) or was stopped (by the caller or at the receiver). A report is recorded together with the change it tells, and has an id of its own besides its number.
+- **T13 Followed from where it stopped.** The caller records each report together with its number and id, and asks for the ones after the last it has. After a restart or a lost connection on either side it goes on from there, so no report is missed. If the receiver's list does not hold that id at that number (it was restored from an older backup), the receiver says so and the caller reads the whole list again. A report about an end the caller has recorded changes nothing.
+- **T14 Soon.** While both servers are up and can reach each other, a report is on the caller within five seconds of being recorded, besides the time the network takes.
+- **T15 Delivered once to who asked.** An answer, an end or a refusal of a task that a session's agent started is put in front of that agent once, marked as coming from another server, under the same rule as T8. If that session is gone, the report stays with the task, where people can read it.
+- **T16 Only the caller's own.** An answer is reported only if it answers an input of the caller's and nobody at the receiver wrote in the session during that work. What people at the receiver write there, and what the agent answers them, is not reported.
+- **T17 Limited size.** An answer longer than the protocol's limit is cut at the limit, and the report says so.
 
 ### 6.4 Stopping
 
-- **T17 A stop wins.** Once the receiver has recorded a stop for a task id, it begins placing no input of that task, including when the stop arrives before the task itself. An input it was placing at that moment is stopped with the rest before the stop is confirmed.
-- **T18 Stops what runs.** A stop ends the work under way in the task's session, including work the session has handed to helpers of its own, in the way a person's stop there does.
-- **T19 Honest.** A stop is shown as done only when the receiver has confirmed that the task ended. Until then it is shown as asked for, and the caller keeps trying (T8).
-- **T20 From either side.** A person who may stop the session at the receiver can stop it there, and the caller is told. Archiving or removing the session stops the task too.
-- **T21 An answer that came first stands.** If a task was answered before the stop arrived, the answer is still reported, followed by the stop.
+- **T18 A stop wins.** Once the receiver has recorded a stop for a task id, it begins placing no input of that task, including when the stop arrives before the task itself. An input it was placing at that moment is stopped with the rest before the stop is confirmed.
+- **T19 Stops what runs.** A stop ends the work under way in the task's session, including helpers that session started on the receiver. Tasks that session handed on over the receiver's own links (section 7) are stopped as well: the receiver asks for it as their caller, and the first stop does not wait for their confirmation.
+- **T20 Honest.** A stop is shown as done only when the receiver has confirmed that the task ended. Until then it is shown as asked for.
+- **T21 From either side.** When a person at the receiver stops the session's work on a caller's input, or archives or removes the session, the task is Stopped and the caller is told. What that person does with the session afterwards is no longer the task.
+- **T22 An end that came first stands.** If an input ended before the stop was recorded, its report is still made, followed by the stop. A stop of a task that has already ended changes nothing and is answered with that end.
 
 ## 7. Links do not chain
 
@@ -161,18 +167,20 @@ The session's own recovery is the receiver's: after a crash a server may ask its
 
 | What happens | What the design gives |
 | --- | --- |
-| The connection drops in the middle of a request | The caller does not know the outcome, repeats the request, and gets the recorded answer (Q3, T6) |
-| The receiver restarts while a task runs | The session resumes on the receiver; the caller reconnects and goes on from its last report (T12) |
-| The receiver crashes between recording a task and placing its input | It finishes from its record on its next start and places the input once (T6, T7) |
-| The caller restarts after an agent asked for a task | It goes on from its record: unconfirmed tasks are sent, confirmed ones followed (T5, T12) |
+| The connection drops in the middle of a request | The caller does not know the outcome, repeats the request, and gets the recorded answer (Q3, T7) |
+| The receiver restarts while a task runs | The session resumes on the receiver; the caller reconnects and goes on from its last report (T13) |
+| The receiver crashes between recording a task and placing its input | It finishes from its record on its next start and places the input once (T7, T8) |
+| The caller restarts after an agent asked for a task | It goes on from its record: unconfirmed tasks are sent, confirmed ones followed (T6, T13) |
 | The caller is off for days | The receiver keeps working and keeps the reports until the link is removed |
-| The receiver is unreachable when a stop is asked | The stop is recorded, shown as not confirmed and sent until confirmed (T19); a start of that task still on its way is refused by T17 once the stop arrives |
-| The stop overtakes the start | The task never runs (T17) |
-| The link is revoked while tasks run | They are stopped, the key is destroyed, and the caller's next request is refused as a stranger's. The caller says the link no longer works and marks its unfinished tasks Lost (L7, Q5) |
+| The receiver is unreachable when a stop is asked | The stop is recorded, shown as not confirmed and sent until confirmed (T20); a start of that task still on its way is refused by T18 once the stop arrives |
+| The stop overtakes the start | The task never runs (T18) |
+| The link is revoked while tasks run | They are stopped, and the caller's next request is told that the link was revoked. The caller shows that and marks every task Lost whose end it does not know (L7, Q6) |
 | The link expires while tasks run | They run on, and can be followed and stopped (L6) |
-| The receiver is restored from an older backup | Confirmed tasks it no longer knows become Lost on the caller and are not sent again (T10) |
-| The caller is restored from an older backup | Tasks it sends again carry the same ids and change nothing; reports it lost are read again (T6, T12) |
-| Clocks differ between the servers | Nothing but the expiry and the offer's life depends on a clock, and both are judged by the receiver's alone |
+| The receiver is restored from an older backup | Confirmed tasks it no longer knows become Lost on the caller and are not sent again (T11) |
+| The caller is restored from an older backup | Tasks it sends again carry the same ids and change nothing; reports it lost are read again (T7, T13) |
+| Something else answers at the receiver's address, or a carrier answers with an error | It cannot authenticate its answer, so nothing changes on the caller but what it shows about reachability (Q6) |
+| The receiver is restored from a backup older than a revocation | The link is back as the backup held it. A restored server lists its links as needing a look, and none of them accepts a request until an administrator confirms it |
+| Clocks differ between the servers | The receiver's clock alone decides an offer's life and a link's expiry. The caller's is used only to give up on a receiver that has been silent past the expiry, with a day's margin (Q6) |
 
 ## 11. Accepted limits
 
