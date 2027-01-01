@@ -608,7 +608,8 @@ class World {
 		check(!this.stopped.has(task.id), "T18", `placed input after a stop of ${task.id} was recorded`);
 		const earlier = this.placed.get(input);
 		if (earlier !== undefined) {
-			check(earlier < this.receiverEpoch && !this.restoreDetected, "T8", `placed input twice: ${input}`);
+			// Section 11 permits a restored receiver to place again until it learns it went back.
+			check(earlier < this.receiverEpoch && this.receiver.state === "active", "T8", `placed input twice: ${input}`);
 			this.counts.restoredPlacements++;
 		}
 		check(session.running === undefined, "T4", "placed an input while another input was at work");
@@ -1091,6 +1092,12 @@ export const examples: readonly {
 		reserved: 0,
 		expected: { restoredPlacements: 1, r2Closures: 0 },
 		steps: [...begin(1), ["save-receiver"], ...lane(1, 6), ["restore-receiver"], ...lane(1, 6)],
+	},
+	{
+		name: "T8 R2 seed 1084254 places again before the receiver learns of its restore",
+		reserved: 0,
+		expected: { restoredPlacements: 1, r2Closures: 1 },
+		steps: [["start", 2], ["send", 2], ["start", 3], ["send", 3], ["poll"], ["deliver", 7, 3], ["lane", 3, 4], ["lane", 3, 1], ["start", 1, 4], ["lose", 7, 4], ["lane", 3, 1], ["follow", 2, 4], ["save-receiver"], ["send", 2, 1], ["send", 3, 3], ["lane", 3, 1], ["poll", 2, 1], ["follow", 3, 2], ["follow", 1, 4], ["lane", 1, 4], ["lane", 1, 3], ["start", 2, 4], ["deliver", 7, 1], ["send", 1, 4], ["stranger", 2, 2], ["lane", 3, 1], ["poll", 2, 3], ["deliver", 6, 2], ["deliver", 7, 2], ["restore-receiver"], ["lose", 0, 4], ["deliver", 0, 3], ["lane", 3, 1], ["crash-caller", 2, 1]],
 	},
 	{
 		name: "R2 a restored receiver no longer holds the cursor",
