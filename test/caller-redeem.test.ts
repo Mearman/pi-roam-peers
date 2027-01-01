@@ -19,7 +19,7 @@ import { OneThing, Things } from "@earendil-works/pi-roam/v1/server";
 import { Secrets, valueUnavailable } from "@earendil-works/pi-roam/v1/server/secrets";
 import { owner, type TestServer, testServer, within } from "@earendil-works/pi-roam/v1/testing";
 import { newRecord, OutgoingStore } from "../caller/store.ts";
-import { OutgoingKind } from "../contract.ts";
+import { IncomingKind, OutgoingKind } from "../contract.ts";
 import { parseAddress } from "../core/address.ts";
 import { randomBytes, toBase64url } from "../core/bytes.ts";
 import { encodeCode, type Offer } from "../core/code.ts";
@@ -125,7 +125,7 @@ async function receiver(t: TestContext) {
 		switch (request.op) {
 			case "confirm":
 				if (confirmations++ === 0) res.destroy();
-				else say({ ok: true, name: "Ignored confirmation claim" });
+				else say({ ok: true });
 				break;
 			case "close":
 				closed++;
@@ -354,3 +354,45 @@ for (const { step, settle } of [
 		assert.deepEqual(live.server.errors, []);
 	});
 }
+
+it("F5, F6 and L8: real incoming and outgoing links form and close through Pi's HTTP route", async (t) => {
+	const { server } = await caller(t);
+	const workspace = await server.host.root(async (ctx) => (await ctx.get(Things, {})).pi({}, ctx), context);
+	const outgoing = await makeLink(server, workspace);
+	await asOwner(server, async (ctx) => {
+		const place = await ctx.get(Workspace, { workspace });
+		assert.ok(place.makeThing);
+		const { thing: incoming } = await place.makeThing(
+			{
+				kind: IncomingKind.name,
+				name: "Incoming peer",
+				input: { limits: DEFAULT_LIMITS, lifeDays: 2 },
+			},
+			ctx,
+		);
+		const receiver = await ctx.get(IncomingKind.contract, { workspace, thing: incoming });
+		const caller = await ctx.get(OutgoingKind.contract, { workspace, thing: outgoing });
+		assert.ok(receiver.offer && receiver.link);
+		assert.ok(caller.redeem && caller.close && caller.link);
+		const { code } = await receiver.offer({}, ctx);
+		await caller.redeem({ code }, ctx);
+		await Promise.all([
+			until(receiver.link, (link) => link.state === "in-use", within("the incoming link in use", ctx)),
+			until(caller.link, (link) => link.state === "in-use", within("the outgoing link in use", ctx)),
+		]);
+		await caller.close(ctx);
+		await Promise.all([
+			until(
+				receiver.link,
+				(link) => link.state === "ended" && link.why === "closed",
+				within("the incoming link ended", ctx),
+			),
+			until(
+				caller.link,
+				(link) => link.state === "closed" && link.confirmed,
+				within("the outgoing link closed", ctx),
+			),
+		]);
+	});
+	assert.deepEqual(server.errors, []);
+});

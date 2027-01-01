@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { hostname } from "node:os";
 import {
 	type Ctx,
 	invalid,
@@ -9,7 +8,7 @@ import {
 	type WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import { Things } from "@earendil-works/pi-roam/v1/server";
-import { Secrets, withSecret } from "@earendil-works/pi-roam/v1/server/secrets";
+import { type Sealed, Secrets, withSecret } from "@earendil-works/pi-roam/v1/server/secrets";
 import { compile, lit, obj, str } from "@earendil-works/pi-schema";
 import type { ReachFailure, Terms } from "../contract.ts";
 import { parseAddress } from "../core/address.ts";
@@ -65,16 +64,6 @@ export function readCode(code: string): Terms {
 	const offer = offerCode(code);
 	offer.secret.fill(0);
 	return termsOf(offer);
-}
-
-function callerName(): string {
-	const name = hostname();
-	return Claim.check(name) ? name : "Pi";
-}
-
-// Version 1's confirm schema has a name until the receiver's name-free confirm lands.
-function confirm(): Extract<Request, { op: "confirm" }> {
-	return { op: "confirm", name: callerName() };
 }
 
 function redemptionFrom(bytes: Uint8Array): RedemptionState {
@@ -178,12 +167,12 @@ export class CallerLinks {
 	}
 
 	/** Records a redemption and its exact request before the job may touch the network. */
-	async redeem(thing: ThingId, place: WorkspaceId, code: string, ctx: CtxHere): Promise<null> {
+	async redeem(thing: ThingId, place: WorkspaceId, code: string, hostname: string, ctx: CtxHere): Promise<null> {
 		const enteredAt = Date.now();
 		const offer = offerCode(code);
 		let state: RedemptionState;
 		try {
-			state = beginRedemption(offer, randomBytes, callerName()).state;
+			state = beginRedemption(offer, randomBytes, Claim.check(hostname) ? hostname : "Pi").state;
 		} catch (error) {
 			if (!(error instanceof CoreError)) throw error;
 			throw invalid("args", error.message);
@@ -412,7 +401,7 @@ export class CallerLinks {
 	): Promise<void> {
 		const { thing, run } = prepared.row;
 		const secrets = await ctx.get(Secrets, {});
-		const request = progress.step === "closing" ? ({ op: "close" } as const) : confirm();
+		const request: Request = { op: progress.step === "closing" ? "close" : "confirm" };
 		const ask = (key: Uint8Array) => {
 			const link: CallLink = {
 				key,
@@ -454,11 +443,7 @@ export class CallerLinks {
 		});
 	}
 
-	async #withSealed<T>(
-		sealed: import("@earendil-works/pi-roam/v1/server/secrets").Sealed,
-		use: (key: Uint8Array) => Promise<T>,
-		ctx: CtxHere,
-	): Promise<T> {
+	async #withSealed<T>(sealed: Sealed, use: (key: Uint8Array) => Promise<T>, ctx: CtxHere): Promise<T> {
 		const key = await (await ctx.get(Secrets, {})).unseal({ sealed }, ctx);
 		try {
 			return await use(key);
