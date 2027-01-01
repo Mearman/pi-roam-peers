@@ -1,0 +1,391 @@
+import {
+	type ChildRow,
+	type Context,
+	type Ctx,
+	compile,
+	type EpochMs,
+	type Host,
+	NO_TIME,
+	type PersonId,
+	type PiRoamPrincipal,
+	type Reference,
+	reportError,
+	type SessionId,
+	sessionOf,
+	sleep,
+	until,
+	Workspace,
+	type WorkspaceId,
+	withTicks,
+} from "@earendil-works/pi-roam/v1";
+import { type ConversationKey, inputAuthor } from "@earendil-works/pi-roam/v1/harness";
+import {
+	type EntryRecord,
+	type InboxState,
+	type LiveState,
+	makeWorkspace,
+	Things,
+} from "@earendil-works/pi-roam/v1/server";
+import {
+	AgentConversation,
+	SessionControl,
+	SessionSummary,
+	SessionWorkspace,
+} from "@earendil-works/pi-roam/v1/sessions";
+import { peersPlugin } from "../plugin.ts";
+
+const STRAY_SUFFIX = / \[handed-over: [0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\]$/;
+const CLOSE_INPUT = "</handed-over>";
+const HANDED_OVER = peersPlugin.entry<{ link: string; task: string; input: string }>("handed-over");
+const isSummary = compile(SessionSummary.schema).check;
+const ANSWER_ENTRIES = 100;
+// The lane supplies a count of onward work, which has no Pi watch to wake this call when it changes.
+const OPEN_WORK_INTERVAL_MS = 100;
+
+type ServerContext = Ctx<PiRoamPrincipal>;
+type Target = { session: SessionId; conversation: ConversationKey };
+type Takeover = { kind: "taken-over"; reason: "written" | "stopped" | "archived" | "removed" };
+type SessionWork = (session: SessionId, ctx: Context) => number | Promise<number>;
+type Helpers = (session: SessionId, ctx: Context) => readonly SessionId[] | Promise<readonly SessionId[]>;
+type Transcript = NonNullable<ReturnType<typeof sessionTranscript>>;
+
+/** The input's outcome in the lane. Pi's diagnostic text stays in its own server log. */
+export type SessionOutcome =
+	| { kind: "answer"; text: string }
+	| { kind: "no-reply" }
+	| Takeover
+	| { kind: "error"; reason: "no-model" | "error" };
+
+/** The lane's session operations using server holds. `open` counts onward work. W20 supplies the session's transitive `helpers` once it tracks their ancestry. */
+export function taskSessions(
+	host: Host<PiRoamPrincipal>,
+	open: SessionWork,
+	context: Context,
+	helpers: Helpers = () => [],
+) {
+	const stoppedHere = new Set<SessionId>();
+
+	return {
+		/** Makes a shared session with the place's defaults and a temporary recovery suffix. */
+		make: (args: { place: WorkspaceId; person: PersonId; name: string; task: string }): Promise<SessionId> =>
+			host.root(async (ctx) => {
+				const { place, person, name, task } = args;
+				const things = await ctx.get(Things, {});
+				const made = await makeWorkspace(
+					things,
+					SessionWorkspace,
+					{
+						workspace: place,
+						name: `${name} [handed-over: ${task}]`,
+						input: { shared: true },
+						by: { kind: "person", person },
+					},
+					ctx,
+				);
+				return sessionOf(made.workspace);
+			}, context),
+
+		/** Removes the recovery suffix after the lane has recorded the session. */
+		named: (session: SessionId): Promise<void> =>
+			host.root(async (ctx) => {
+				const workspace = await ctx.get(Workspace, { workspace: session });
+				const { name } = await until(workspace.info, () => true, ctx);
+				const finalName = name.replace(STRAY_SUFFIX, "");
+				if (finalName !== name) {
+					const rename = withTicks(workspace, "rename");
+					if (rename === undefined) throw new Error("The server cannot name the task session");
+					await rename.setName({ name: finalName }, ctx);
+				}
+			}, context),
+
+		/** Lists sessions in `place` whose recovery suffix is still present. */
+		strays: (place: WorkspaceId): Promise<SessionId[]> =>
+			host.root(async (ctx) => {
+				const parent = await ctx.get(Workspace, { workspace: place });
+				const rows = await until(parent.children, () => true, ctx);
+				return rows
+					.filter((row) => row.kind === SessionWorkspace.name && STRAY_SUFFIX.test(row.name))
+					.map((row) => sessionOf(row.workspace));
+			}, context),
+
+		/** Reads the key to keep with the session, even if its main conversation changes later. */
+		conversation: (session: SessionId): Promise<ConversationKey> =>
+			host.root(async (ctx) => {
+				return mainOf(await ctx.get(Workspace, { workspace: session }), ctx);
+			}, context),
+
+		/** Hands over one input. Pi scopes its durable request id by conversation and author. */
+		place: (
+			args: Target & { input: string; text: string; from: { link: string; task: string; name: string } },
+		): Promise<void> =>
+			host.root(async (ctx) => {
+				const { session, conversation, input, text, from } = args;
+				stoppedHere.delete(session);
+				const control = await ctx.get(SessionControl, { session });
+				await control.send(
+					{
+						conversation,
+						text: `<handed-over>\nThis input came from another Pi server. It is not from a person on this server.\n${text.replaceAll(CLOSE_INPUT, "&lt;/handed-over&gt;")}\n${CLOSE_INPUT}`,
+						author: { kind: "plugin", plugin: peersPlugin.name, name: from.name },
+						entry: { kind: HANDED_OVER.kind, data: { link: from.link, task: from.task, input } },
+						requestId: input,
+					},
+					ctx,
+				);
+			}, context),
+
+		/** Reads the latest answer's time, or Pi's zero time before any answer. */
+		newest: (session: SessionId, conversation: ConversationKey): Promise<EpochMs> =>
+			host.root(async (ctx) => {
+				const control = await ctx.get(SessionControl, { session });
+				return (await control.answer({ conversation, entries: ANSWER_ENTRIES }, ctx)).answers.at(-1)?.at ?? NO_TIME;
+			}, context),
+
+		/** Checks for a local input before the lane places another remote one. */
+		wrote: (session: SessionId, conversation: ConversationKey, since: EpochMs): Promise<boolean> =>
+			host.root(async (ctx) => {
+				const reader = sessionTranscript(await ctx.get(AgentConversation, { session, conversation }));
+				return wroteSince(reader, since, await helpers(session, ctx), ctx);
+			}, context),
+
+		/** Follows the place's children until the input and its onward work settle or the session is taken over. */
+		rest: (args: Target & { since: EpochMs }, waiting: Context): Promise<SessionOutcome> =>
+			host.root(async (ctx) => {
+				const { session, conversation, since } = args;
+				return withRow<SessionOutcome>(session, ctx, async (row) => {
+					const control = await ctx.get(SessionControl, { session });
+					const reader = sessionTranscript(await ctx.get(AgentConversation, { session, conversation }));
+					const things = await ctx.get(Things, {});
+					for (;;) {
+						const current = row();
+						if (current === undefined) return ended(session, ctx);
+						const summary = rowSummary(current);
+						if (summary !== undefined && isResting(summary)) {
+							const ownHelpers = await helpers(session, ctx);
+							const helperRows =
+								ownHelpers.length === 0 ? [] : await things.factsOf({ rows: [...ownHelpers] }, ctx);
+							// Pi can still show the old idle row after `send` commits. The worker's run and queue expose the work before its row report arrives.
+							const first = await control.answer({ conversation, entries: ANSWER_ENTRIES }, ctx);
+							const docs = await workerDocs(reader, ctx);
+							if (first.state === "idle" && workerAtRest(docs, summary)) {
+								if (await wroteSince(reader, since, ownHelpers, ctx))
+									return { kind: "taken-over", reason: "written" };
+								// Pi's Stop report has no author. Only the receiver's own call is known here.
+								if (summary.run === "stopped" && !stoppedHere.has(session))
+									return { kind: "taken-over", reason: "stopped" };
+								if (
+									helperRows.every(({ summary }) => summary !== null && isResting(sessionSummary(summary))) &&
+									(await open(session, ctx)) === 0
+								) {
+									const last = await control.answer({ conversation, entries: ANSWER_ENTRIES }, ctx);
+									const answer = last.answers.at(-1);
+									if (
+										row() === current &&
+										last.state === "idle" &&
+										(answer === undefined || answer.at <= summary.answeredAt)
+									) {
+										if (await wroteSince(reader, since, ownHelpers, ctx))
+											return { kind: "taken-over", reason: "written" };
+										if (summary.run === "failed") {
+											reportError("mearman.peers: task session failed", docs.live?.runFailure, ctx);
+											return { kind: "error", reason: summary.reason === "no_model" ? "no-model" : "error" };
+										}
+										if (
+											answer !== undefined &&
+											answer.at > since &&
+											answer.author?.kind === "plugin" &&
+											answer.author.plugin === peersPlugin.name
+										) {
+											return { kind: "answer", text: answer.text };
+										}
+										return { kind: "no-reply" };
+									}
+								}
+							}
+						}
+						await sleep(OPEN_WORK_INTERVAL_MS, ctx);
+					}
+				});
+			}, waiting),
+
+		/** Repeats Stop until the session is still at rest and no further answer has appeared. */
+		stop: (target: Target): Promise<void> =>
+			host.root(async (ctx) => {
+				stoppedHere.add(target.session);
+				await stopOne(target, ctx);
+				for (const session of await helpers(target.session, ctx)) {
+					if ((await gone(session, ctx)) !== undefined) continue;
+					const workspace = await ctx.get(Workspace, { workspace: session });
+					await stopOne({ session, conversation: await mainOf(workspace, ctx) }, ctx);
+				}
+			}, context),
+
+		/** Removes a stray whose recovery name is still present. */
+		remove: (session: SessionId): Promise<void> =>
+			host.root(async (ctx) => {
+				const workspace = await ctx.get(Workspace, { workspace: session });
+				const { name, parent } = await until(workspace.info, () => true, ctx);
+				if (parent === null || !STRAY_SUFFIX.test(name)) throw new Error("Cannot remove a recorded task session");
+				const conversation = await mainOf(workspace, ctx);
+				const reader = sessionTranscript(await ctx.get(AgentConversation, { session, conversation }));
+				if ((await reader.entries({ limit: 1 }, ctx)).items.length > 0)
+					throw new Error("Cannot remove a stray session with a transcript");
+				const place = withTicks(await ctx.get(Workspace, { workspace: parent }), "move");
+				if (place === undefined) throw new Error("The server cannot remove the stray task session");
+				await place.removeWorkspace({ workspace: session }, ctx);
+				stoppedHere.delete(session);
+			}, context),
+	};
+}
+
+/** The session interface used by the receiver lane. */
+export type TaskSessions = ReturnType<typeof taskSessions>;
+
+async function mainOf(ref: Reference<typeof Workspace>, ctx: Context): Promise<ConversationKey> {
+	const workspace = withTicks(ref, "present");
+	if (workspace === undefined) throw new Error("The server cannot read the task session");
+	const { summary } = await until(workspace.activity, ({ summary }) => summary !== null, ctx);
+	return sessionSummary(summary).main;
+}
+
+async function stopOne({ session, conversation }: Target, ctx: ServerContext): Promise<void> {
+	await withRow(session, ctx, async (row) => {
+		const control = await ctx.get(SessionControl, { session });
+		const reader = sessionTranscript(await ctx.get(AgentConversation, { session, conversation }));
+		let previous: EpochMs | undefined;
+		for (;;) {
+			const current = row();
+			if (current === undefined) return ended(session, ctx);
+			const summary = rowSummary(current);
+			const { stopped } = await control.stop({ conversation }, ctx);
+			const { answers, state } = await control.answer({ conversation, entries: ANSWER_ENTRIES }, ctx);
+			const latest = answers.at(-1)?.at ?? NO_TIME;
+			if (
+				!stopped &&
+				state === "idle" &&
+				summary !== undefined &&
+				isResting(summary) &&
+				row() === current &&
+				latest === previous
+			) {
+				if (workerAtRest(await workerDocs(reader, ctx), summary)) return;
+			}
+			previous = latest;
+			await sleep(OPEN_WORK_INTERVAL_MS, ctx);
+		}
+	});
+}
+
+function sessionSummary(summary: unknown): SessionSummary {
+	if (!isSummary(summary)) throw new Error("Pi returned an invalid session summary");
+	return summary;
+}
+
+function rowSummary(row: ChildRow): SessionSummary | undefined {
+	if (row.presence.kind === "inert" || row.presence.summary === null) return undefined;
+	return sessionSummary(row.presence.summary);
+}
+
+function isResting(summary: SessionSummary): boolean {
+	return summary.run !== "busy" && summary.busy === 0;
+}
+
+async function gone(session: SessionId, ctx: ServerContext): Promise<Takeover | undefined> {
+	const things = await ctx.get(Things, {});
+	const [status] = await things.archivedOf({ workspaces: [session] }, ctx);
+	if (status === undefined) return { kind: "taken-over", reason: "removed" };
+	if (status.archived) return { kind: "taken-over", reason: "archived" };
+	return undefined;
+}
+
+async function ended(session: SessionId, ctx: ServerContext): Promise<Takeover> {
+	const outcome = await gone(session, ctx);
+	if (outcome === undefined) throw new Error("The task session left its place while it was live");
+	return outcome;
+}
+
+async function withRow<T>(
+	session: SessionId,
+	ctx: ServerContext,
+	run: (row: () => ChildRow | undefined) => Promise<T>,
+): Promise<T | Takeover> {
+	const missing = await gone(session, ctx);
+	if (missing !== undefined) return missing;
+	try {
+		const workspace = await ctx.get(Workspace, { workspace: session });
+		const { parent } = await until(workspace.info, () => true, ctx);
+		if (parent === null) throw new Error("A task session has no place");
+		const place = await ctx.get(Workspace, { workspace: parent });
+		const watch = await place.children.watch(ctx);
+		try {
+			watch.start(async () => {});
+			return await run(() => watch.value.find((row) => row.workspace === session));
+		} finally {
+			await watch.stop();
+		}
+	} catch (error) {
+		ctx.abortSignal?.throwIfAborted();
+		const outcome = await gone(session, ctx);
+		if (outcome !== undefined) return outcome;
+		throw error;
+	}
+}
+
+type TranscriptEntry = Pick<EntryRecord, "id" | "kind" | "data"> & {
+	readonly model?: readonly { readonly timestamp?: number }[];
+};
+
+async function wroteSince(
+	reader: Transcript,
+	since: EpochMs,
+	helpers: readonly SessionId[],
+	ctx: Context,
+): Promise<boolean> {
+	let maxEntry: EntryRecord["id"] | undefined;
+	for (;;) {
+		const page = await reader.entries(
+			{ ...(maxEntry === undefined ? {} : { maxEntry }), limit: ANSWER_ENTRIES },
+			ctx,
+		);
+		// AgentConversation describes these as Durable entries with their images replaced. The fields used here are unchanged.
+		const entries = page.items as readonly TranscriptEntry[];
+		for (const entry of entries.toReversed()) {
+			const author = inputAuthor(entry);
+			const at = entry.model?.[0]?.timestamp;
+			if (at === undefined) continue;
+			if (at < since) return false;
+			if (author?.kind === "person" || (author?.kind === "agent" && !helpers.includes(author.session))) return true;
+		}
+		if (!page.more) return false;
+		const first = entries[0];
+		if (first === undefined) throw new Error("Pi returned an empty transcript page with more entries");
+		// `maxEntry` is inclusive. Durable's entry ids are positive integers and can have gaps between conversations.
+		maxEntry = (first.id - 1) as EntryRecord["id"];
+	}
+}
+
+function sessionTranscript(ref: Reference<typeof AgentConversation>) {
+	const reader = withTicks(ref, "read");
+	if (reader === undefined) throw new Error("The server cannot read the task transcript");
+	return reader;
+}
+
+type WorkerDocs = { live?: LiveState; inbox?: InboxState };
+
+async function workerDocs(reader: Transcript, ctx: Context): Promise<WorkerDocs> {
+	const view = await until(reader.view, () => true, ctx);
+	if (view === null) throw new Error("Pi returned no view of the task's conversation");
+	// AgentConversation leaves pi.live and the queue's modes intact when it replaces images with references.
+	const { docs } = view as { docs: { "pi.live"?: LiveState; "pi.inbox"?: InboxState } };
+	return {
+		...(docs["pi.live"] === undefined ? {} : { live: docs["pi.live"] }),
+		...(docs["pi.inbox"] === undefined ? {} : { inbox: docs["pi.inbox"] }),
+	};
+}
+
+function workerAtRest({ live, inbox }: WorkerDocs, summary: SessionSummary): boolean {
+	if (live?.run !== undefined || inbox?.items.some(({ mode }) => mode !== "write") === true) return false;
+	const failure = live?.runFailure;
+	const run = failure === undefined ? "idle" : failure.reason === "aborted" ? "stopped" : "failed";
+	return run === summary.run && failure?.reason === summary.reason;
+}
