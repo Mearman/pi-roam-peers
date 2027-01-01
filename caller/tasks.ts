@@ -207,13 +207,30 @@ const NoticesV1 = peersPlugin.table("outgoing-notices", {
 	key: ["thing", "id"],
 });
 
-/** W25 reads the recorded result alongside the task's input or terminal outcome. */
-export const Notices = evolveTable(NoticesV1, (edit) =>
+const NoticesV2 = evolveTable(NoticesV1, (edit) =>
 	edit
 		.add("attempt", opt(json(DeliveryAttempt, { version: 1 })))
 		.add("result", opt(json(DeliveryResult, { version: 1 })))
 		.index("pending", ["delivered", "thing", "id"]),
 );
+
+// Version two notices have no queue position. The first delivery orders the pending ones from the stored reports.
+const UNORDERED_NOTICE = 0;
+
+/** W25 reads the recorded result alongside the task's input or terminal outcome. */
+export const Notices = evolveTable(NoticesV2, (edit) =>
+	edit
+		.add("position", int({ default: UNORDERED_NOTICE }))
+		.dropIndex("pending")
+		.index("pending", ["delivered", "position"]),
+);
+
+const NoticeQueue = peersPlugin.table("outgoing-notice-queue", {
+	version: 1,
+	columns: { id: str(), last: int() },
+	key: ["id"],
+});
+const NOTICE_QUEUE = { id: "delivery" };
 
 type TaskRow = { thing: ThingId; task: string; askedAt: number; endedAt?: number; attempts: number; revision?: number };
 
@@ -271,6 +288,8 @@ export function taskTables(self: Pick<StoreSelf<PiRoamPrincipal>, "table">) {
 	const inputs = self.table(Inputs);
 	const reports = self.table(Reports);
 	const notices = self.table(Notices);
+	const queue = self.table(NoticeQueue);
+	const pending = query(Notices).where((row) => eq(row.delivered, false));
 
 	async function possiblyUndelivered(tx: Tx, thing: ThingId, id: string): Promise<boolean> {
 		const notice = await tx.get(notices, { thing, id });
@@ -329,17 +348,75 @@ export function taskTables(self: Pick<StoreSelf<PiRoamPrincipal>, "table">) {
 		tx.put(tasks, { ...row, endedAt, record, revision: (row.revision ?? 0) + 1 });
 	}
 
-	function tell(tx: Tx, thing: ThingId, entries: readonly Notice[]): void {
+	async function tell(tx: Tx, thing: ThingId, entries: readonly Notice[]): Promise<void> {
+		if (entries.length === 0) return;
+		let position = (await tx.get(queue, NOTICE_QUEUE))?.last ?? 0;
+		// The report fold supplies notices in report order, with each report's outcomes in input order.
 		for (const notice of entries) {
 			tx.put(notices, {
 				thing,
 				id: notice.id,
 				delivered: false,
+				position: ++position,
 				record: notice,
 				attempt: undefined,
 				result: undefined,
 			});
 		}
+		tx.put(queue, { ...NOTICE_QUEUE, last: position });
+	}
+
+	async function orderOldNotices(tx: Tx) {
+		const old = await Array.fromAsync(
+			tx.rows(
+				notices,
+				pending.where((row) => eq(row.position, UNORDERED_NOTICE)),
+			),
+		);
+		const ordered = [];
+		for (const [thing, rows] of Map.groupBy(old, ({ thing }) => thing)) {
+			const ends = new Map<string, number>();
+			for await (const { record } of tx.rows(
+				reports,
+				query(Reports).where((row) => eq(row.thing, thing)),
+			)) {
+				if (record.kind === "stopped" || record.kind === "failed") ends.set(record.task, record.number);
+			}
+			const positions = new Map<string, number>();
+			for await (const row of tx.rows(
+				inputs,
+				query(Inputs).where((row) => eq(row.thing, thing)),
+			)) {
+				positions.set(`input:${row.task}:${row.record.id}`, row.position);
+			}
+			const ranked = rows.map((row) => {
+				const { record } = row;
+				if (!readNotice(record)) throw new Error("Invalid outgoing task notice");
+				let number: number | undefined;
+				if (record.kind === "task" || record.outcome.kind === "cut-short" || record.outcome.kind === "dropped") {
+					number = ends.get(record.task);
+				} else if (record.outcome.kind === "answered") {
+					number = record.outcome.report.number;
+				}
+				return { row, number, inputPosition: positions.get(row.id) };
+			});
+			// Unnumbered outcomes have no recoverable report order. Within a terminal report the task notice follows its inputs.
+			ranked.sort((a, b) => {
+				if (a.number !== b.number) {
+					if (a.number === undefined) return 1;
+					if (b.number === undefined) return -1;
+					return a.number - b.number;
+				}
+				if (a.inputPosition === undefined) return b.inputPosition === undefined ? 0 : 1;
+				return b.inputPosition === undefined ? -1 : a.inputPosition - b.inputPosition;
+			});
+			ordered.push(...ranked.map(({ row }) => row));
+		}
+		// Existing notices precede positions allocated after the upgrade. Keep their receipts and delivery attempts.
+		ordered.forEach(({ thing, id }, index) => {
+			tx.update(notices, { thing, id }, { position: index - ordered.length });
+		});
+		return ordered[0];
 	}
 
 	async function endTasks(
@@ -353,7 +430,7 @@ export function taskTables(self: Pick<StoreSelf<PiRoamPrincipal>, "table">) {
 			const task = applied?.get(row.task) ?? row.record;
 			const change = step(task, { kind: "link-ended", reason }, now);
 			save(tx, row, change.task, now, row.record);
-			tell(tx, thing, change.tell);
+			await tell(tx, thing, change.tell);
 		}
 	}
 
@@ -403,22 +480,28 @@ export function taskTables(self: Pick<StoreSelf<PiRoamPrincipal>, "table">) {
 		save,
 		tell,
 		nextNotice: async (tx: Tx): Promise<Static<typeof PendingNotice>> => {
-			const pending = query(Notices).where((row) => eq(row.delivered, false));
-			for await (const { thing, id, record, attempt, result } of tx.rows(notices, pending)) {
-				if (!readNotice(record)) throw new Error("Invalid outgoing task notice");
-				const first = await tx.get(inputs, { thing, task: record.task, position: 0 });
-				if (first?.record.request.op !== "start") throw new Error("An outgoing notice has no task start");
-				const { name } = first.record.request;
-				return {
-					thing,
-					id,
-					notice: record,
-					...(name === undefined ? {} : { name }),
-					...(attempt === undefined ? {} : { attempt }),
-					...(result === undefined ? {} : { result }),
-				};
-			}
-			return null;
+			const [head] = (
+				await tx.page(
+					notices,
+					pending.orderBy((row) => row.position, "asc"),
+					1,
+				)
+			).items;
+			const row = head?.position === UNORDERED_NOTICE ? await orderOldNotices(tx) : head;
+			if (row === undefined) return null;
+			const { thing, id, record, attempt, result } = row;
+			if (!readNotice(record)) throw new Error("Invalid outgoing task notice");
+			const first = await tx.get(inputs, { thing, task: record.task, position: 0 });
+			if (first?.record.request.op !== "start") throw new Error("An outgoing notice has no task start");
+			const { name } = first.record.request;
+			return {
+				thing,
+				id,
+				notice: record,
+				...(name === undefined ? {} : { name }),
+				...(attempt === undefined ? {} : { attempt }),
+				...(result === undefined ? {} : { result }),
+			};
 		},
 		noticeResult: async (tx: Tx, key: Static<typeof NoticeKey>) => (await tx.get(notices, key))?.result ?? null,
 		markNotice: async (tx: Tx, { thing, id, attempt, result, complete }: Static<typeof NoticeProgress>) => {
