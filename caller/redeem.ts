@@ -340,7 +340,12 @@ export class CallerLinks {
 			await this.#clean(failed, ctx);
 			return;
 		}
-		if (progress.step !== "redeeming" && progress.step !== "confirm-pending" && progress.step !== "closing" && progress.step !== "formed") {
+		if (
+			progress.step !== "redeeming" &&
+			progress.step !== "confirm-pending" &&
+			progress.step !== "closing" &&
+			progress.step !== "formed"
+		) {
 			await this.#clean(row, ctx);
 			return;
 		}
@@ -436,7 +441,10 @@ export class CallerLinks {
 				await this.#failure(row, progress, result.failure, ctx);
 				return;
 			}
-			const fields = { ...linkFields(progress), ...answered(progress, result.answer.terms, result.address, Date.now()) };
+			const fields = {
+				...linkFields(progress),
+				...answered(progress, result.answer.terms, result.address, Date.now()),
+			};
 			if (result.kind === "refused" && result.answer.code === "revoked") {
 				await this.#end(row, { kind: "revoked", answer: fields }, ctx);
 			} else if (result.kind === "refused" && result.answer.code === "gone_back" && progress.step !== "closing") {
