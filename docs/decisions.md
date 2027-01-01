@@ -126,6 +126,10 @@ Pi Roam 1.12.0 pins `ws` 8.23.2, which has two advisories fixed in 8.23.4. The p
 
 R1 has a server end every link it holds when its records were put back. The receiver's links and the caller's live in two stores, and Pi runs no transaction across two stores. Each store keeps its own mark and ends its own links in one transaction of its own. That is enough, because every link is held by exactly one store, and both checks run before anything is sent, answered or placed.
 
+### Every changed table definition gets a new version
+
+Keep the definition of every existing table version and add an `evolveTable` step for each change. A changed JSON column schema also takes a new column version and a cell migration. The [definition snapshot test](../test/table-versions.test.ts) checks Pi's fingerprint for each version. Update the snapshot by adding the new version and test a restart with rows written under the previous definition. [Pi Roam's stored data guide](https://github.com/earendil-works/pi/blob/v1.12.0/apps/roam/docs/data.md)
+
 ## Discovery
 
 ### Tailnet suggestions use the peer's full DNS name
