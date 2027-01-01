@@ -1,0 +1,142 @@
+# Linking servers: implementation plan
+
+How the [design](design.md) is built as a plugin for [Pi Roam](https://github.com/earendil-works/pi/tree/main/apps/roam), and in what order. Requirement ids (L1, Q3, T7) are the design's. Choices with reasons are in [decisions.md](decisions.md). An issue exists for every work item here and carries its id (W1, W2, ...).
+
+## 1. Ground
+
+- Published `@earendil-works/pi-roam` 1.12.0 or newer 1.x, as peer and development dependency. Only its documented entry points (`/v1`, `/v1/server`, `/v1/worker`, `/v1/web`, `/v1/<plugin>`, `/v1/testing`) are imported.
+- Node 26.15.1 or newer, which Pi Roam needs itself.
+- The plugin is installed on both servers. Either can be caller, receiver or both.
+- One repository, one plugin, published as source (Pi builds it). Plugin name `mearman.peers`.
+
+## 2. Layout
+
+```text
+plugin.json  plugin.ts  messages.ts     the manifest, the maker of names, every text people read
+contract.ts                             the kinds and their ids, for every host
+own.ts  own.server.ts                   what only this plugin's facets share
+server.ts  worker.ts  web.tsx           the three facets: they only register what the folders below define
+core/                                   the protocol and the state machines: no import of Pi Roam, no I/O
+  bytes.ts  code.ts  seal.ts  pairing.ts  wire.ts  address.ts  backoff.ts
+  receiver-task.ts  caller-task.ts
+receiver/                               store, routes, the task lane, the session watcher
+caller/                                 store, client, sender, follower, delivery into sessions
+tools/                                  the agents' tools
+page/                                   Settings parts, lists, the tools' cards
+discovery/                              the sources of suggested addresses
+test/                                   one file per source file
+e2e/                                    two real servers, a scripted model, a proxy that breaks connections
+```
+
+`core/` is what a later `pi` client would reuse, so a lint rule refuses an import of `@earendil-works/pi-roam`, `node:http`, `node:net`, `node:fs` or anything outside `core/` from it. It may use `node:crypto` and `@earendil-works/pi-schema` (schemas, types and checks from one definition).
+
+## 3. Kinds and who may do what
+
+| Kind | What a thing of it is | Ticks |
+| --- | --- | --- |
+| `mearman.peers.incoming` | One link into this server, living in the place its tasks run in | Read: see its state and tasks (Admin, people). Manage: offer, withdraw, change limits and expiry, revoke (Admin, people only) |
+| `mearman.peers.outgoing` | One link to another server, living in the place that may use it | Read (Viewer). Use: hand over, follow up, stop (people at Participant; agents at Participant). Manage: enter a code, change addresses, close (Admin, people only) |
+| `mearman.peers.tools` | The agents' tools with a switch each (`toolSwitches`), seeded in Pi | As every tool set |
+
+Both link kinds are configuration, made by people at Admin only (`make: { atLeast: admin, for: "people" }`), and are not `override` kinds. A link's agents' Use can be refused per place through Pi's own Share, which is L9.
+
+A code never travels in a make's input, because Pi keeps inputs to the kind's schema and its docs rule secrets out. The thing is made first, then `incoming.offer()` answers the code once and `outgoing.redeem({ code })` takes it.
+
+## 4. Wire protocol, version 1
+
+### 4.1 Carriage
+
+- One route: `POST /x/mearman.peers/v1`, public, JSON in and out, body at most 1 MiB. Pi already refuses foreign origins and unknown host names before the handler.
+- Every failure before a message is authenticated (no such link or offer, bad seal, malformed body, version not supported excepted) answers HTTP 404 with the same empty JSON object. Everything after answers HTTP 200 with a sealed answer.
+- A version the server does not speak answers HTTP 200 with `{ "versions": [1] }`, unsealed.
+- The caller sends with `redirect: "error"`, a deadline per request, and `https:` only, except to loopback (`localhost`, `127.0.0.1`, `[::1]`), where `http:` is allowed.
+
+### 4.2 Sealed messages
+
+```text
+request  { "v": 1, "link": <16 bytes>, "salt": <32 random bytes>, "box": <ciphertext and tag> }
+answer   { "v": 1, "salt": <32 random bytes>, "box": <ciphertext and tag> }
+
+key   = HKDF-SHA256(ikm = link key, salt = salt, info = "mearman.peers/1 request" | "mearman.peers/1 answer", 32 bytes)
+box   = AES-256-GCM(key, nonce = 12 zero bytes, plaintext = UTF-8 JSON, aad)
+aad   = request: "1|request|" link
+        answer:  "1|answer|" link "|" request salt
+```
+
+Binary fields are base64url without padding. Each salt gives a key of its own, so the fixed nonce is used once per key. The answer's associated data names the request's salt, so an answer fits one request.
+
+### 4.3 Forming a link
+
+The code is `pirp1.` followed by base64url of a JSON object: offer id (16 bytes), secret (32 bytes), addresses, receiver's name, expiry. The receiver keeps the offer id, the secret (in the vault, for the offer's ten minutes) and the expiry.
+
+```text
+caller    e_c = new X25519 pair; records the redemption (offer id, secret, e_c, request salt) in the vault before sending
+caller    { "v": 1, "offer": id, "salt", "box" }   sealed with HKDF(secret, salt, "mearman.peers/1 redeem")
+                                                   { pub: e_c public, name: caller's name for itself }
+receiver  opens it (proof that the sender knows the code); e_r = new X25519 pair
+          link key = HKDF(ikm = X25519(e_r, e_c) || secret, salt = offer id, info = "mearman.peers/1 link" || e_c public || e_r public)
+          in one transaction: offer used, link recorded as waiting, the exact answer kept until the link is confirmed
+receiver  { "v": 1, "salt", "box" }                sealed with HKDF(secret, salt, "mearman.peers/1 redeemed"), aad names the request's salt
+                                                   { pub: e_r public, link id, receiver's name, limits, expiry }
+caller    derives the same key, keeps it in the vault, forgets the code and e_c, sends the sealed request `confirm`
+receiver  on the first request it can open with the link key: link in use, the kept answer and the secret forgotten
+```
+
+The same redemption (same offer, same `pub`) gets the kept answer again. Another `pub` for a used offer is a stranger's (404).
+
+### 4.4 Requests
+
+| Request | Fields | Answer |
+| --- | --- | --- |
+| `confirm` | caller's name | limits, expiry, receiver's name |
+| `start` | task, links crossed, who asked, text | recorded, or refused |
+| `input` | task, input, text | recorded, or refused |
+| `stop` | task | recorded |
+| `reports` | the last report's number and id, how long to wait (at most 25 s) | reports after it, limits and expiry, or "read again from the start" |
+| `close` | none | closed |
+
+Ids are UUIDv7 texts made by the caller. A text is at most 128 KiB of UTF-8, an answer in a report at most 256 KiB, a page of reports at most 512 KiB. A refusal has a code: `expired`, `not_allowed`, `busy` (for now), `conflict`, `unknown_task`, `ended`, `too_many_links`, `invalid`, `unavailable` (for now).
+
+## 5. Receiver
+
+**Store** (`receiver/store.ts`, a `local` of the plugin): `incoming` (link, its person, name, limits, expiry, state, vault tokens, offer, last asked), `tasks`, `inputs`, `reports`. Each method is one transaction; the pure rules are in `core/receiver-task.ts`, which takes a task's rows and an event and gives the new rows and reports.
+
+**Lane** (`receiver/lane.ts`): one worker per unfinished task, started from the store when the plugin goes live and when a task is recorded. It takes the next step the rows ask for and records it:
+
+1. Make the session in the link's place as the person who made the offer (`makeWorkspace` with `SessionWorkspace`), then record its id. A session whose id was never recorded is removed on the next start: sessions made for a link are named with the task's id until recorded.
+2. Record "placing" for the next input with the time of the newest answer so far, then `SessionControl.send` with the recorded conversation, a fixed author and the input's id as `requestId`. The same call after a crash places nothing twice.
+3. Wait for the session to come to rest: its row's summary in the place's `children` (`run`, `busy`, `answeredAt`), then `SessionControl.answer`.
+4. Record the outcome and its report in one transaction.
+5. When a stop is recorded: `SessionControl.stop` until the session is at rest, then record Stopped.
+
+**Long poll**: `reports` waits on the store's commit for its link, or until the time asked.
+
+**Ends**: revoke, close, a removed place or thing, and the person losing the place go through one function, so each stops the tasks the same way.
+
+## 6. Caller
+
+**Store** (`caller/store.ts`): `outgoing`, `tasks`, `inputs`, `stops`, `reports` with whether each was delivered. Pure rules in `core/caller-task.ts`.
+
+**Sender** and **follower** (`caller/link.ts`): one loop each per usable link, started when the plugin goes live. The sender delivers what is recorded and not confirmed, in order per task, with `core/backoff.ts`. The follower keeps one `reports` request open while the link has unfinished tasks, and records each page with its last report in one transaction.
+
+**Delivery** (`caller/deliver.ts`): a report for a session goes in with `SessionControl.send`, its id as `requestId`, as the plugin's own entry kind, so the transcript draws it with its origin and the agent reads it inside a marked block.
+
+**No chaining**: before recording a task, the caller's server looks up the asking session and, through who made each session, its ancestors, in the receiver's `tasks`. Found: refused unless every link on the way allows it, and the count of links crossed goes up by one.
+
+## 7. Agents and people
+
+Tools, each behind its switch, for the main conversation: `links` (the links in reach, their state), `start({ link, text, name? })`, `send({ task, text })`, `stop({ task })`, `tasks({ link? })`. A task's id derives from the tool call's id, so a call run again after a restart is the same task (T9). `start` answers at once; the answer arrives as a message.
+
+People: a Settings part per link kind (offer and its code once, enter a code, limits, expiry, state, revoke or close), and a view with the link's tasks, where people with Use can hand over, follow up and stop.
+
+## 8. Finding servers
+
+`discovery/` gives a registry of sources, each `{ name, search(ctx): candidates }`, asked only while a person has the search open. A candidate is a name, an address, a source. Sources: mDNS (`_pi-peers._tcp`), `tailscale status --json`, Radius's list of Pis. `GET /x/mearman.peers/hello` answers the protocol versions and the chosen name only when the administrator turned announcing on, else 404.
+
+## 9. Checks
+
+- **Unit**: every pure module in `core/`, with fixed vectors for the seal and the pairing, and property tests that run random sequences of events, crashes, repeats and reorderings through both state machines and check T7, T10, T12, T17.
+- **Server**: each store, route and lane on Pi's `testServer`, with crash points forced between every two recorded steps.
+- **Page**: component tests in Chromium for the Settings parts.
+- **End to end** (`npm run e2e`): two Pi Roam processes from the installed package, each with its own folder and port and the plugin installed by `pi-roam plugin install`, a scripted model on loopback, and a proxy between them that can drop an answer after the request reached the other side.
+- **CI** on GitHub's runners: format, types, `pi-roam plugin check`, unit, server, page, end to end. A change merges only when all are green.
