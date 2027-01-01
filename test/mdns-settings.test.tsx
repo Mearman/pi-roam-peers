@@ -11,8 +11,9 @@ it("D3: narrow Peer discovery Settings explains the missing HTTPS address while 
 	assert.ok(thing);
 	page.render(<ThingPart part="Settings" workspace={page.pi} thing={thing} />);
 	const note = "This Pi needs an HTTPS address to be found on the local network.";
-	await page.screen.findByText(note);
-	const name = await page.screen.findByRole("textbox", { name: "Public name for this Pi" });
+	await page.loaded();
+	assert.ok(page.screen.getByText(note));
+	const name = page.screen.getByRole("textbox", { name: "Public name for this Pi" });
 	const announce = () => page.screen.getByRole("switch", { name: "Let other Pis find this one" });
 	assert.equal(announce().getAttribute("aria-checked"), "false");
 	await page.user.type(name, "The workshop");
