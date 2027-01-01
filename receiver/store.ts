@@ -34,7 +34,7 @@ import {
 	WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import { FileVaultKind } from "@earendil-works/pi-roam/v1/secrets";
-import { OneThing } from "@earendil-works/pi-roam/v1/server";
+import { OneThing, Things } from "@earendil-works/pi-roam/v1/server";
 import { Sealed as SealedKey, Secrets, withSecret } from "@earendil-works/pi-roam/v1/server/secrets";
 import { IncomingEnd, IncomingLink, LifeDays, Limits } from "../contract.ts";
 import { fromBase64url, randomBytes, toBase64url } from "../core/bytes.ts";
@@ -134,7 +134,10 @@ export const IncomingStore = peersPlugin.local("incoming-store", {
 		withdraw: method(Thing),
 		redeem: method(Redeem, nullable(Sealed)),
 		byLink: method(obj({ id: str() }), nullable(Row)),
-		check: method(obj({ ...ThingField, id: str(), op: Ops, goneBack: bool() }), nullable(Checked)),
+		check: method(
+			obj({ ...ThingField, id: str(), op: Ops, goneBack: bool(), taskHandler: opt(bool()) }),
+			nullable(Checked),
+		),
 		recover: method(),
 		sweep: method(),
 	},
@@ -408,6 +411,7 @@ export function serveIncomingStore(host: FacetHost<PiRoamPrincipal>): void {
 				try {
 					const answer = await withReceiverKey(ctx, { thing, token: offer.secret }, async (secret, secrets) => {
 						const redemption = readRedemption({ id, secret }, message);
+						if ((await (await ctx.get(Things, {})).kindOf({ thing }, ctx)) === null) return null;
 						if (pending !== undefined) {
 							return self.tx(async (tx) => {
 								const row = await tx.get(links, { thing });
@@ -514,7 +518,7 @@ export function serveIncomingStore(host: FacetHost<PiRoamPrincipal>): void {
 						).items[0] ?? null,
 					ctx,
 				),
-			check: async ({ thing, id, op, goneBack }, ctx) => {
+			check: async ({ thing, id, op, goneBack, taskHandler }, ctx) => {
 				const result = await self.tx(async (tx) => {
 					const row = await tx.get(links, { thing });
 					const link = row?.link;
@@ -544,7 +548,12 @@ export function serveIncomingStore(host: FacetHost<PiRoamPrincipal>): void {
 					if (op === "invalid") return { decision: "invalid", row } as const;
 					if (link.pending !== undefined && op !== "confirm") return { decision: "waiting", row } as const;
 
-					const updated = { ...link, lastAskedAt: now, expired: noticeExpiry(link, op, now) };
+					const updated = {
+						...link,
+						lastAskedAt: now,
+						// Registered task handlers latch expiry with the request's recorded outcome.
+						expired: taskHandler ? link.expired : noticeExpiry(link, op, now),
+					};
 					if (link.pending !== undefined) {
 						const next = { ...withoutOffer(row), link: { ...updated, pending: undefined } };
 						tx.put(links, next);

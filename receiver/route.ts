@@ -116,12 +116,14 @@ export function serveReceiverRoute(host: FacetHost<PiRoamPrincipal>) {
 				} catch (error) {
 					if (!(error instanceof CoreError && error.code === "bad-message")) throw error;
 				}
+				const handle = request === undefined ? undefined : handlers.get(request.op);
 				const checked = await store.check(
 					{
 						thing: row.thing,
 						id,
 						op: request?.op ?? "invalid",
 						goneBack: request?.op === "close" && request.reason === "gone_back",
+						taskHandler: handle !== undefined,
 					},
 					ctx,
 				);
@@ -144,7 +146,6 @@ export function serveReceiverRoute(host: FacetHost<PiRoamPrincipal>) {
 					case "dispatch":
 					case "expired": {
 						if (request === undefined) throw new Error("Dispatch requires a valid request");
-						const handle = handlers.get(request.op);
 						// A task handler checks its recorded outcome before applying expiry or permissions.
 						if (handle !== undefined) {
 							answer = await handle(request, current, terms, ctx);

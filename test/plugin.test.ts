@@ -60,6 +60,13 @@ it("V2: words a name another server gives as its claim", () => {
 	assert.equal(english("claimedAsker", "Anna"), "Asked by “Anna”, as the other server states it");
 });
 
-it("L3: ends a link into this server only as L7, L8, F6, R1 and R2 do, never because its person lost the place", () => {
-	assert.deepEqual(Object.keys(INCOMING_END_KEYS), ["revoked", "closed", "unconfirmed", "restored", "gone-back"]);
+it("L3 Q8: losing session permissions is not an incoming link end", () => {
+	assert.deepEqual(Object.keys(INCOMING_END_KEYS), [
+		"revoked",
+		"closed",
+		"unconfirmed",
+		"restored",
+		"gone-back",
+		"version",
+	]);
 });
