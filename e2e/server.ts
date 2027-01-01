@@ -187,7 +187,12 @@ export async function startServer({ name, model }: { name: string; model: Server
 				await mkdir(fixture);
 				await writeFile(
 					join(fixture, "plugin.json"),
-					JSON.stringify({ name: "mearman.peers-test-address", title: "Test proxy address" }),
+					JSON.stringify({
+						name: "mearman.peers-test-address",
+						version: "0.1.0",
+						title: "Test proxy address",
+						description: "Advertises the loopback proxy used by the link tests.",
+					}),
 				);
 				await writeFile(
 					join(fixture, "server.ts"),
