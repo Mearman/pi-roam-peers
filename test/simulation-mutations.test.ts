@@ -14,6 +14,7 @@ const mutants = {
 	"settle-on-stop-ask": "T22",
 	"skip-recorded-stop": "T9",
 	"settle-overtaken-start": "T18",
+	"ignore-report-for-refused-input": "R2",
 } satisfies Record<Mutation, string>;
 
 for (const mutation in mutants) {

@@ -17,8 +17,8 @@ test("T9 seed 500324 repeats an acknowledged stop after the receiver goes back",
 	runSeed(500_324);
 });
 
-test("T8 R2 seed 2921 can report an answered input as refused after an unnoticed restore (section 11)", () => {
-	runSeed(2_921);
+test("R2 seed 2921 detects a receiver that reports work on a refused input after a restore", () => {
+	assert.equal(runSeed(2_921).r2Closures, 1);
 });
 
 test("T8 T11 T13 T18 T20 T22 Q3 R2 the linked stores come to rest after network and process faults", (context) => {

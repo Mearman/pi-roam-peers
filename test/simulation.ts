@@ -49,10 +49,7 @@ type Session = {
 };
 type Envelope = { request: Request; stream: string; attempt: number; epoch: number };
 type Packet = Envelope &
-	(
-		| { direction: "request"; json: string }
-		| { direction: "answer"; json: string; verified: boolean; receiverEpoch: number }
-	);
+	({ direction: "request"; json: string } | { direction: "answer"; json: string; verified: boolean });
 type Retry = { at: number; failures: number; attempt: number };
 
 export type Mutation =
@@ -66,7 +63,8 @@ export type Mutation =
 	| "forget-refusal"
 	| "settle-on-stop-ask"
 	| "skip-recorded-stop"
-	| "settle-overtaken-start";
+	| "settle-overtaken-start"
+	| "ignore-report-for-refused-input";
 
 export type ActionName =
 	| "start"
@@ -184,8 +182,6 @@ class World {
 	private readonly stopped = new Set<string>();
 	private readonly confirmed = new Set<string>();
 	private readonly outcomes = new Map<string, string>();
-	private readonly settledRefusalEpoch = new Map<string, number>();
-	private readonly lostAnswerEpoch = new Map<string, number>();
 	private readonly remoteEnds = new Map<string, string>();
 	private readonly shown = new Set<string>();
 	private readonly placed = new Map<string, number>();
@@ -467,13 +463,7 @@ class World {
 			}
 		} else answer = this.control(request);
 		check(answer !== undefined, "wire", `no answer for ${request.op}`);
-		this.packets.push({
-			...packet,
-			direction: "answer",
-			json: JSON.stringify(answer),
-			verified: true,
-			receiverEpoch: this.receiverEpoch,
-		});
+		this.packets.push({ ...packet, direction: "answer", json: JSON.stringify(answer), verified: true });
 	}
 
 	private hear(packet: Extract<Packet, { direction: "answer" }>): void {
@@ -503,20 +493,8 @@ class World {
 						this.changeCaller(task, { kind: "refused", request, ...answer, code });
 						check(this.caller === before, "T18", "settled a start overtaken by its stop before its report");
 					} else {
+						if (!answer.forNow && request.op !== "stop") this.outcomes.set(inputId(request), "refused");
 						this.changeCaller(task, { kind: "refused", request, ...answer });
-						if (!answer.forNow && request.op !== "stop") {
-							const key = inputId(request);
-							this.outcomes.set(key, "refused");
-							const input = task.inputs.find((entry) => entry.id === key);
-							const settled = this.caller.tasks.get(task.id)?.inputs.find((entry) => entry.id === key);
-							if (
-								input?.phase === "waiting" &&
-								settled?.phase === "ended" &&
-								settled.outcome.kind === "refused"
-							) {
-								this.settledRefusalEpoch.set(key, packet.receiverEpoch);
-							}
-						}
 					}
 				} else if (request.op === "stop") {
 					const result = readAnswer("stop", value);
@@ -537,9 +515,31 @@ class World {
 		check(packet.verified || before === this.caller, "Q6", "an unauthenticated answer changed the caller's store");
 	}
 
+	private reportsWorkOnRefusedInput(store: Caller, report: Report): boolean {
+		const task = store.tasks.get(report.task);
+		if (task === undefined || report.number <= (store.after?.number ?? 0)) return false;
+		return task.inputs.some((input) => {
+			if (input.phase !== "ended" || input.outcome.kind !== "refused") return false;
+			switch (report.kind) {
+				case "accepted":
+					return input.id === report.task;
+				case "ended":
+					return input.id === report.input;
+				case "failed":
+				case "stopped":
+					return report.cutShort.includes(input.id) || report.dropped.includes(input.id);
+				case "handed-on-settled":
+					return false;
+			}
+		});
+	}
+
 	private hearReports(answer: Answer<"reports">): void {
 		const store = this.caller;
 		const change = applyReports(store.tasks, store.after, answer, this.callerTime);
+		const contradiction = answer.ok && answer.reports.some((report) => this.reportsWorkOnRefusedInput(store, report));
+		const linkEnd = contradiction && this.mutation === "ignore-report-for-refused-input" ? undefined : change.linkEnd;
+		check(!contradiction || linkEnd === "gone-back", "R2", "kept the link after a report of work on a refused input");
 		if (change.after !== store.after) {
 			for (const report of change.reports) {
 				check(
@@ -565,8 +565,8 @@ class World {
 				),
 			);
 		}
-		if (change.linkEnd === "gone-back" && answer.ok) this.close("gone-back");
-		else if (change.linkEnd !== undefined) this.endCaller(change.linkEnd);
+		if (linkEnd === "gone-back" && answer.ok) this.close("gone-back");
+		else if (linkEnd !== undefined) this.endCaller(linkEnd);
 	}
 
 	private packet(action: "deliver" | "lose" | "repeat" | "stranger", position: number): void {
@@ -593,13 +593,7 @@ class World {
 				text: "Link ended",
 				terms: this.receiver.terms,
 			};
-			this.hear({
-				...packet,
-				direction: "answer",
-				verified: false,
-				json: JSON.stringify(answer),
-				receiverEpoch: this.receiverEpoch,
-			});
+			this.hear({ ...packet, direction: "answer", verified: false, json: JSON.stringify(answer) });
 		} else if (packet.direction === "request") this.receive(packet);
 		else this.hear(packet);
 	}
@@ -751,7 +745,6 @@ class World {
 		this.confirmed.clear();
 		this.remoteEnds.clear();
 		this.outcomes.clear();
-		this.settledRefusalEpoch.clear();
 		this.reportIds.clear();
 		for (const report of this.caller.reports) this.reportIds.add(report.id);
 		for (const task of this.caller.tasks.values()) {
@@ -766,14 +759,9 @@ class World {
 
 	private restoreReceiver(): void {
 		this.crashReceiver();
-		this.receiverEpoch++;
-		for (const report of this.receiver.reports) {
-			if (report.kind === "ended" && this.receiverBackup.store.reports[report.number - 1]?.id !== report.id) {
-				this.lostAnswerEpoch.set(report.id, this.receiverEpoch);
-			}
-		}
 		this.receiver = this.receiverBackup.store;
 		this.sessions = structuredClone(this.receiverBackup.sessions);
+		this.receiverEpoch++;
 		this.accepted.clear();
 		this.refused.clear();
 		this.stopped.clear();
@@ -875,17 +863,6 @@ class World {
 		this.checkCaller();
 	}
 
-	private refusedAfterLosingAnswer(input: string): boolean {
-		// Design section 11 allows a restored receiver to refuse an input whose answer it forgot.
-		const refusal = this.settledRefusalEpoch.get(input);
-		if (this.restoreDetected || refusal === undefined) return false;
-		return this.caller.reports.some((report) => {
-			if (report.kind !== "ended" || report.input !== input) return false;
-			const restored = this.lostAnswerEpoch.get(report.id);
-			return restored !== undefined && restored <= refusal;
-		});
-	}
-
 	private checkCaller(): void {
 		for (const task of this.caller.tasks.values()) {
 			if (task.state === "failed" || task.state === "stopped") {
@@ -899,12 +876,7 @@ class World {
 				if (input.phase !== "ended") continue;
 				const known = this.outcomes.get(input.id);
 				if (known === "answered")
-					check(
-						input.outcome.kind === known ||
-							(input.outcome.kind === "refused" && this.refusedAfterLosingAnswer(input.id)),
-						"T22",
-						`lost the earlier answer of ${input.id}`,
-					);
+					check(input.outcome.kind === known, "T22", `lost the earlier answer of ${input.id}`);
 				if (input.outcome.kind === "answered" || input.outcome.kind === "cut-short") {
 					check(known === input.outcome.kind, "T22", `settled ${input.id} without its report`);
 				}
@@ -1140,6 +1112,27 @@ export const examples: readonly {
 		name: "T9 a repeated stop reaches a receiver that lost the original receipt and report",
 		reserved: 0,
 		steps: [["start", 1], ["stop", 1], ["send", 1], deliver, deliver, ["restore-receiver"]],
+	},
+	{
+		name: "R2 detects work on a refused follow-up after a restore",
+		reserved: 0,
+		expected: { r2Closures: 1 },
+		steps: [
+			...working(1),
+			["answer", 1],
+			["lane", 1],
+			...poll,
+			["save-receiver"],
+			["follow", 1, 1],
+			["send", 1],
+			["repeat"],
+			["expire"],
+			deliver,
+			["deliver", 1],
+			["restore-receiver"],
+			deliver,
+			["lose"],
+		],
 	},
 ];
 

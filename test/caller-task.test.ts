@@ -291,6 +291,31 @@ describe("reports and link failure", () => {
 			assert.deepEqual(step(task, report(value), localTime), { task, tell: [], linkEnd: "gone-back" });
 		}
 	});
+	it("R2 keeps a follow-up's refusal when a report says the receiver worked on it", () => {
+		const task = advance(withFollowUps(), confirmed, {
+			kind: "refused",
+			request: first,
+			code: "expired",
+			forNow: false,
+			text: "Expired",
+		});
+		for (const value of [
+			{ ...answered, input: FIRST },
+			{ ...failed, cutShort: [FIRST] },
+			{ ...stopped, dropped: [FIRST] },
+		] satisfies Report[]) {
+			assert.deepEqual(step(task, report(value), localTime), { task, tell: [], linkEnd: "gone-back" });
+		}
+		const tasks = new Map([[TASK, task]]);
+		const after = { number: accepted.number, id: accepted.id };
+		assert.deepEqual(applyReports(tasks, after, [{ ...answered, input: FIRST }], localTime), {
+			tasks,
+			after,
+			reports: [],
+			tell: [],
+			linkEnd: "gone-back",
+		});
+	});
 	it("T13 T14 uses the stored cursor after restarting and immediately follows an empty page", () => {
 		const tasks = new Map([[TASK, waiting()]]);
 		assert.deepEqual(nextReports(tasks.values(), undefined, false), { op: "reports", wait: WAIT_MAX_MS });
