@@ -1,0 +1,30 @@
+exports[`R1: records the definition of every peer table at every version 1`] = `
+{
+  "mearman.peers.chain-handed-on@1": "dd947908ec3dc06d",
+  "mearman.peers.chain-origins@1": "97012cc48c930ac1",
+  "mearman.peers.chain-reach@1": "bc5f06df1c87a190",
+  "mearman.peers.chain-transcripts@1": "6702386228b95d49",
+  "mearman.peers.incoming-inputs@1": "961eae07d66aad02",
+  "mearman.peers.incoming-inputs@2": "3cde83ef66d51cb8",
+  "mearman.peers.incoming-links@1": "27b432c7ebc3d224",
+  "mearman.peers.incoming-reports@1": "f323d6e3201d9bc0",
+  "mearman.peers.incoming-tallies@1": "b4c07ec03b8615d1",
+  "mearman.peers.incoming-tasks@1": "a2f820a9313716d6",
+  "mearman.peers.incoming-tasks@2": "3f9eb060b364282f",
+  "mearman.peers.incoming-tasks@3": "661965b9a1175142",
+  "mearman.peers.outgoing-inputs@1": "568693745e1a7609",
+  "mearman.peers.outgoing-inputs@2": "1d132386cdd23f5f",
+  "mearman.peers.outgoing-links@1": "7e61ae73f06b90dc",
+  "mearman.peers.outgoing-links@2": "d6c305fcf0e90085",
+  "mearman.peers.outgoing-links@3": "eb3bff2408ee6d71",
+  "mearman.peers.outgoing-notice-queue@1": "fe3a6ada190ce1db",
+  "mearman.peers.outgoing-notices@1": "8139a4d3f856b05c",
+  "mearman.peers.outgoing-notices@2": "3de0cab6218aae2b",
+  "mearman.peers.outgoing-notices@3": "b39072cdb416a7cc",
+  "mearman.peers.outgoing-reports@1": "3ef7ef3e888bce09",
+  "mearman.peers.outgoing-tasks@1": "75ead29464fe9fdf",
+  "mearman.peers.outgoing-tasks@2": "e46bab32b4c2ee51",
+  "mearman.peers.receiver-history@1": "66494c4edbf01559",
+  "mearman.peers.restore-mark@1": "68420b31e440db62"
+}
+`;

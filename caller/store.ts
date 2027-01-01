@@ -102,7 +102,7 @@ const linked = {
 	lastAnswerAt: Time,
 } as const;
 const key = union([obj({ token: str() }), obj({ sealed: Sealed })]);
-const progress = union([
+const commonProgress = [
 	obj({ step: lit("new") }),
 	obj({ step: lit("redeeming"), ...forming, token: str(), enteredAt: Time }),
 	obj({ step: lit("key-stored"), ...linked, token: str() }),
@@ -112,8 +112,11 @@ const progress = union([
 	obj({ step: lit("failed"), terms: Terms, failure: ContactFailure }),
 	obj({ step: lit("closing"), ...linked, key, forgetAt: opt(Time), why: opt(OutgoingEnd) }),
 	obj({ step: lit("closed"), ...linked, confirmed: bool(), forgetAt: opt(Time), why: opt(OutgoingEnd) }),
-	obj({ step: lit("abandoned"), terms: Terms, why: opt(OutgoingEnd) }),
-]);
+] as const;
+const abandoned = { step: lit("abandoned"), terms: Terms };
+const progressV1 = union([...commonProgress, obj(abandoned)]);
+const progress = union([...commonProgress, obj({ ...abandoned, why: opt(OutgoingEnd) })]);
+const isProgress = compile(progress).check;
 
 /** A link's durable progress. A pending confirmation may have reached the receiver. */
 export type Progress = Static<typeof progress>;
@@ -189,11 +192,24 @@ class PlaceGone extends Error {}
 
 const LinksV1 = peersPlugin.table("outgoing-links", {
 	version: 1,
-	columns: { ...fields, progress: json(progress, { version: 1 }) },
+	columns: { ...fields, progress: json(progressV1, { version: 1 }) },
 	key: ["thing"],
 });
-const Links = evolveTable(LinksV1, (edit) =>
+const LinksV2 = evolveTable(LinksV1, (edit) =>
 	edit.add("after", opt(json(ReportCursor, { version: 1 }))).add("badPage", opt(bool())),
+);
+const Links = evolveTable(LinksV2, (edit) =>
+	edit.json(
+		"progress",
+		json(progress, {
+			version: 2,
+			migrate(old) {
+				// Existing progress is valid without an end reason on its abandoned variant.
+				if (!isProgress(old)) throw new Error("Invalid stored outgoing link progress");
+				return old;
+			},
+		}),
+	),
 );
 
 const NO_CONNECTION = { reason: "no-connection" } as const;

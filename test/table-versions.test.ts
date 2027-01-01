@@ -1,0 +1,201 @@
+import assert from "node:assert/strict";
+import { registerHooks } from "node:module";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { it } from "node:test";
+import { BACKGROUND_CONTEXT as context, defineFacet, method, plugin } from "@earendil-works/pi-roam/v1";
+import { ids, type TestServer, testServer } from "@earendil-works/pi-roam/v1/testing";
+import { DEFAULT_LIFE_DAYS, DEFAULT_LIMITS } from "../core/limits.ts";
+import { definitions } from "./table-definitions.ts";
+
+async function loadDefinitions(): Promise<void> {
+	const root = new URL("../", import.meta.url).href;
+	const probe = new URL("./table-definitions.ts", import.meta.url).href;
+	// Capture definitions through Pi's public factories, including private tables and intermediate evolutions.
+	const hooks = registerHooks({
+		resolve(specifier, context, next) {
+			const parent = context.parentURL;
+			if (
+				specifier === "@earendil-works/pi-roam/v1" &&
+				parent?.startsWith(root) &&
+				!parent.startsWith(`${root}test/`) &&
+				!parent.startsWith(`${root}node_modules/`)
+			) {
+				return next(probe, context);
+			}
+			return next(specifier, context);
+		},
+	});
+	try {
+		await import("../server.ts");
+		await import("../worker.ts");
+	} finally {
+		hooks.deregister();
+	}
+}
+
+await loadDefinitions();
+
+it("R1: records the definition of every peer table at every version", (t) => {
+	for (const [key, definition] of definitions) {
+		assert.ok(definition.version === 1 || definition.evolution !== undefined, `${key} needs an evolution step`);
+	}
+	t.assert.snapshot(Object.fromEntries([...definitions].sort().map(([key, table]) => [key, table.fingerprint])));
+});
+
+const peers = plugin("mearman.peers");
+const incoming = peers.local("incoming-store", { version: 1, params: {}, members: { seed: method() } });
+const outgoing = peers.local("outgoing-store", { version: 1, params: {}, members: { seed: method() } });
+const outgoingThing = ids.thing("outgoing");
+const incomingThing = ids.thing("incoming");
+const place = ids.workspace("place");
+const session = ids.session("session");
+const task = "00000000-0000-4000-8000-000000000001";
+const reportId = "00000000-0000-4000-8000-000000000002";
+const asker = "Caller";
+const progress = {
+	step: "abandoned",
+	terms: {
+		claimedName: "Receiver",
+		addresses: ["https://receiver.example"],
+		limits: DEFAULT_LIMITS,
+		lifeDays: DEFAULT_LIFE_DAYS,
+	},
+};
+const outgoingLink = { thing: outgoingThing, place, agentsMayUse: true, progress, after: { number: 1, id: reportId } };
+const report = { kind: "accepted", id: reportId, number: 1, task, at: 1 };
+const incomingTask = { thing: incomingThing, task };
+const outgoingTask = { thing: outgoingThing, task };
+
+type Rows = Readonly<Record<string, Readonly<Record<string, unknown>>>>;
+
+// One row per table as of 55d6214. The keys select the historical definitions checked by the snapshot.
+const incomingRows: Rows = {
+	"incoming-links@1": {
+		thing: incomingThing,
+		place,
+		offerId: "",
+		linkId: "",
+		deadline: Number.MAX_SAFE_INTEGER,
+		limits: DEFAULT_LIMITS,
+		lifeDays: DEFAULT_LIFE_DAYS,
+	},
+	"incoming-tallies@1": { thing: incomingThing, ids: 1, unfinished: 0, reports: 1 },
+	"incoming-tasks@3": {
+		...incomingTask,
+		metadata: { kind: "stopped-before-start", state: "stopped", id: task },
+		delivery: { generation: 0, held: [] },
+		askedAt: 1,
+	},
+	"incoming-inputs@2": {
+		...incomingTask,
+		position: 0,
+		id: task,
+		input: { phase: "dropped", id: task, text: "First input", digest: "digest" },
+	},
+	"incoming-reports@1": { thing: incomingThing, number: 1, id: reportId, report },
+	"receiver-history@1": { key: "first-task", firstTaskAt: 1 },
+	"chain-origins@1": { session, ...incomingTask, at: 1, crossed: 1, ended: true },
+	"chain-reach@1": { session, roots: [session], unknown: false },
+};
+const outgoingRows: Rows = {
+	"outgoing-links@2": outgoingLink,
+	"outgoing-tasks@2": {
+		...outgoingTask,
+		askedAt: 1,
+		attempts: 1,
+		record: { id: task, asker, confirmed: true, startSent: true, state: "answered" },
+	},
+	"outgoing-inputs@2": {
+		...outgoingTask,
+		position: 0,
+		record: {
+			id: task,
+			asker,
+			request: { op: "start", task, text: "First input", asker, crossed: 1 },
+			phase: "ended",
+			outcome: { kind: "dropped" },
+		},
+	},
+	"outgoing-reports@1": { thing: outgoingThing, number: 1, id: reportId, delivered: true, record: report },
+	"outgoing-notices@3": { thing: outgoingThing, id: reportId, delivered: true, record: { task }, position: 1 },
+	"outgoing-notice-queue@1": { id: "delivery", last: 1 },
+	"chain-transcripts@1": { session, positions: [{ conversation: ids.conversation("1"), upTo: 1 }], inputs: [] },
+	"chain-handed-on@1": { ...outgoingTask, parent: session, left: false },
+};
+
+const oldStores = defineFacet((host) => {
+	function serve(store: typeof incoming | typeof outgoing, rows: Rows): void {
+		host.serve(store, (_params, self) => {
+			const tables = Object.entries(rows).map(([key, row]) => {
+				const definition = definitions.get(`mearman.peers.${key}`);
+				assert.ok(definition, `Missing historical definition for ${key}`);
+				return { table: self.table(definition), row };
+			});
+			return {
+				seed: (ctx) =>
+					self.tx((tx) => {
+						for (const { table, row } of tables) tx.put(table, row);
+						return null;
+					}, ctx),
+			};
+		});
+	}
+	serve(incoming, incomingRows);
+	serve(outgoing, outgoingRows);
+});
+
+function storedRows(dataDir: string) {
+	using db = new DatabaseSync(join(dataDir, "server", "store.sqlite"), { readOnly: true });
+	const entries = [
+		[incoming.name, incomingRows],
+		[outgoing.name, outgoingRows],
+	] as const;
+	return Object.fromEntries(
+		entries.flatMap(([owner, rows]) =>
+			Object.keys(rows).map((key) => {
+				const name = `${owner}:mearman.peers.${key.split("@")[0]}`;
+				const recorded = db.prepare(`SELECT * FROM "${name}"`).all();
+				assert.equal(recorded.length, 1, name);
+				return [name, recorded];
+			}),
+		),
+	);
+}
+
+it("R1: restarts on the current plugin and keeps rows from every pre-restore table", async (t) => {
+	const { pluginCopy, waitForReceiver } = await import("./plugin-copy.ts");
+	const { OutgoingStore } = await import("../caller/store.ts");
+	const copy = await pluginCopy();
+	let older: TestServer | undefined;
+	let current: TestServer | undefined;
+	t.after(async () => {
+		try {
+			await current?.close(context);
+		} finally {
+			try {
+				await older?.close(context);
+			} finally {
+				await copy.remove();
+			}
+		}
+	});
+	older = await testServer({ facets: [{ name: "mearman.peers", facet: oldStores }] }, context);
+	await older.host.root(async (ctx) => {
+		await (await ctx.get(incoming, {})).seed(ctx);
+		await (await ctx.get(outgoing, {})).seed(ctx);
+	}, context);
+	assert.deepEqual(older.errors, []);
+	await older.stop(context);
+	const before = storedRows(older.dataDir);
+
+	current = await testServer({ dataDir: older.dataDir, plugins: [copy.path] }, context);
+	await waitForReceiver(current, context);
+	await current.host.root(async (ctx) => {
+		const store = await ctx.get(OutgoingStore, {});
+		assert.deepEqual(await store.read({ thing: outgoingThing }, ctx), outgoingLink);
+	}, context);
+	assert.deepEqual(current.errors, []);
+	await current.stop(context);
+	assert.deepEqual(storedRows(current.dataDir), before);
+});
