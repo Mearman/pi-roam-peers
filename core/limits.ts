@@ -17,5 +17,13 @@ export const DEFAULT_LIFE_DAYS = 30;
 
 export const MAX_LIFE_DAYS = 365;
 
-/** A name a server states about itself: 1 to 80 characters without control characters. */
-export const NameSchema = str({ minLength: 1, maxLength: 80, pattern: "^\\P{Cc}*$" });
+/**
+ * A name a server or a person gave: 1 to 80 characters that read as one line, in the order written (V3).
+ *
+ * It refuses control characters (Cc), lone surrogates (Cs), line and paragraph separators (Zl, Zp) and the bidirectional controls. The joiners U+200C and U+200D stay, which emoji and several scripts need.
+ */
+export const NameSchema = str({
+	minLength: 1,
+	maxLength: 80,
+	pattern: "^[^\\p{Cc}\\p{Cs}\\p{Zl}\\p{Zp}\\u061C\\u200E\\u200F\\u202A-\\u202E\\u2066-\\u2069]*$",
+});
