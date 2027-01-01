@@ -1,6 +1,6 @@
 # Work items
 
-The [plan](plan.md) cut into pieces that can each be built, checked and merged alone. Each is a GitHub issue of the same id. `depends` are the items whose code or decision it needs. `implements` names the design's requirements it must meet, and its tests cite them. `care` says what kind of work it is: `routine`, or `deep` where a mistake costs security or runs work twice.
+The [plan](plan.md) cut into pieces that can each be built, checked and merged alone. Each is a GitHub issue of the same id. `depends` are the items whose code or decision it needs. `implements` names the design's requirements it must meet, and its tests cite them. Nothing is installed by anybody before W29, so an item may rest on one that is merged after it as long as W29 waits for both. `care` says what kind of work it is: `routine`, or `deep` where a mistake costs security or runs work twice.
 
 ## M1 Foundation
 
