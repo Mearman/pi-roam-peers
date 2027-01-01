@@ -9,8 +9,11 @@ export type Candidate = { readonly source: string; readonly name: string } & (
 
 /** A source that could not list its entries, with a safe reason for the search page. */
 export class SourceUnavailable extends Error {
-	constructor(readonly reason: "signed-out" | "not-offered" | "unreachable") {
+	readonly reason: "signed-out" | "not-offered" | "unreachable";
+
+	constructor(reason: SourceUnavailable["reason"]) {
 		super(reason);
+		this.reason = reason;
 	}
 }
 
