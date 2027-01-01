@@ -35,7 +35,6 @@ export const messages = peersPlugin.messages({
 		incomingEndRevoked: "Revoked here",
 		incomingEndClosed: "Closed by the other server",
 		incomingEndUnconfirmed: "The other server never confirmed the link",
-		incomingEndPerson: "The person who made the offer can no longer start sessions here",
 		incomingEndRestored: "This server was restored from a backup",
 		incomingEndGoneBack: "One of the two servers went back to older records",
 		callerTold: "The other server has been told",
@@ -91,7 +90,6 @@ export const INCOMING_END_KEYS = {
 	revoked: "incomingEndRevoked",
 	closed: "incomingEndClosed",
 	unconfirmed: "incomingEndUnconfirmed",
-	person: "incomingEndPerson",
 	restored: "incomingEndRestored",
 	"gone-back": "incomingEndGoneBack",
 } as const satisfies Record<IncomingEnd, Key>;
