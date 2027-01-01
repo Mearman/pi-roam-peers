@@ -22,6 +22,7 @@ import {
 	readAnswer,
 	readRequest,
 	readUnsupportedVersion,
+	sizeOf,
 	UNSUPPORTED_VERSION,
 	VERSION,
 	VERSIONS,
@@ -82,6 +83,25 @@ const reportsAnswer = (...reports: unknown[]) => ({ ok: true, reports, terms });
 const ended = { ...head, kind: "ended", input: INPUT, answer: "done", cut: false };
 const failed = { ...head, kind: "failed", reason: "error", ...ends };
 
+/** A character of each size in JSON, with that size: the last three are the worst. */
+const CHARACTERS = [
+	["a letter", "a", 1],
+	["two bytes", "\u00e9", 2],
+	["three bytes", "\u20ac", 3],
+	["four bytes", "\u{1f600}", 4],
+	["a quote", '"', 2],
+	["a line break", "\n", 2],
+	["a control character", "\u0001", 6],
+	["a lone surrogate", "\ud800", 6],
+] as const;
+
+/** As many of `character` as a text of at most `max` bytes holds, and letters for what is left, so that it is exactly `max`. */
+function filled(character: string, max: number): string {
+	const each = sizeOf(character) - sizeOf("");
+	const room = max - sizeOf("");
+	return "a".repeat(room % each) + character.repeat(Math.floor(room / each));
+}
+
 const ids = (count: number) =>
 	Array.from({ length: count }, (_, at) => `00000000-0000-4000-8000-${String(at).padStart(12, "0")}`);
 
@@ -140,17 +160,17 @@ describe("requests", () => {
 			}
 		}
 	});
-	it("Q7 bounds a text at 131,072 bytes of UTF-8, not characters", () => {
+	it("Q7 bounds a text at 131,072 bytes of JSON, not characters", () => {
 		assert.equal(TEXT_MAX_BYTES, 131_072);
-		// Four bytes each, so the character bound is far off when the byte bound is reached.
-		const four = "\u{1f600}".repeat(TEXT_MAX_BYTES / 4);
 		for (const request of [start, { op: "input", task: TASK, input: INPUT }]) {
-			for (const text of ["a".repeat(TEXT_MAX_BYTES - 1), "a".repeat(TEXT_MAX_BYTES), four]) {
-				assert.doesNotThrow(() => readRequest({ ...request, text }));
+			for (const [what, character] of CHARACTERS) {
+				const longest = filled(character, TEXT_MAX_BYTES);
+				for (const text of [longest, longest.slice(0, -character.length)]) {
+					assert.doesNotThrow(() => readRequest({ ...request, text }), what);
+				}
+				assert.throws(() => readRequest({ ...request, text: `${longest}${character}` }), refused, what);
 			}
-			for (const text of ["", "a".repeat(TEXT_MAX_BYTES + 1), `${four}a`]) {
-				assert.throws(() => readRequest({ ...request, text }), refused);
-			}
+			assert.throws(() => readRequest({ ...request, text: "" }), refused);
 		}
 	});
 	it("Q7 asks for reports after a number and id together, waiting at most 25 seconds", () => {
@@ -226,7 +246,7 @@ describe("refusals", () => {
 	});
 	it("Q7 bounds the words of a refusal at 200 characters", () => {
 		assert.equal(REASON_MAX_LENGTH, 200);
-		for (const length of [199, 200]) {
+		for (const length of [0, 199, 200]) {
 			assert.doesNotThrow(() => readAnswer("start", { ...refusal("busy", true), text: "\u{1f600}".repeat(length) }));
 		}
 		assert.throws(() => readAnswer("start", { ...refusal("busy", true), text: "x".repeat(201) }), refused);
@@ -334,6 +354,14 @@ describe("reports", () => {
 			assert.throws(() => readAnswer("reports", reportsAnswer(without)), refused, key);
 		}
 	});
+	it("names a task's first input by the task's id", () => {
+		for (const report of [
+			{ ...ended, input: TASK },
+			{ ...failed, cutShort: [TASK] },
+		]) {
+			assert.deepEqual(readAnswer("reports", reportsAnswer(report)), reportsAnswer(report));
+		}
+	});
 	it("ends an input with an answer or with silence, never both", () => {
 		for (const report of [
 			{ ...ended, silent: true },
@@ -374,19 +402,20 @@ describe("reports", () => {
 		assert.throws(() => many(ids(2), []), refused);
 		assert.throws(() => many([], ids(LINK_MAX_INPUTS + 1)), refused);
 	});
-	it("T17 bounds an answer at 262,144 bytes of UTF-8, not characters", () => {
+	it("T17 bounds an answer at 262,144 bytes of JSON, not characters", () => {
 		assert.equal(ANSWER_MAX_BYTES, 262_144);
-		const four = "\u{1f600}".repeat(ANSWER_MAX_BYTES / 4);
 		const taken = (answer: string) => readAnswer("reports", reportsAnswer({ ...ended, answer, cut: true }));
-		for (const answer of ["", "a".repeat(ANSWER_MAX_BYTES - 1), "a".repeat(ANSWER_MAX_BYTES), four]) {
-			assert.doesNotThrow(() => taken(answer));
+		assert.doesNotThrow(() => taken(""));
+		for (const [what, character] of CHARACTERS) {
+			const longest = filled(character, ANSWER_MAX_BYTES);
+			assert.doesNotThrow(() => taken(longest), what);
+			assert.doesNotThrow(() => taken(longest.slice(0, -character.length)), what);
+			assert.throws(() => taken(`${longest}${character}`), refused, what);
 		}
-		assert.throws(() => taken("a".repeat(ANSWER_MAX_BYTES + 1)), refused);
-		assert.throws(() => taken(`${four}a`), refused);
 	});
 	it("Q7 bounds a page at 524,288 bytes", () => {
 		assert.equal(PAGE_MAX_BYTES, 524_288);
-		const first = { ...ended, answer: "a".repeat(ANSWER_MAX_BYTES) };
+		const first = { ...ended, answer: filled("a", ANSWER_MAX_BYTES) };
 		const bytes = (second: string) => Buffer.byteLength(JSON.stringify([first, { ...ended, answer: second }]));
 		const fill = PAGE_MAX_BYTES - bytes("");
 		const page = (length: number) =>
@@ -396,36 +425,108 @@ describe("reports", () => {
 		assert.doesNotThrow(() => page(fill));
 		assert.throws(() => page(fill + 1), refused);
 	});
-	it("Q7 limits a message to 1,048,576 bytes", () => {
+	it("Q7 always has room in a page for any one report", () => {
+		const most = Number.MAX_SAFE_INTEGER;
+		const largest = { ...head, number: most, at: most };
+		const dropped = ids(LINK_MAX_INPUTS);
+		for (const report of [
+			...CHARACTERS.map(([, character]) => ({
+				...largest,
+				kind: "ended" as const,
+				input: INPUT,
+				answer: filled(character, ANSWER_MAX_BYTES),
+				cut: false,
+			})),
+			{
+				...largest,
+				kind: "failed" as const,
+				reason: "no-session" as const,
+				cutShort: [INPUT],
+				dropped,
+				handedOn: most,
+			},
+			{ ...largest, kind: "stopped" as const, by: "receiver" as const, cutShort: [INPUT], dropped, handedOn: most },
+		]) {
+			assert.doesNotThrow(() => readAnswer("reports", reportsAnswer(report)), report.kind);
+		}
+	});
+	it("Q7 fits the largest messages into 1,048,576 bytes once sealed", () => {
 		assert.equal(MESSAGE_MAX_BYTES, 1_048_576);
+		const base64url = (bytes: number) => Math.ceil((bytes * 4) / 3);
+		// The envelope of section 4.2 of the plan around a box that holds the plaintext and a tag of 16 bytes.
+		const sealed = (message: unknown, envelope: object) =>
+			Buffer.byteLength(JSON.stringify({ ...envelope, box: "" })) +
+			base64url(Buffer.byteLength(JSON.stringify(message)) + 16);
+		const salt = "s".repeat(base64url(32));
+		const request = { v: VERSION, link: "l".repeat(base64url(16)), salt };
+		const answer = { v: VERSION, salt };
+		const most = Number.MAX_SAFE_INTEGER;
+		const longestTerms = {
+			limits: { followUps: false, tasksAtOnce: 20, onward: false },
+			expiresAt: most,
+			revision: most,
+			versions: Array.from({ length: 20 }, (_, at) => most - at),
+		};
+		const name = "\u{1f600}".repeat(80);
+		for (const [what, character] of CHARACTERS) {
+			const text = filled(character, TEXT_MAX_BYTES);
+			const longest = { ...start, crossed: most, asker: name, text };
+			assert.ok(sealed(readRequest(longest), request) <= MESSAGE_MAX_BYTES, what);
+			const half = { ...ended, answer: filled(character, ANSWER_MAX_BYTES) };
+			// A page filled to its limit: one longest answer and another as long as still fits.
+			const room = PAGE_MAX_BYTES - Buffer.byteLength(JSON.stringify([half, { ...ended, answer: "" }])) + sizeOf("");
+			const page = { ok: true, reports: [half, { ...ended, answer: filled(character, room) }], terms: longestTerms };
+			assert.ok(Buffer.byteLength(JSON.stringify(page.reports)) > PAGE_MAX_BYTES - sizeOf(character), what);
+			assert.ok(sealed(readAnswer("reports", page), answer) <= MESSAGE_MAX_BYTES, what);
+		}
 	});
 });
 
 describe("T17: cutText", () => {
+	it("Q7 measures a text by the bytes of its JSON", () => {
+		assert.equal(sizeOf(""), 2);
+		for (const [what, character, size] of CHARACTERS) {
+			assert.equal(sizeOf(character), size + 2, what);
+		}
+	});
 	it("T17 leaves a text within the limit as it is", () => {
 		for (const [text, max] of [
-			["", 0],
-			["abc", 3],
-			["abc", 4],
-			["\u{1f600}", 4],
+			["", 2],
+			["abc", 5],
+			["abc", 6],
+			["\u{1f600}", 6],
+			['"', 4],
 		] as const) {
 			assert.deepEqual(cutText(text, max), { text, cut: false });
 		}
 	});
 	it("T17 cuts at the limit and says so", () => {
-		assert.deepEqual(cutText("abcd", 3), { text: "abc", cut: true });
-		assert.deepEqual(cutText("abc", 0), { text: "", cut: true });
+		assert.deepEqual(cutText("abcd", 5), { text: "abc", cut: true });
+		assert.deepEqual(cutText("abc", 2), { text: "", cut: true });
+		assert.deepEqual(cutText('a"b', 4), { text: "a", cut: true });
+		assert.deepEqual(cutText("a\u0001b", 8), { text: "a", cut: true });
+		assert.deepEqual(cutText("a\u0001b", 9), { text: "a\u0001", cut: true });
 	});
 	it("T17 never splits a four byte character on the edge", () => {
-		for (const max of [3, 4, 5]) {
+		for (const max of [5, 6, 7]) {
 			assert.deepEqual(cutText("ab\u{1f600}", max), { text: "ab", cut: true }, String(max));
 		}
-		assert.deepEqual(cutText("ab\u{1f600}", 6), { text: "ab\u{1f600}", cut: false });
-		assert.deepEqual(cutText("\u{1f600}\u{1f600}", 7), { text: "\u{1f600}", cut: true });
+		assert.deepEqual(cutText("ab\u{1f600}", 8), { text: "ab\u{1f600}", cut: false });
+		assert.deepEqual(cutText("\u{1f600}\u{1f600}", 9), { text: "\u{1f600}", cut: true });
 	});
 	it("T17 never splits a character of two or three bytes", () => {
-		assert.deepEqual(cutText("a\u00e9", 2), { text: "a", cut: true });
-		assert.deepEqual(cutText("a\u20ac", 3), { text: "a", cut: true });
+		assert.deepEqual(cutText("a\u00e9", 4), { text: "a", cut: true });
+		assert.deepEqual(cutText("a\u20ac", 5), { text: "a", cut: true });
+	});
+	it("T17 cuts a long text of every kind of character to just within the limit", () => {
+		const text = CHARACTERS.map(([, character]) => character)
+			.join("")
+			.repeat(50_000);
+		const { text: kept, cut } = cutText(text, ANSWER_MAX_BYTES);
+		assert.equal(cut, true);
+		assert.ok(text.startsWith(kept));
+		assert.ok(sizeOf(kept) <= ANSWER_MAX_BYTES);
+		assert.ok(sizeOf(text.slice(0, kept.length + 2)) > ANSWER_MAX_BYTES);
 	});
 });
 

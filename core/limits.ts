@@ -55,10 +55,10 @@ export const TimeSchema = int({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER });
 /** An id of a task, an input or a report: a UUID in lower case, as its maker wrote it. */
 export const IdSchema = str({ pattern: "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$" });
 
-/** The most UTF-8 bytes of a text for a task's agent (Q7). */
+/** The most bytes of a text for a task's agent, measured as it travels: the UTF-8 bytes of the text written as JSON (Q7). */
 export const TEXT_MAX_BYTES = 128 * 1024;
 
-/** A text for a task's agent. A character is at least one byte, so this refuses nothing the byte limit would take; whoever reads one checks the bytes. */
+/** A text for a task's agent. A character is at least one byte of JSON, so this refuses nothing the byte limit would take; whoever reads one checks the bytes. */
 export const TextSchema = str({ minLength: 1, maxLength: TEXT_MAX_BYTES });
 
 /** The protocol versions a server names: 1 to 20. Their order, which the schema cannot say, is `isHighestFirst`. */
@@ -72,7 +72,7 @@ export function isHighestFirst(versions: readonly number[]): boolean {
 /** The most characters of the words a refusal gives. */
 export const REASON_MAX_LENGTH = 200;
 
-/** The most UTF-8 bytes of the answer in a report; a longer one is cut (T17). */
+/** The most bytes of the answer in a report, as JSON like a text; a longer one is cut (T17). */
 export const ANSWER_MAX_BYTES = 256 * 1024;
 
 /** The most UTF-8 bytes of a page of reports, written as JSON (Q7). */
