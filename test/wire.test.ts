@@ -37,6 +37,7 @@ const REPORT = "0190b6a2-7c1e-4d3a-9f10-2b7c5e8a1d46";
 const REQUESTS: ReadonlyArray<Request> = [
 	{ op: "confirm", name: "Laptop" },
 	{ op: "start", task: TASK, crossed: 1, asker: "Ada", text: "do it" },
+	{ op: "start", task: TASK, crossed: 1, asker: "Ada", name: "Tidy up", text: "do it" },
 	{ op: "input", task: TASK, input: INPUT, text: "and this" },
 	{ op: "stop", task: TASK },
 	{ op: "reports", wait: 0 },
@@ -118,7 +119,7 @@ describe("requests", () => {
 	});
 	it("refuses each request with a field missing", () => {
 		for (const request of REQUESTS) {
-			for (const key of Object.keys(request).filter((key) => key !== "after")) {
+			for (const key of Object.keys(request).filter((key) => key !== "after" && key !== "name")) {
 				const without = Object.fromEntries(Object.entries(request).filter(([name]) => name !== key));
 				assert.throws(() => readRequest(without), refused, `${request.op} without ${key}`);
 			}
@@ -151,6 +152,7 @@ describe("requests", () => {
 		for (const [request, key] of [
 			[{ op: "confirm", name: "x" }, "name"],
 			[start, "asker"],
+			[start, "name"],
 		] as const) {
 			for (const length of [1, 79, 80]) {
 				assert.doesNotThrow(() => readRequest({ ...request, [key]: "\u{1f600}".repeat(length) }));
@@ -470,7 +472,7 @@ describe("reports", () => {
 		const name = "\u{1f600}".repeat(80);
 		for (const [what, character] of CHARACTERS) {
 			const text = filled(character, TEXT_MAX_BYTES);
-			const longest = { ...start, crossed: most, asker: name, text };
+			const longest = { ...start, crossed: most, asker: name, name, text };
 			assert.ok(sealed(readRequest(longest), request) <= MESSAGE_MAX_BYTES, what);
 			const half = { ...ended, answer: filled(character, ANSWER_MAX_BYTES) };
 			// A page filled to its limit: one longest answer and another as long as still fits.
