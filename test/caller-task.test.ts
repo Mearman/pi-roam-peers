@@ -214,7 +214,13 @@ describe("stopping", () => {
 
 	it("T22 settles a start refused for good for a reason other than its stop", () => {
 		const task = advance(withFollowUps(), stopAsked);
-		const refused = advance(task, { kind: "refused", request: start, code: "expired", forNow: false, text: "Expired" });
+		const refused = advance(task, {
+			kind: "refused",
+			request: start,
+			code: "expired",
+			forNow: false,
+			text: "Expired",
+		});
 		assert.equal(refused.state, "refused");
 		assert.deepEqual(
 			refused.inputs.map((input) => input.phase === "ended" && input.outcome.kind),
@@ -502,7 +508,8 @@ describe("state and event table", () => {
 				advance(task, { kind: "refused", request: start, code: "busy", forNow: true, text: "Try later" }),
 				task,
 			);
-			assert.equal(advance(task, startRefused).state, row.state === "waiting" ? "refused" : row.state);
+			const refusalState = row.state === "waiting" || row.state === "stopping" ? "refused" : row.state;
+			assert.equal(advance(task, startRefused).state, refusalState);
 			const followUp: CallerEvent = { kind: "input-asked", request: first, asker: "first asker" };
 			if (row.state === "waiting" || row.state === "running" || row.state === "answered" || row.state === "lost") {
 				assert.equal(advance(task, followUp).state, row.state);
