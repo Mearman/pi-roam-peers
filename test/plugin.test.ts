@@ -53,3 +53,9 @@ it("has a text for every key, in every catalogue", () => {
 		}
 	}
 });
+
+it("V2: words a name another server gives as its claim", () => {
+	const english = messages.in(undefined);
+	assert.equal(english("claimedName", "Anna's laptop"), "Calls itself “Anna's laptop”");
+	assert.equal(english("claimedAsker", "Anna"), "Asked by “Anna”, as the other server states it");
+});

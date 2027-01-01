@@ -1,10 +1,142 @@
 // The plugin's texts that people read.
 
+import type {
+	IncomingEnd,
+	IncomingLink,
+	IncomingTaskState,
+	OutgoingEnd,
+	OutgoingFailure,
+	OutgoingLink,
+	OutgoingTaskState,
+} from "./contract.ts";
 import { peersPlugin } from "./plugin.ts";
 
 /** The plugin's texts, by key. */
 export const messages = peersPlugin.messages({
 	en: {
 		pluginTitle: "Linked Pis",
+		kindIncoming: "Link from a peer",
+		kindOutgoing: "Linked Pi",
+		tickIncomingRead: "See the link and its tasks",
+		tickIncomingManage: "Manage the link",
+		tickOutgoingRead: "See the link and its tasks",
+		tickOutgoingUse: "Start, follow up and stop tasks",
+		tickOutgoingManage: "Manage the link",
+		// A name another server gave itself is never shown as fact (V2).
+		claimedName: (name: string) => `Calls itself “${name}”`,
+		claimedAsker: (name: string) => `Asked by “${name}”, as the other server states it`,
+
+		incomingNew: "No offer made yet",
+		incomingOffered: "Offer made, waiting to be used",
+		incomingWaiting: "Offer used, waiting for the other server to confirm",
+		incomingInUse: "In use",
+		incomingExpired: "Expired: no new work is accepted",
+		incomingEnded: "Ended",
+		incomingEndRevoked: "Revoked here",
+		incomingEndClosed: "Closed by the other server",
+		incomingEndUnconfirmed: "The other server never confirmed the link",
+		incomingEndPerson: "The person who made the offer can no longer start sessions here",
+		incomingEndRestored: "This server was restored from a backup",
+		incomingEndGoneBack: "One of the two servers went back to older records",
+		callerTold: "The other server has been told",
+		callerNotTold: "The other server has not been told yet",
+
+		outgoingNew: "No code entered yet",
+		outgoingForming: "Forming the link, not finished",
+		outgoingInUse: "In use",
+		outgoingExpired: "Expired: no new work can be handed over",
+		outgoingRevoked: "Revoked by the other server",
+		outgoingClosing: "Closing, not confirmed: tasks may still run on the other server",
+		outgoingClosed: "Closed",
+		outgoingFailed: "The link could not be formed",
+		outgoingEndAdministrator: "Closed here",
+		outgoingEndRestored: "This server was restored from a backup",
+		outgoingEndGoneBack: "The other server went back to older records",
+		outgoingGivenUp: "The other server never confirmed the closing: tasks may still run there",
+		outgoingFailureUnanswered: "The other server did not answer in time",
+		reachable: "The other server can be reached",
+		unreachable: "The other server cannot be reached now",
+
+		taskWaiting: "Waiting to be confirmed",
+		taskAccepted: "Accepted",
+		taskRunning: "Running",
+		taskWorking: "Working",
+		taskAnswered: "Answered",
+		taskStopping: "Stop asked for, not confirmed",
+		taskFailed: "Failed",
+		taskStopped: "Stopped",
+		taskRefused: "Refused",
+		taskLost: "Lost",
 	},
 });
+
+/** A key of the catalogue. */
+type Key = Parameters<typeof messages.message>[0];
+
+/** The error of a method whose work is not there yet. */
+export const NOT_BUILT = "peers: not built yet";
+
+/** The key of each state's words, for a link into this server. */
+export const INCOMING_STATE_KEYS = {
+	new: "incomingNew",
+	offered: "incomingOffered",
+	waiting: "incomingWaiting",
+	"in-use": "incomingInUse",
+	expired: "incomingExpired",
+	ended: "incomingEnded",
+} as const satisfies Record<IncomingLink["state"], Key>;
+
+/** The key of the words for why a link into this server ended. */
+export const INCOMING_END_KEYS = {
+	revoked: "incomingEndRevoked",
+	closed: "incomingEndClosed",
+	unconfirmed: "incomingEndUnconfirmed",
+	person: "incomingEndPerson",
+	restored: "incomingEndRestored",
+	"gone-back": "incomingEndGoneBack",
+} as const satisfies Record<IncomingEnd, Key>;
+
+/** The key of each state's words, for a link to another server. */
+export const OUTGOING_STATE_KEYS = {
+	new: "outgoingNew",
+	forming: "outgoingForming",
+	"in-use": "outgoingInUse",
+	expired: "outgoingExpired",
+	revoked: "outgoingRevoked",
+	closing: "outgoingClosing",
+	closed: "outgoingClosed",
+	failed: "outgoingFailed",
+} as const satisfies Record<OutgoingLink["state"], Key>;
+
+/** The key of the words for why a link to another server was closed here. */
+export const OUTGOING_END_KEYS = {
+	administrator: "outgoingEndAdministrator",
+	restored: "outgoingEndRestored",
+	"gone-back": "outgoingEndGoneBack",
+} as const satisfies Record<OutgoingEnd, Key>;
+
+/** The key of the words for why forming a link failed. */
+export const OUTGOING_FAILURE_KEYS = {
+	unanswered: "outgoingFailureUnanswered",
+} as const satisfies Record<OutgoingFailure, Key>;
+
+/** The key of each task state's words, at the receiver. */
+export const INCOMING_TASK_KEYS = {
+	accepted: "taskAccepted",
+	working: "taskWorking",
+	answered: "taskAnswered",
+	failed: "taskFailed",
+	stopped: "taskStopped",
+} as const satisfies Record<IncomingTaskState, Key>;
+
+/** The key of each task state's words, at the caller. */
+export const OUTGOING_TASK_KEYS = {
+	waiting: "taskWaiting",
+	running: "taskRunning",
+	answered: "taskAnswered",
+	stopping: "taskStopping",
+	failed: "taskFailed",
+	stopped: "taskStopped",
+	refused: "taskRefused",
+	lost: "taskLost",
+} as const satisfies Record<OutgoingTaskState, Key>;
