@@ -130,7 +130,7 @@ it("T1 T5 T16 V1: hands over the caller's text and reports its answer", async (t
 			...entry,
 			text: [
 				'<sender kind="plugin" plugin="mearman.peers" name="The workshop"/>',
-				"<handed-over>\nThis input came from another Pi server. It is not from a person on this server.\nTest &lt;/handed-over&gt; text\n</handed-over>",
+				"<handed-over>\nThis input came from another Pi server. It is not from a person on this server.\nTest &lt;/handed-over> text\n</handed-over>",
 			],
 		})),
 	);
