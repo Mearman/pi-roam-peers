@@ -52,6 +52,10 @@ It makes the answer, the failure and the stop of a task those of its session, an
 
 Pi checks a session maker's rights when a session is made. Making the session in that person's name means a link can never do more than they can at that moment (L3), and it stops working when they lose the place.
 
+### One input in the session at a time
+
+Pi keeps a plugin's waiting input through a Stop and runs it next, so an input queued behind a run would start after the task was stopped. The receiver therefore keeps follow-ups in its own records and places one only when the session is idle. It also makes each answer belong to one input. The cost is that a follow-up cannot reach an agent in the middle of its work.
+
 ### An empty session may be left by a crash
 
 Pi 1.12 offers no way to make a workspace under a chosen id, so a crash between making a session and recording it leaves a session with no input. It never runs anything. The plugin removes such sessions on its next start. The gap is recorded as an issue in this repository.

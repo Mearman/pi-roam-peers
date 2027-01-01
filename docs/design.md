@@ -98,7 +98,7 @@ Caller, in addition: **Waiting** (not yet confirmed by the receiver), **Stopping
 - **T1 One session per task.** Each task runs in a new session made for it, which no other task shares. Its name and its first input say which link it came through and that the text came from another server.
 - **T2 Ends are final.** Failed, Stopped, Refused and Lost never change. Work that should go on after an end is a new task.
 - **T3 Unfinished.** Accepted and Working tasks count towards "tasks at once". A start over that limit is refused for now: the caller keeps the task Waiting and tries again.
-- **T4 Follow-ups.** A follow-up reaches the task's agent after the work under way ends, or at its next step if the caller asks for that. Inputs of one task are worked on in the order the caller gave them.
+- **T4 Follow-ups.** The receiver holds a follow-up until the task's agent has finished the work under way, then places it. Inputs of one task are worked on one at a time, in the order the caller gave them.
 
 ### 6.2 Once, never twice
 
@@ -122,7 +122,7 @@ The session's own recovery is the receiver's: after a crash a server may ask its
 
 ### 6.4 Stopping
 
-- **T17 A stop wins.** Once the receiver has recorded a stop for a task id, no input of that task is placed afterwards, including when the stop arrives before the task itself.
+- **T17 A stop wins.** Once the receiver has recorded a stop for a task id, it begins placing no input of that task, including when the stop arrives before the task itself. An input it was placing at that moment is stopped with the rest before the stop is confirmed.
 - **T18 Stops what runs.** A stop ends the work under way in the task's session, including work the session has handed to helpers of its own, in the way a person's stop there does.
 - **T19 Honest.** A stop is shown as done only when the receiver has confirmed that the task ended. Until then it is shown as asked for, and the caller keeps trying (T8).
 - **T20 From either side.** A person who may stop the session at the receiver can stop it there, and the caller is told. Archiving or removing the session stops the task too.
