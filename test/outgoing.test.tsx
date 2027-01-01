@@ -6,6 +6,7 @@ import { componentPage } from "@earendil-works/pi-roam/v1/testing/component";
 import { ThingPart } from "@earendil-works/pi-roam/v1/web";
 import { DEFAULT_LIFE_DAYS, DEFAULT_LIMITS, IncomingKind, OutgoingKind, type OutgoingLink } from "../contract.ts";
 import { OutgoingDetails } from "../page/outgoing.tsx";
+import { offlineOffer } from "./outgoing.node.ts";
 
 for (const viewport of [
 	{ width: 390, height: 844, phone: true },
@@ -36,7 +37,10 @@ for (const viewport of [
 		await page.user.type(box, `  ${code}  `);
 		const reading = page.calls.hold(OutgoingKind.contract, "readCode");
 		await page.user.click(read);
-		assert.deepEqual((await reading.made).args, [{ code }]);
+		assert.ok(
+			JSON.stringify((await reading.made).args) === JSON.stringify([{ code }]),
+			"the call carries the trimmed code",
+		);
 		reading.release();
 		await page.screen.findByText("Lasts 30 days from forming");
 		await page.screen.findByText(/Calls itself/);
@@ -129,4 +133,35 @@ it("L8 R2 V2 Q6: every state, end reason and reachability is shown in words", as
 		for (const line of lines) await page.screen.findByText(line);
 	}
 	page.render(null);
+});
+
+it("F7 L8: show a past code deadline and let the caller abandon forming", async () => {
+	const page = await componentPage({ as: "admin" });
+	const outgoing = await page.make(OutgoingKind);
+	page.render(<ThingPart part="Settings" workspace={page.team} thing={outgoing} />);
+	const field = await page.screen.findByRole("textbox", { name: "Paste offer code" });
+	await page.user.type(field, await offlineOffer(true));
+	await page.user.click(page.screen.getByRole("button", { name: "Read offer code" }));
+	await page.screen.findByText("This offer code’s ten minutes appear to be over by this Pi’s clock.");
+	assert.equal(
+		page.calls.log.some(({ method }) => method === "redeem"),
+		false,
+	);
+	await page.user.clear(field);
+	await page.user.type(field, await offlineOffer(false));
+	await page.user.click(page.screen.getByRole("button", { name: "Read offer code" }));
+	await page.user.click(await page.screen.findByRole("button", { name: "Form link" }));
+	await page.screen.findByText("Forming the link, not finished");
+	assert.ok(page.screen.queryByRole("textbox", { name: "Paste offer code" }) === null);
+	await page.user.click(page.screen.getByRole("button", { name: "Give up" }));
+	await page.screen.findByText("Closed");
+});
+
+it("L9: a viewer can see the outgoing state without management fields", async () => {
+	const page = await componentPage({ as: "viewer" });
+	const outgoing = await page.make(OutgoingKind);
+	page.render(<ThingPart part="Settings" workspace={page.team} thing={outgoing} />);
+	await page.screen.findByText("No code entered yet");
+	assert.equal(page.screen.queryByRole("textbox"), null);
+	assert.equal(page.screen.queryByRole("switch"), null);
 });
