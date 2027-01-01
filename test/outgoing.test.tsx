@@ -58,7 +58,7 @@ for (const viewport of [
 			target: { value: viewport.phone ? `${addressField.value}\n${newAddress}` : newAddress },
 		});
 		await page.user.click(page.screen.getByRole("button", { name: "Save addresses" }));
-		await page.screen.findByText(newAddress);
+		await page.screen.findByText(newAddress, { selector: "li > bdi" });
 		await page.user.click(page.screen.getByRole("button", { name: "Close link" }));
 		await page.screen.findByText("Running tasks stop when the other Pi receives the close request.");
 		assert.equal(
