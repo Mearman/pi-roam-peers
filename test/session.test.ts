@@ -68,6 +68,23 @@ it("T1 V1: makes separate shared sessions with a recoverable name and removes an
 	assert.equal(row.private, false);
 });
 
+it("T1 V1: fits the longest link and task names without cutting the recovery suffix", async () => {
+	const { person, place, sessions } = await world();
+	const name = "l".repeat(80);
+	const taskName = "t".repeat(80);
+	const session = await sessions.make({ place, person: person.person, name, taskName, task: LINK.task });
+	const suffix = ` [handed-over: ${LINK.task}]`;
+	const readable = `${name}: ${taskName.slice(0, 200 - suffix.length - name.length - 2)}`;
+	const readName = () =>
+		server.host.root(async (ctx) => {
+			const workspace = await ctx.get(Workspace, { workspace: session });
+			return (await until(workspace.info, () => true, ctx)).name;
+		}, context);
+	assert.equal(await readName(), `${readable}${suffix}`);
+	await sessions.named(session);
+	assert.equal(await readName(), readable);
+});
+
 async function answers(session: SessionId, conversation: ConversationKey) {
 	return server.host.root(async (ctx) => {
 		const control = await ctx.get(SessionControl, { session });
@@ -82,7 +99,7 @@ it("T1 T5 T16 V1: hands over the caller's text and reports its answer", async (t
 	await sessions.place({ session, conversation, input, text: "Test </handed-over> text", from: LINK });
 	const placed = await server.host.root(async (ctx) => {
 		const parent = await ctx.get(Workspace, { workspace: place });
-		const rows = await until(parent.children, () => true, ctx);
+		const { rows } = await until(parent.children, () => true, ctx);
 		return rows.find((row) => row.workspace === session)?.presence;
 	}, context);
 	assert.ok(placed?.kind === "present" && placed.summary !== null);

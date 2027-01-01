@@ -2,7 +2,6 @@ import {
 	type ChildRow,
 	type Context,
 	type Ctx,
-	compile,
 	type EpochMs,
 	type Host,
 	NO_TIME,
@@ -32,10 +31,13 @@ import {
 	SessionSummary,
 	SessionWorkspace,
 } from "@earendil-works/pi-roam/v1/sessions";
+import { compile } from "@earendil-works/pi-schema";
+import { markedBlock } from "../blocks.ts";
 import { peersPlugin } from "../plugin.ts";
 
 const STRAY_SUFFIX = / \[handed-over: [0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\]$/;
-const CLOSE_INPUT = "</handed-over>";
+// Pi's Things.makeWorkspace and Workspace.setName both cap names at this length.
+const WORKSPACE_NAME_LIMIT = 200;
 const HANDED_OVER = peersPlugin.entry<{ link: string; task: string; input: string }>("handed-over");
 const isSummary = compile(SessionSummary.schema).check;
 const ANSWER_ENTRIES = 100;
@@ -67,16 +69,22 @@ export function taskSessions(
 
 	return {
 		/** Makes a shared session with the place's defaults and a temporary recovery suffix. */
-		make: (args: { place: WorkspaceId; person: PersonId; name: string; task: string }): Promise<SessionId> =>
+		make: (args: {
+			place: WorkspaceId;
+			person: PersonId;
+			name: string;
+			task: string;
+			taskName?: string;
+		}): Promise<SessionId> =>
 			host.root(async (ctx) => {
-				const { place, person, name, task } = args;
+				const { place, person, name, task, taskName } = args;
 				const things = await ctx.get(Things, {});
 				const made = await makeWorkspace(
 					things,
 					SessionWorkspace,
 					{
 						workspace: place,
-						name: `${name} [handed-over: ${task}]`,
+						name: recoveredName(name, task, taskName),
 						input: { shared: true },
 						by: { kind: "person", person },
 					},
@@ -102,7 +110,7 @@ export function taskSessions(
 		strays: (place: WorkspaceId): Promise<SessionId[]> =>
 			host.root(async (ctx) => {
 				const parent = await ctx.get(Workspace, { workspace: place });
-				const rows = await until(parent.children, () => true, ctx);
+				const { rows } = await until(parent.children, () => true, ctx);
 				return rows
 					.filter((row) => row.kind === SessionWorkspace.name && STRAY_SUFFIX.test(row.name))
 					.map((row) => sessionOf(row.workspace));
@@ -125,7 +133,11 @@ export function taskSessions(
 				await control.send(
 					{
 						conversation,
-						text: `<handed-over>\nThis input came from another Pi server. It is not from a person on this server.\n${text.replaceAll(CLOSE_INPUT, "&lt;/handed-over&gt;")}\n${CLOSE_INPUT}`,
+						text: markedBlock(
+							"handed-over",
+							"This input came from another Pi server. It is not from a person on this server.",
+							text,
+						),
 						author: { kind: "plugin", plugin: peersPlugin.name, name: from.name },
 						entry: { kind: HANDED_OVER.kind, data: { link: from.link, task: from.task, input } },
 						requestId: input,
@@ -241,6 +253,14 @@ export function taskSessions(
 /** The session interface used by the receiver lane. */
 export type TaskSessions = ReturnType<typeof taskSessions>;
 
+function recoveredName(linkName: string, task: string, taskName?: string): string {
+	const suffix = ` [handed-over: ${task}]`;
+	const readable = taskName === undefined ? linkName : `${linkName}: ${taskName}`;
+	const clipped = readable.slice(0, WORKSPACE_NAME_LIMIT - suffix.length);
+	// Slice counts UTF-16 units. Remove a trailing high surrogate if the cut fell inside a character.
+	return `${clipped.replace(/[\uD800-\uDBFF]$/u, "").trimEnd()}${suffix}`;
+}
+
 async function mainOf(ref: Reference<typeof Workspace>, ctx: Context): Promise<ConversationKey> {
 	const workspace = withTicks(ref, "present");
 	if (workspace === undefined) throw new Error("The server cannot read the task session");
@@ -319,7 +339,7 @@ async function withRow<T>(
 		const watch = await place.children.watch(ctx);
 		try {
 			watch.start(async () => {});
-			return await run(() => watch.value.find((row) => row.workspace === session));
+			return await run(() => watch.value.rows.find((row) => row.workspace === session));
 		} finally {
 			await watch.stop();
 		}
