@@ -194,21 +194,21 @@ README, `docs/` pages for a tailnet, a local network and Radius, and the accepte
 ## M6 Hardening
 
 ### W27 A server restored from a backup
-depends: W16 W17
+depends: W13 W16 W17
 implements: R1 R2
 care: deep
 verify: server tests that open a copied older store beside a newer peer, with and without the mark
 Recognises a restored store by a mark kept outside it, and ends its links.
 
 ### W28 Security review
-depends: W20 W22 W27
+depends: W20 W22 W23 W24 W25 W27
 implements: Q1 Q5 Q7 L5 V5
 care: deep
 verify: a written review by a model that wrote none of the code, each finding fixed with a test or answered in decisions.md
 Codes and keys in logs, errors, lists and agent-readable places; strangers' answers; sizes; rights.
 
 ### W29 Installed as people install it
-depends: W22 W26 W27 W28
+depends: W22 W25 W26 W27 W28
 implements: -
 care: routine
 verify: the end to end run installs the plugin from the repository's address, and a version is tagged with its changelog
