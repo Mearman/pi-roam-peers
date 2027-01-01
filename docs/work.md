@@ -116,10 +116,10 @@ verify: tests on Pi's test server with a scripted model: answer, error, silence,
 
 ### W16 The receiver works through its tasks
 depends: W7 W11 W15
-implements: T3 T4 T7 T8 T12 T18 T19 T22 L5 V3
+implements: T3 T4 T7 T8 T12 T18 T19 T22 L3 L5 V3
 care: deep
 verify: server tests with a stop of the process forced between every two recorded steps
-`receiver/store.ts` (tasks, inputs, reports), `receiver/lane.ts`, the `start`, `input`, `stop` and `reports` requests. It checks the link's state, limits and expiry as W11 records them. What changes them is W13's.
+`receiver/store.ts` (tasks, inputs, reports), `receiver/lane.ts`, the `start`, `input`, `stop` and `reports` requests. It checks the link's state, limits and expiry as W11 records them, and the offering person's right to start sessions there (L3). What changes them is W13's.
 
 ### W17 The caller sends and follows
 depends: W8 W12
