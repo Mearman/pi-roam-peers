@@ -13,8 +13,7 @@ import {
 import { chord } from "@earendil-works/pi-roam/v1/worker";
 import { answered, defineTool } from "@earendil-works/pi-roam/v1/worker/harness";
 import { Asked, Id, Name, OutgoingKind, Text, ToolsKind } from "../contract.ts";
-import { LinkCards, TaskCards } from "./cards.ts";
-import { PeerToolReads } from "./read.ts";
+import { LinkCards, PeerToolReads, TaskCards } from "./cards.ts";
 
 export const PEERS_DESCRIPTION = "Hand work to agents on linked Pi servers, follow up, and stop it.";
 export const PEERS_INSTRUCTIONS =

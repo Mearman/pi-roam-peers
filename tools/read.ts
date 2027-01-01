@@ -3,36 +3,15 @@ import {
 	type Ctx,
 	deny,
 	type FacetHost,
-	method,
-	nul,
-	obj,
-	opt,
 	type PiRoamPrincipal,
-	Server,
 	type SessionId,
 	type Static,
-	ThingId,
 	ThingsList,
-	union,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import { OutgoingStore } from "../caller/store.ts";
-import { Id, OutgoingKind } from "../contract.ts";
-import { peersPlugin } from "../plugin.ts";
-import { LinkCards, TaskCards } from "./cards.ts";
-
-/** The worker's read-only view over the outgoing links its session can see. */
-export const PeerToolReads = peersPlugin.remote("tool-reads", {
-	version: 1,
-	params: {},
-	hostAddress: () => Server(),
-	admission: obj({}),
-	methods: {
-		links: method(obj({}), LinkCards),
-		tasks: method(obj({ link: opt(ThingId) }), TaskCards),
-		taskLink: method(obj({ task: Id }), union([ThingId, nul()])),
-	},
-});
+import { OutgoingKind } from "../contract.ts";
+import { type LinkCards, PeerToolReads } from "./cards.ts";
 
 async function readableLinks(session: SessionId, ctx: Ctx<PiRoamPrincipal>) {
 	const list = await ctx.get(ThingsList, { workspace: session, kind: OutgoingKind.name, from: "" });
