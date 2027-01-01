@@ -24,7 +24,6 @@ export function NumberField({
 			<label htmlFor={id}>{label}</label>
 			<Input
 				id={id}
-				type="number"
 				inputMode="numeric"
 				value={value}
 				onChange={(event) => onChange(event.currentTarget.value)}

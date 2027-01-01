@@ -202,7 +202,7 @@ it("F3, F5, F6, F7 and V5: resumes the exact redemption and then the durable con
 			limits: DEFAULT_LIMITS,
 			lifeDays: 30,
 		});
-		assert.equal(await stored(live.server, thing), null);
+		assert.equal((await stored(live.server, thing))?.progress.step, "new");
 		assert.equal(peer.requests.length, 0);
 		await ref.redeem({ code: peer.code }, ctx);
 	});
