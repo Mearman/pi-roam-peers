@@ -72,6 +72,7 @@ import {
 	helperRoots,
 	inspectChain,
 	MAX_CHAIN_INPUTS,
+	type ObservedExpiry,
 	type Permission,
 	permission,
 	type ReachedSession,
@@ -320,13 +321,13 @@ export function newRecord(thing: ThingId, place: WorkspaceId): LinkRecord {
 
 const isSession = compile(SessionId).check;
 
-function receiverFacts(read: CheckRead, receiver: Reference<typeof IncomingStore>): Facts {
+function receiverFacts(read: CheckRead, receiver: Reference<typeof IncomingStore>) {
 	const { origins, links, history } = read(receiver.chainFacts);
 	return {
 		origin: (session) => origins.get({ session }),
 		link: (thing) => links.get({ thing }),
 		first: history.get(FIRST_TASK)?.firstTaskAt,
-	};
+	} satisfies Facts;
 }
 
 /** Serves the outgoing rows and starts retry jobs in the same commit as the transitions that need them. */
@@ -344,7 +345,11 @@ export function serveOutgoingStore(
 		const children = chainChildren(self, tasks);
 		const runtime = self.registry(ServerRuntime);
 
-		async function prepare(session: SessionId, ctx: Ctx<PiRoamPrincipal>): Promise<(tx: Tx) => Permission> {
+		async function recordAgentAsk<T>(
+			session: SessionId,
+			ctx: Ctx<PiRoamPrincipal>,
+			record: (check: (tx: Tx) => Permission) => Promise<T>,
+		): Promise<T> {
 			const receiver = await ctx.get(IncomingStore, {});
 			await receiver.recover(ctx);
 			let evidence: Evidence;
@@ -353,38 +358,59 @@ export function serveOutgoingStore(
 			} catch (error) {
 				if (!(error instanceof PluginError) || error.code !== "not_allowed") throw error;
 				// A concurrent ask may already have recorded the request by the time the scan refuses it.
-				return () => {
+				return record(() => {
 					throw error;
+				});
+			}
+			let expired: ObservedExpiry | undefined;
+			function factsAt(read: CheckRead, now: number): Facts {
+				const facts = receiverFacts(read, receiver);
+				return {
+					...facts,
+					link: (thing) => {
+						const link = facts.link(thing);
+						if (link !== undefined && link.until > 0 && link.until <= now) {
+							expired = { thing, expiryRevision: link.expiryRevision, at: now };
+						}
+						return link;
+					},
 				};
 			}
 			let result: Permission = { crossed: 1 };
 			let refusal: PluginError | undefined;
 			let reached: ReachedSession[] = [];
-			await mark.read(async (tx) => {
-				tx.check((read) => {
-					refusal = undefined;
-					reached = [];
-					try {
-						const checked = inspectChain(evidence, receiverFacts(read, receiver), session, Date.now());
-						reached = checked.observations();
-						result = checked.permission();
-					} catch (error) {
-						if (!(error instanceof PluginError)) throw error;
-						refusal = error;
-					}
+			try {
+				await mark.read(async (tx) => {
+					tx.check((read) => {
+						refusal = undefined;
+						reached = [];
+						const now = Date.now();
+						try {
+							const checked = inspectChain(evidence, factsAt(read, now), session, now);
+							reached = checked.observations();
+							result = checked.permission();
+						} catch (error) {
+							if (!(error instanceof PluginError)) throw error;
+							refusal = error;
+						}
+					});
+				}, ctx);
+				if (reached.length > 0) await receiver.rememberReaches(reached, ctx);
+				return await record((tx) => {
+					if (refusal !== undefined) throw refusal;
+					tx.check((read) => {
+						const now = Date.now();
+						const latest = permission(evidence, factsAt(read, now), session, now);
+						if (latest.parent !== result.parent || latest.crossed !== result.crossed) {
+							throw new PluginError("not_allowed", "The session's onward permission changed during the ask.");
+						}
+					});
+					return result;
 				});
-			}, ctx);
-			if (reached.length > 0) await receiver.rememberReaches(reached, ctx);
-			return (tx) => {
-				if (refusal !== undefined) throw refusal;
-				tx.check((read) => {
-					const latest = permission(evidence, receiverFacts(read, receiver), session, Date.now());
-					if (latest.parent !== result.parent || latest.crossed !== result.crossed) {
-						throw new PluginError("not_allowed", "The session's onward permission changed during the ask.");
-					}
-				});
-				return result;
-			};
+			} finally {
+				// A Pi commit check can only read cached facts. Save its observation before the refusal leaves.
+				if (expired !== undefined) await receiver.latchExpiry(expired, ctx);
+			}
 		}
 
 		const notice = self.job(OlderRecordsNotice, {
@@ -639,7 +665,7 @@ export function serveOutgoingStore(
 				if (!actor.key.startsWith("session:") || !isSession(session))
 					throw new Error("An agent ask has no session.");
 				return runtime.value.host.root(async (root) => {
-					const result = await record(root, await prepare(session, root));
+					const result = await recordAgentAsk(session, root, (check) => record(root, check));
 					if (result === undefined) throw new Error("The agent ask has no onward decision.");
 					return result;
 				}, ctx);

@@ -316,7 +316,7 @@ it("V1, V4 and T20: reads both sides of a task and stops it at the receiver", as
 	});
 });
 
-it("C1 C2 C3 T19: Pi messages reach two sessions immediately and a stop reaches the onward peer", async (t) => {
+it("C1 C2 C3 L6 T19: onward work follows session ancestry, sticky expiry and stops", async (t) => {
 	const peer = await scriptedReceiver(t);
 	const copy = await pluginCopy();
 	const server = await testServer({ plugins: [copy.path, TEST_MODEL_PROVIDER] }, context);
@@ -501,6 +501,20 @@ it("C1 C2 C3 T19: Pi messages reach two sessions immediately and a stop reaches 
 	}, context);
 	await assert.rejects(start(existing, child), { code: "not_allowed" });
 	await assert.rejects(start(existingRecipient, child), { code: "not_allowed" });
+	const beforeExpiry = Date.now();
+	let now = beforeExpiry;
+	const clock = t.mock.method(Date, "now", () => now);
+	const setExpiry = () =>
+		server.host.root(async (ctx) => {
+			await (await ctx.get(IncomingStore, {})).setExpiry({ thing: incoming, lifeDays: 1 }, ctx);
+		}, context);
+	await setExpiry();
+	now += 24 * 60 * 60 * 1000;
+	await assert.rejects(start(grandchild, child), { code: "not_allowed" });
+	now = beforeExpiry;
+	await assert.rejects(start(grandchild, child), { code: "not_allowed" });
+	clock.mock.restore();
+	await setExpiry();
 	assert.deepEqual(await start(grandchild, child), { task: child, state: "waiting" });
 	const sent = await peer.take("start");
 	assert.ok(sent.request.op === "start");

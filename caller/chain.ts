@@ -70,14 +70,16 @@ export const TaskOrigin = obj({
 	ended: bool(),
 });
 export type TaskOrigin = Static<typeof TaskOrigin>;
-export const OnwardLink = obj({ thing: ThingId, onward: bool(), until: int() });
+export const OnwardLink = obj({ thing: ThingId, onward: bool(), until: int(), expiryRevision: int() });
+export const ObservedExpiry = obj({ thing: ThingId, expiryRevision: int(), at: int() });
+export type ObservedExpiry = Static<typeof ObservedExpiry>;
 export const FirstTask = obj({ key: str(), firstTaskAt: int() });
 export const FIRST_TASK = { key: "first-task" };
 
 export type Evidence = ReadonlyMap<SessionId, { present: boolean; inputs: readonly Input[] }>;
 export type Facts = {
 	origin(session: SessionId): TaskOrigin | undefined;
-	link(thing: ThingId): Static<typeof OnwardLink> | undefined;
+	link(thing: ThingId): Pick<Static<typeof OnwardLink>, "onward" | "until"> | undefined;
 	first: number | undefined;
 };
 type Reach = TaskOrigin | "unknown";
