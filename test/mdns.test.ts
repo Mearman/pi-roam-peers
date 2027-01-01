@@ -36,6 +36,23 @@ function question(name = service) {
 	return encode({ type: "query", questions: [{ type: "PTR", name }] });
 }
 
+function compressAnswerOwner(reply: Buffer, jumps: number): Buffer {
+	const first = question().subarray(12);
+	const header = Buffer.from(reply.subarray(0, 12));
+	header.writeUInt16BE(jumps, 4);
+	const parts = [header, first];
+	let target = header.length;
+	let next = target + first.length;
+	for (let index = 1; index < jumps; index++) {
+		const compressed = Buffer.from([0xc0 | (target >> 8), target & 0xff, 0, 12, 0, 1]);
+		parts.push(compressed);
+		target = next;
+		next += compressed.length;
+	}
+	parts.push(Buffer.from([0xc0 | (target >> 8), target & 0xff]), reply.subarray(12 + first.length - 4));
+	return Buffer.concat(parts);
+}
+
 async function collect(open: OpenMulticast, signal: AbortSignal = new AbortController().signal) {
 	const candidates = [];
 	for await (const found of lanSource(open, time).search({ signal })) candidates.push(found);
@@ -70,6 +87,12 @@ it("D3: an announcer publishes the HTTPS endpoint, answers only its service and 
 		port: 8443,
 		target: "pi.example",
 	});
+	const fields = additionals?.find((record) => record.type === "TXT")?.data;
+	assert.deepEqual(fields, [
+		Buffer.from("origin=https://pi.example:8443"),
+		Buffer.from("versions=1"),
+		Buffer.from(`name=${announcement.name}`),
+	]);
 	socket.receive(question("_other._tcp.local"));
 	assert.equal(socket.sent.length, 1);
 	socket.receive(question());
@@ -80,7 +103,7 @@ it("D3: an announcer publishes the HTTPS endpoint, answers only its service and 
 	assert.ok(goodbye);
 	const leaving = decode(goodbye);
 	assert.ok(leaving.answers?.length && leaving.additionals?.length);
-	assert.ok([...leaving.answers, ...leaving.additionals].every((record) => record.ttl === 0));
+	assert.ok([...leaving.answers, ...leaving.additionals].every((record) => record.type !== "OPT" && record.ttl === 0));
 	assert.equal(socket.closed(), true);
 });
 
@@ -112,15 +135,23 @@ it("D2 D3: the browser discards oversized, truncated and malformed DNS and lists
 		txt.data = [Buffer.from(`origin=${origin}`), Buffer.from("name=Wrong"), Buffer.from("versions=1")];
 		socket.receive(encode(reply));
 	}
-	for (const packet of [Buffer.alloc(2000), good.subarray(0, -1), pointer, tooMany, longName]) {
+	for (const packet of [
+		Buffer.alloc(2000),
+		good.subarray(0, -1),
+		pointer,
+		tooMany,
+		longName,
+		compressAnswerOwner(good, 17),
+	]) {
 		socket.receive(packet);
 	}
 	assert.deepEqual(await search, []);
 	const valid = scripted();
 	const browse = collect(valid.open);
 	await valid.ready;
-	valid.receive(good);
-	valid.receive(good);
+	const compressed = compressAnswerOwner(good, 16);
+	valid.receive(compressed);
+	valid.receive(compressed);
 	assert.deepEqual(await browse, [{ source: "lan", name: announcement.name, address: announcement.origin }]);
 });
 
