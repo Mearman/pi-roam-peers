@@ -114,7 +114,7 @@ const RequestSchema = union([
 		/** How long the receiver may wait for a report before it answers with none, in milliseconds. */
 		wait: int({ minimum: 0, maximum: WAIT_MAX_MS }),
 	}),
-	obj({ op: lit("close") }),
+	obj({ op: lit("close"), reason: opt(lit("gone_back")) }),
 ]);
 
 /** What a caller asks over a link, tagged by `op`. */

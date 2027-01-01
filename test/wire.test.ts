@@ -106,6 +106,12 @@ const ids = (count: number) =>
 	Array.from({ length: count }, (_, at) => `00000000-0000-4000-8000-${String(at).padStart(12, "0")}`);
 
 describe("requests", () => {
+	it("R2 carries the restore reason on a close", () => {
+		const close = { op: "close", reason: "gone_back" };
+		assert.deepEqual(readRequest(JSON.parse(JSON.stringify(close))), close);
+		assert.deepEqual(readRequest({ op: "close" }), { op: "close" });
+		assert.throws(() => readRequest({ op: "close", reason: "revoked" }), refused);
+	});
 	it("reads every request as it was written", () => {
 		for (const request of REQUESTS) {
 			assert.deepEqual(readRequest(JSON.parse(JSON.stringify(request))), request);
