@@ -18,50 +18,42 @@ import {
 	viewer,
 } from "@earendil-works/pi-roam/v1";
 import { toolSwitches } from "@earendil-works/pi-roam/v1/harness";
+import {
+	type Limits as CoreLimits,
+	DEFAULT_LIFE_DAYS,
+	DEFAULT_LIMITS,
+	LifeDaysSchema,
+	LimitsSchema,
+	MAX_ADDRESS_LENGTH,
+	MAX_ADDRESSES,
+	MAX_CODE_LENGTH,
+	MAX_LIFE_DAYS,
+	NameSchema,
+} from "./core/limits.ts";
 import { messages } from "./messages.ts";
 import { peersPlugin } from "./plugin.ts";
 
 // The plugin's message catalogue, for translations.
 export { messages } from "./messages.ts";
 
-/** What an offer allows its caller (design L4). */
-export const Limits = obj({
-	followUps: bool(),
-	/** The most tasks of the link that may be accepted or working at the same time. */
-	tasksAtOnce: int({ min: 1, max: 20 }),
-	/** Whether a task's agents may hand work over the receiver's own links. */
-	onward: bool(),
-});
-
-/** What an offer allows its caller (see `Limits`). */
-export type Limits = Static<typeof Limits>;
-
-/** The limits of an offer nobody changed (L4). */
-export const DEFAULT_LIMITS: Limits = { followUps: true, tasksAtOnce: 3, onward: false };
-
-/** How many days after the redemption of its offer a link nobody changed stops accepting new work (L4). */
-export const DEFAULT_LIFE_DAYS = 30;
-
-/** The furthest ahead an expiry is ever set, in days (L6). */
-export const MAX_LIFE_DAYS = 365;
-
-/** A number of days a link lasts, or lasts from now. */
-export const LifeDays = int({ min: 1, max: MAX_LIFE_DAYS });
-
-/** A name a server or a person gave: no control characters. */
-export const Name = str({ min: 1, max: 80, pattern: "^\\P{Cc}+$" });
+// What `core/` also checks, so the kinds and the codes accept the same values.
+export { DEFAULT_LIFE_DAYS, DEFAULT_LIMITS, MAX_LIFE_DAYS };
+export const Limits = LimitsSchema;
+export type Limits = CoreLimits;
+export const LifeDays = LifeDaysSchema;
+export const Name = NameSchema;
 
 /** An address of a receiver, as a person accepted it (Q9). */
-export const Address = str({ min: 1, max: 300 });
+export const Address = str({ min: 1, max: MAX_ADDRESS_LENGTH });
 
 /** The addresses of a link's receiver (Q2). */
-export const Addresses = arr(Address, { min: 1, max: 8 });
+export const Addresses = arr(Address, { min: 1, max: MAX_ADDRESSES });
 
 /** A moment, in milliseconds since 1970. */
 export const Time = int({ min: 0 });
 
 /** An offer code as a person pasted it. It is a secret (V5). */
-export const Code = str({ min: 1, max: 4_000 });
+export const Code = str({ min: 1, max: MAX_CODE_LENGTH });
 
 /** An id its caller chose for a task or an input. */
 export const Id = str({ pattern: "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$" });

@@ -4,7 +4,7 @@ import { arr, compile, int, obj, str } from "@earendil-works/pi-schema";
 import { type Address, parseAddress } from "./address.ts";
 import { fromBase64url, toBase64url } from "./bytes.ts";
 import { CoreError } from "./error.ts";
-import { type Limits, LimitsSchema, MAX_LIFE_DAYS, NameSchema } from "./limits.ts";
+import { LifeDaysSchema, type Limits, LimitsSchema, MAX_ADDRESSES, MAX_CODE_LENGTH, NameSchema } from "./limits.ts";
 
 /** The receiver's one-time invitation to form a link. */
 export interface Offer {
@@ -27,16 +27,15 @@ export interface Offer {
 
 const PREFIX = "pirp1.";
 const ANY_VERSION = /^pirp\d+\./;
-const MAX_LENGTH = 4000;
 
 const Payload = compile(
 	obj({
 		i: str(),
 		s: str(),
-		a: arr(str(), { minItems: 1, maxItems: 8 }),
+		a: arr(str(), { minItems: 1, maxItems: MAX_ADDRESSES }),
 		n: NameSchema,
 		l: LimitsSchema,
-		d: int({ minimum: 1, maximum: MAX_LIFE_DAYS }),
+		d: LifeDaysSchema,
 		v: arr(int({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }), { minItems: 1, maxItems: 20 }),
 		c: int({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }),
 	}),
@@ -66,7 +65,7 @@ export function encodeCode(offer: Offer): string {
  */
 export function decodeCode(text: string): Offer {
 	const code = text.trim();
-	if (code.length > MAX_LENGTH) throw new CoreError("bad-code");
+	if (code.length > MAX_CODE_LENGTH) throw new CoreError("bad-code");
 	if (!code.startsWith(PREFIX)) throw new CoreError(ANY_VERSION.test(code) ? "code-version" : "bad-code");
 	try {
 		const bytes = fromBase64url(code.slice(PREFIX.length));
