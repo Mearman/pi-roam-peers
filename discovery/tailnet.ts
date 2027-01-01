@@ -25,30 +25,30 @@ function executableMissing(error: unknown): boolean {
 }
 
 async function status(run: RunFile, platform: NodeJS.Platform, visit: AbortSignal): Promise<unknown> {
-	const deadline = AbortSignal.timeout(STATUS_MS);
-	const signal = AbortSignal.any([visit, deadline]);
 	const options: ExecFileOptionsWithStringEncoding = {
 		encoding: "utf8",
 		env: { ...process.env, TAILSCALE_BE_CLI: "1" },
 		maxBuffer: STATUS_BYTES,
 		killSignal: "SIGKILL",
 		shell: false,
-		signal,
+		signal: visit,
+		timeout: STATUS_MS,
 	};
 	const invoke = (file: string) => run(file, ["status", "--json"], options);
 	try {
-		signal.throwIfAborted();
+		visit.throwIfAborted();
 		const { stdout } = await invoke(CLI).catch((error: unknown) => {
-			signal.throwIfAborted();
+			visit.throwIfAborted();
 			if (platform === "darwin" && executableMissing(error)) return invoke(MAC_CLI);
 			throw error;
 		});
-		signal.throwIfAborted();
+		visit.throwIfAborted();
 		const value: unknown = JSON.parse(stdout);
 		return value;
 	} catch (error) {
 		visit.throwIfAborted();
-		if (deadline.aborted) throw new SourceUnavailable("timed-out");
+		if (error instanceof Error && "timedOut" in error && error.timedOut === true)
+			throw new SourceUnavailable("timed-out");
 		if (executableMissing(error)) throw new SourceUnavailable("not-installed");
 		// The CLI has no JSON status when it cannot connect to its local service.
 		if (

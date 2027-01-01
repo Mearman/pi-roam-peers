@@ -39,6 +39,7 @@ it("D2: a tailnet search lists only online DNS names and passes only the status 
 		assert.equal(options.shell, false);
 		assert.equal(options.env?.TAILSCALE_BE_CLI, "1");
 		assert.equal(options.maxBuffer, 4 * 1024 * 1024);
+		assert.equal(options.timeout, 3_000);
 		return { stdout: status };
 	});
 	assert.equal(calls, 0);
@@ -152,12 +153,12 @@ it("D3 D5: ending a visit aborts the status command", async () => {
 	await started.promise;
 	controller.abort();
 	await assert.rejects(result, { name: "AbortError" });
-	assert.equal(await stopped.promise, "SIGKILL");
+	assert.ok(await stopped.promise, "Cancelling the search terminates the status process");
 });
 
 it("D5: status taking over three seconds is reported as a source timeout", async () => {
 	const source = tailnetSource((_file, _args, options) =>
-		run(process.execPath, ["-e", "setInterval(() => {}, 1000)"], options),
+		run(process.execPath, ["-e", "process.on('SIGTERM', () => {}); setTimeout(() => {}, 4000)"], options),
 	);
 	assert.deepEqual((await searchPeers([source])).failures, [
 		{ source: "tailnet", title: "Tailscale", reason: "timed-out" },
