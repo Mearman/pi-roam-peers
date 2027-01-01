@@ -103,12 +103,12 @@ async function request(link: Awaited<ReturnType<typeof redeem>>, body: Request) 
 	return readAnswer(body.op, openAnswer(link.linkKey, link.link, salt, await response.json()));
 }
 
-function accessVault<T>(fn: (ctx: Ctx<PiRoamPrincipal>) => Promise<T>): Promise<T> {
+function onServer<T>(fn: (ctx: Ctx<PiRoamPrincipal>) => Promise<T>): Promise<T> {
 	return server.host.root(fn, context);
 }
 
 function inspectLink(id: Uint8Array) {
-	return accessVault(async (ctx) => (await ctx.get(IncomingStore, {})).byLink({ id: toBase64url(id) }, ctx));
+	return onServer(async (ctx) => (await ctx.get(IncomingStore, {})).byLink({ id: toBase64url(id) }, ctx));
 }
 
 it("L2 L4 F1 F6 F7: offers configured terms, waits without recording work, and confirms only on confirm", async () => {
@@ -139,6 +139,7 @@ it("L2 L4 F1 F6 F7: offers configured terms, waits without recording work, and c
 	}
 	const waiting = await inspectLink(remote.link);
 	assert.ok(waiting?.offer && waiting.link?.pending);
+	const { offer: waitingOffer } = waiting;
 	assert.equal(waiting.link.lastAskedAt, undefined);
 	await withdraw(local);
 	assert.ok((await inspectLink(remote.link))?.offer);
@@ -153,10 +154,10 @@ it("L2 L4 F1 F6 F7: offers configured terms, waits without recording work, and c
 	const after = await inspectLink(remote.link);
 	assert.equal(after?.offer, undefined);
 	assert.equal(after?.link?.pending, undefined);
-	await accessVault(async (ctx) => {
+	await onServer(async (ctx) => {
 		const secrets = await ctx.get(Secrets, {});
-		await assert.rejects(secrets.get({ thing: local.thing, token: waiting.offer!.secret }, ctx));
-		await assert.rejects(secrets.get({ thing: local.thing, token: waiting.offer!.privateKey }, ctx));
+		await assert.rejects(secrets.get({ thing: local.thing, token: waitingOffer.secret }, ctx));
+		await assert.rejects(secrets.get({ thing: local.thing, token: waitingOffer.privateKey }, ctx));
 	});
 	const answer = await request(remote, { op: "reports", wait: 0 });
 	assert.equal(!answer.ok && answer.code, "unavailable");
@@ -200,11 +201,11 @@ it("F5: reconciles a vault write before commit and returns the same committed an
 	const offered = decodeCode((await offer(local)).code);
 	const caller = beginRedemption(offered, randomBytes, CALLER);
 	// The durable state of an interrupted redemption after the vault write and before the row commit.
-	const orphan = await accessVault(async (ctx) =>
+	const orphan = await onServer(async (ctx) =>
 		(await ctx.get(Secrets, {})).put({ thing: local.thing, value: randomBytes(32) }, ctx),
 	);
 	server = await server.restart(context);
-	await accessVault(async (ctx) => {
+	await onServer(async (ctx) => {
 		await (await ctx.get(IncomingStore, {})).recover(ctx);
 		await assert.rejects((await ctx.get(Secrets, {})).get({ thing: local.thing, token: orphan }, ctx));
 	});
@@ -265,7 +266,7 @@ it("F5 F6 L6: retries past offer expiry, ends unconfirmed links, and latches the
 		code: issued.code,
 	};
 	now += CONFIRM_LIFETIME_MS;
-	await accessVault(async (ctx) => (await ctx.get(IncomingStore, {})).sweep(ctx));
+	await onServer(async (ctx) => (await ctx.get(IncomingStore, {})).sweep(ctx));
 	await stranger(caller.message);
 	const late = await request(formed, { op: "confirm" });
 	assert.equal(!late.ok && late.code, "revoked");
@@ -329,7 +330,7 @@ it("V5: the offer and link secrets are absent from the state, persisted files an
 	const row = await inspectLink(link.link);
 	assert.ok(row?.offer && row.link);
 	const offerKeyToken = row.offer.privateKey;
-	const offerPrivate = await accessVault(async (ctx) =>
+	const offerPrivate = await onServer(async (ctx) =>
 		(await ctx.get(Secrets, {})).get({ thing: local.thing, token: offerKeyToken }, ctx),
 	);
 	const bytes = [link.offered.secret, link.linkKey, offerPrivate];

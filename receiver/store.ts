@@ -74,9 +74,9 @@ const Settings = { limits: Limits, lifeDays: LifeDays };
 const Columns = {
 	thing: ThingId,
 	place: WorkspaceId,
-	offerId: opt(str()),
-	linkId: opt(str()),
-	deadline: opt(int()),
+	offerId: str(),
+	linkId: str(),
+	deadline: int(),
 };
 const Row = obj({ ...Columns, ...Settings, offer: opt(Offer), link: opt(Link) });
 export type IncomingRow = Static<typeof Row>;
@@ -94,6 +94,10 @@ const Links = peersPlugin.table("incoming-links", {
 	key: ["thing"],
 	indexes: { by_offer: ["offerId"], by_link: ["linkId"], by_deadline: ["deadline"] },
 });
+
+// Chord requires non-optional index columns. Neither an empty id nor this deadline is a valid lookup.
+const NO_ID = "";
+const NO_DEADLINE = Number.MAX_SAFE_INTEGER;
 
 const ThingField = { thing: ThingId };
 const Thing = obj(ThingField);
@@ -140,7 +144,7 @@ function shown(row: Row): IncomingLink {
 
 /** Drops the retry material together with the offer's routing index. The vault entries are retired after commit. */
 function withoutOffer(row: Row): Row {
-	return { ...row, offer: undefined, offerId: undefined, deadline: undefined };
+	return { ...row, offer: undefined, offerId: NO_ID, deadline: NO_DEADLINE };
 }
 
 function ended(row: Row, link: Link, why: Static<typeof IncomingEnd>): Row {
@@ -202,7 +206,9 @@ export function serveIncomingStore(host: FacetHost<PiRoamPrincipal>): void {
 			),
 			create: (row, ctx) =>
 				self.tx(async (tx) => {
-					if ((await tx.get(links, { thing: row.thing })) === undefined) tx.put(links, row);
+					if ((await tx.get(links, { thing: row.thing })) === undefined) {
+						tx.put(links, { ...row, offerId: NO_ID, linkId: NO_ID, deadline: NO_DEADLINE });
+					}
 					return null;
 				}, ctx),
 			remove: ({ thing }, ctx) =>
