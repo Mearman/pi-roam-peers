@@ -21,7 +21,7 @@ A person runs agents on more than one server: a laptop, a workstation, a machine
 | Task | One piece of work handed over a link. It runs in one session of its own on the receiver. |
 | Input | A text the caller puts in front of a task's agent: the first one starts the task, later ones are follow-ups. |
 | Report | One numbered fact the receiver records about a task for the caller, such as an answer or an end. |
-| Administrator | A person who may decide, on one side, who uses a place and how. |
+| Administrator | A person who may decide who uses a place and how. An administrator of a link, on either side, is one of the place the link belongs to there. |
 
 ## 2. Scope
 
@@ -50,10 +50,10 @@ Out of scope, each with the reason:
   | Expiry | When the link stops accepting new work | 30 days after the link is formed, at most 365 |
 
   Starting a task, reading its reports and stopping it are always part of a link.
-- **L5 Only its own tasks.** A caller can name only tasks it started over the same link. It cannot list, read or affect any other session, place, person or link of the receiver, and a request that tries is answered as if the thing named did not exist.
-- **L6 Expiry.** After its expiry a link accepts no new task and no follow-up. Reading reports and stopping still work, so work already handed over can be followed and ended. An administrator of the receiver may set a later expiry, and may tighten or loosen the limits in L4; the change applies from the next request. Tightening does not end tasks already running.
-- **L7 Ended by the receiver.** An administrator of the receiver can revoke a link at any time, whether or not the caller is reachable. From that moment every request over it, including reading and stopping, gets one answer, that the link was revoked, and its unfinished tasks are stopped. The receiver keeps the key for that answer alone until the link's expiry, then destroys it. A revoked link never works again.
-- **L8 Ended by the caller.** An administrator of the caller can remove a link. The caller first asks the receiver to close it, which does on the receiver what revoking does. If the receiver cannot be reached, the caller keeps asking, shows that the closing is not confirmed and that tasks may still run there, and uses the link for nothing else meanwhile. Only an administrator ends the asking before it is answered.
+- **L5 Only its own tasks.** A caller's ids mean something only within its own link. It cannot list, read or affect any other session, place, person or link of the receiver, and a request that names a task its link does not hold is answered that the task is not known. A stop is the one request recorded for an id not known yet (T18).
+- **L6 Expiry.** After its expiry a link accepts no new task and no follow-up. Reading reports and stopping still work, so work already handed over can be followed and ended. An administrator of the link at the receiver may set a later expiry, and may tighten or loosen the limits in L4; the change applies from the next request. Tightening does not end tasks already running.
+- **L7 Ended by the receiver.** An administrator of the link at the receiver can revoke it at any time, whether or not the caller is reachable. From that moment every request over it, including reading and stopping, gets one answer, that the link was revoked, and its unfinished tasks are stopped. The receiver keeps the key for that answer alone until the link's expiry, then destroys it. A revoked link never works again.
+- **L8 Ended by the caller.** An administrator of the link at the caller can remove it. The caller first asks the receiver to close it, which does on the receiver what revoking does. If the receiver cannot be reached, the caller keeps asking, shows that the closing is not confirmed and that tasks may still run there, and uses the link for nothing else meanwhile. Only an administrator ends the asking before it is answered.
 - **L9 Who may use it on the caller.** A link belongs to a place on the caller. Agents and people there may use it only as that place's administrators allow, and agents may be refused it altogether.
 
 ## 4. Forming a link
@@ -69,7 +69,7 @@ Out of scope, each with the reason:
 ## 5. Requests
 
 - **Q1 Protected end to end.** Every request and answer over a link is encrypted and authenticated between the two servers with the link's key, whatever carries it. A carrier that reads everything learns the sizes, the timing, the addresses, the protocol version and which link is in use, and nothing else. A message altered, made for another link, for the other direction, or for another request is refused.
-- **Q2 Independent of the route.** A link names one or more addresses for its receiver. Any address that leads to the same receiver serves the link, and the caller may change them without forming a new link. An address is never evidence of identity. The key is.
+- **Q2 Independent of the route.** A link names one or more addresses for its receiver. Any address allowed by Q9 that leads to the same receiver serves the link, and the caller's administrator may change them without forming a new link. An address is never evidence of identity. The key is.
 - **Q3 Safe to repeat.** Every request is either a read or carries an id chosen by the caller that makes a repeat have no further effect. No request undoes another. So a request delayed, repeated or replayed by anyone, at any time, changes nothing that its first delivery did not change.
 - **Q4 Same id, same content.** A repeat of an id with different content is refused and changes nothing.
 - **Q5 Refusals are uniform to strangers.** Somebody without a valid key gets the same answer whether or not the link, task or offer they name exists. Somebody with a valid key is told why in words.
@@ -177,7 +177,7 @@ How a session recovers from a crash in the middle of a step is the receiver's ow
 | The link is revoked while tasks run | They are stopped, and the caller's next request is told that the link was revoked. The caller shows that and marks every task Lost whose end it does not know (L7, Q6) |
 | The link expires while tasks run | They run on, and can be followed and stopped (L6) |
 | The receiver is restored from an older backup | Confirmed tasks it no longer knows become Lost on the caller and are not sent again (T11) |
-| The caller is restored from an older backup | Tasks it sends again carry the same ids and change nothing. Reports it lost are read again and delivered again, to sessions that went back to the same moment (T7, T13, T15) |
+| The caller is restored from an older backup | Tasks it sends again carry the same ids and change nothing. Reports it lost are read again and delivered again, to sessions that went back to the same moment (T7, T13, T15). An agent that had not yet asked at that moment may ask anew, which is a new task |
 | Something else answers at the receiver's address, or a carrier answers with an error | It cannot authenticate its answer, so nothing changes on the caller but what it shows about reachability (Q6) |
 | The receiver is restored from a backup older than a revocation | The link is back as the backup held it. A restored server lists its links as needing a look, and none of them accepts a request until an administrator confirms it. Offers are withdrawn |
 | Clocks differ between the servers | The receiver's clock alone decides an offer's life and a link's expiry. No outcome depends on the caller's |
