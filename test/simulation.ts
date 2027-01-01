@@ -518,20 +518,21 @@ class World {
 	private reportsWorkOnRefusedInput(store: Caller, report: Report): boolean {
 		const task = store.tasks.get(report.task);
 		if (task === undefined || report.number <= (store.after?.number ?? 0)) return false;
-		return task.inputs.some((input) => {
-			if (input.phase !== "ended" || input.outcome.kind !== "refused") return false;
-			switch (report.kind) {
-				case "accepted":
-					return input.id === report.task;
-				case "ended":
-					return input.id === report.input;
-				case "failed":
-				case "stopped":
-					return report.cutShort.includes(input.id) || report.dropped.includes(input.id);
-				case "handed-on-settled":
-					return false;
-			}
-		});
+		const refused = new Set<string>();
+		for (const input of task.inputs) {
+			if (input.phase === "ended" && input.outcome.kind === "refused") refused.add(input.id);
+		}
+		switch (report.kind) {
+			case "accepted":
+				return refused.has(report.task);
+			case "ended":
+				return refused.has(report.input);
+			case "failed":
+			case "stopped":
+				return report.cutShort.some((id) => refused.has(id)) || report.dropped.some((id) => refused.has(id));
+			case "handed-on-settled":
+				return false;
+		}
 	}
 
 	private hearReports(answer: Answer<"reports">): void {
