@@ -5,7 +5,7 @@ import { it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { BACKGROUND_CONTEXT as context, PluginInfo, until } from "@earendil-works/pi-roam/v1";
 import { ids, owner, testPlugin, testServer, within } from "@earendil-works/pi-roam/v1/testing";
-import { messages } from "../messages.ts";
+import { INCOMING_END_KEYS, messages } from "../messages.ts";
 import { peersPlugin } from "../plugin.ts";
 import { pluginCopy } from "./plugin-copy.ts";
 
@@ -58,4 +58,8 @@ it("V2: words a name another server gives as its claim", () => {
 	const english = messages.in(undefined);
 	assert.equal(english("claimedName", "Anna's laptop"), "Calls itself “Anna's laptop”");
 	assert.equal(english("claimedAsker", "Anna"), "Asked by “Anna”, as the other server states it");
+});
+
+it("L3: ends a link into this server only as L7, L8, F6, R1 and R2 do, never because its person lost the place", () => {
+	assert.deepEqual(Object.keys(INCOMING_END_KEYS), ["revoked", "closed", "unconfirmed", "restored", "gone-back"]);
 });

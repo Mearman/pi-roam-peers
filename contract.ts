@@ -73,7 +73,7 @@ export const Text = str({ min: 1, max: 128 * 1024 });
 const formed = { limits: Limits, expiresAt: Time } as const;
 
 /** Why a link into this server ended. */
-export const IncomingEnd = oneOf("revoked", "closed", "unconfirmed", "person", "restored", "gone-back");
+export const IncomingEnd = oneOf("revoked", "closed", "unconfirmed", "restored", "gone-back");
 
 /** Why a link into this server ended (see `IncomingEnd`). */
 export type IncomingEnd = Static<typeof IncomingEnd>;
