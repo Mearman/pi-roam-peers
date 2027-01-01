@@ -89,3 +89,7 @@ The source repository is ahead of the release, and a few helpers in its docs are
 ### Names
 
 The repository and npm name are `pi-roam-peers`; the plugin's name inside Pi is `mearman.peers`. "Link" alone already means a sign-in or invite link in Pi, so people read "Linked Pi" and "peer".
+
+### `ws` is overridden for development only
+
+Pi Roam 1.12.0 pins `ws` 8.23.2, which has two advisories fixed in 8.23.4. The plugin's `package.json` overrides it to 8.23.4, so this repository's development and CI install the fixed version and `npm audit` is clean. A server that runs the plugin uses Pi Roam's own `ws`, which the plugin cannot change: that is fixed by a Pi Roam release that moves to 8.23.4, and the override goes once Pi Roam requires it.
