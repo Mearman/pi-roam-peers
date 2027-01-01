@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import { componentPage } from "@earendil-works/pi-roam/v1/testing/component";
 import { ThingPart } from "@earendil-works/pi-roam/v1/web";
+import { fireEvent } from "@testing-library/dom";
 import { DEFAULT_LIFE_DAYS, DEFAULT_LIMITS, IncomingKind, OutgoingKind, type OutgoingLink } from "../contract.ts";
 import { OutgoingDetails } from "../page/outgoing.tsx";
 import { offlineOffer } from "./outgoing.node.ts";
@@ -24,17 +25,13 @@ for (const viewport of [
 		page.render(<ThingPart part="Settings" workspace={page.team} thing={outgoing} />);
 		const box = await page.screen.findByRole<HTMLInputElement>("textbox", { name: "Paste offer code" });
 		const read = page.screen.getByRole("button", { name: "Read offer code" });
-		await page.user.type(box, "pirp999.invalid");
+		fireEvent.change(box, { target: { value: "pirp999.invalid" } });
 		await page.user.click(read);
 		await page.screen.findByText(/another version/);
-		await page.user.click(box);
-		await page.user.keyboard("{Control>}a{/Control}");
-		await page.user.type(box, "not a code");
+		fireEvent.change(box, { target: { value: "not a code" } });
 		await page.user.click(read);
 		await page.screen.findByText(/not an offer code/);
-		await page.user.click(box);
-		await page.user.keyboard("{Control>}a{/Control}");
-		await page.user.type(box, `  ${code}  `);
+		fireEvent.change(box, { target: { value: `  ${code}  ` } });
 		const reading = page.calls.hold(OutgoingKind.contract, "readCode");
 		await page.user.click(read);
 		assert.ok(
@@ -56,9 +53,7 @@ for (const viewport of [
 		const addressField = page.screen.getByRole<HTMLTextAreaElement>("textbox", {
 			name: "Receiver addresses, one per line",
 		});
-		await page.user.click(addressField);
-		await page.user.keyboard("{Control>}a{/Control}");
-		await page.user.type(addressField, `${addressField.value}\nhttp://localhost:12345`);
+		fireEvent.change(addressField, { target: { value: `${addressField.value}\nhttp://localhost:12345` } });
 		await page.user.click(page.screen.getByRole("button", { name: "Save addresses" }));
 		await page.screen.findByText(/^http:\/\/localhost:/);
 		await page.user.click(page.screen.getByRole("button", { name: "Close link" }));
@@ -140,15 +135,14 @@ it("F7 L8: show a past code deadline and let the caller abandon forming", async 
 	const outgoing = await page.make(OutgoingKind);
 	page.render(<ThingPart part="Settings" workspace={page.team} thing={outgoing} />);
 	const field = await page.screen.findByRole("textbox", { name: "Paste offer code" });
-	await page.user.type(field, await offlineOffer(true));
+	fireEvent.change(field, { target: { value: await offlineOffer(true) } });
 	await page.user.click(page.screen.getByRole("button", { name: "Read offer code" }));
 	await page.screen.findByText("This offer code’s ten minutes appear to be over by this Pi’s clock.");
 	assert.equal(
 		page.calls.log.some(({ method }) => method === "redeem"),
 		false,
 	);
-	await page.user.clear(field);
-	await page.user.type(field, await offlineOffer(false));
+	fireEvent.change(field, { target: { value: await offlineOffer(false) } });
 	await page.user.click(page.screen.getByRole("button", { name: "Read offer code" }));
 	await page.user.click(await page.screen.findByRole("button", { name: "Form link" }));
 	await page.screen.findByText("Forming the link, not finished");
