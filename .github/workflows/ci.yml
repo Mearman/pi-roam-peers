@@ -55,8 +55,6 @@ jobs:
         with:
           chrome-version: 159.0.8154.112
       - run: npm ci --ignore-scripts
-      # Pi's component server copies API files from the real package path, which must be outside the plugin root.
-      - run: mv node_modules ../page-node-modules && ln -s ../page-node-modules node_modules
       - run: npm run test:page
         env:
           CHROMIUM_BIN: ${{ steps.chrome.outputs.chrome-path }}
