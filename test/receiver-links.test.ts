@@ -14,6 +14,7 @@ import { MAX_CODE_LENGTH, MESSAGE_MAX_BYTES } from "../core/limits.ts";
 import { beginRedemption, finishRedemption, readRedemption } from "../core/pairing.ts";
 import { openAnswer, sealRedemption, sealRequest } from "../core/seal.ts";
 import { type Request, readAnswer } from "../core/wire.ts";
+import { peersPlugin } from "../plugin.ts";
 import { CONFIRM_LIFETIME_MS, makeOffer, OFFER_LIFETIME_MS } from "../receiver/offer.ts";
 import { IncomingStore } from "../receiver/store.ts";
 import { pluginCopy } from "./plugin-copy.ts";
