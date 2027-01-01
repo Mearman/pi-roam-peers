@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import type { TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
 	agentTool,
@@ -102,7 +103,9 @@ async function readReports(server: PiServer, session: SessionId) {
 	return (await drawnEntries(server, session, PEER_REPORT)).map((entry) => {
 		assert.ok(typeof entry === "object" && entry !== null && "task" in entry && typeof entry.task === "string");
 		assert.ok("status" in entry && typeof entry.status === "string");
-		return { task: entry.task, status: entry.status, text: "text" in entry ? entry.text : undefined };
+		const text = "text" in entry ? entry.text : undefined;
+		assert.ok(text === undefined || typeof text === "string");
+		return { task: entry.task, status: entry.status, text };
 	});
 }
 
@@ -172,7 +175,7 @@ function resultOf(model: ScriptedModel, prompt: string) {
 }
 
 /** Makes a link and one asking session in dedicated projects, so every receiver session belongs to this case. */
-export async function taskPair({ caller, receiver, network, model }: TaskServers, name: string) {
+export async function taskPair(t: TestContext, { caller, receiver, network, model }: TaskServers, name: string) {
 	const [calling, receiving] = await Promise.all([
 		makeWorkspace(caller, PI_WORKSPACE, Project.name, `Calling ${name}`, { folder: caller.workFolder }),
 		makeWorkspace(receiver, PI_WORKSPACE, Project.name, `Receiving ${name}`, { folder: receiver.workFolder }),
@@ -202,6 +205,17 @@ export async function taskPair({ caller, receiver, network, model }: TaskServers
 			withAbortSignal(AbortSignal.timeout(TRANSITION_MS), ctx),
 		);
 		return outgoing;
+	});
+	t.after(async () => {
+		network.mend();
+		await asOwner(caller, async (ctx) => {
+			const { link, close } = await ctx.get(OutgoingKind.contract, { workspace: calling, thing: outgoing });
+			assert.ok(link && close);
+			const wait = withAbortSignal(AbortSignal.timeout(TRANSITION_MS), ctx);
+			if ((await until(link, () => true, wait)).state === "revoked") return;
+			await close(ctx);
+			await until(link, (value) => value.state === "closed", wait);
+		});
 	});
 	const asking = sessionOf(await makeWorkspace(caller, calling, SessionWorkspace.name, "Asking agent", {}));
 	let asks = 0;
