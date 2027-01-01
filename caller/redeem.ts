@@ -128,7 +128,9 @@ export class CallerLinks {
 		return this.#serial(thing, async () => {
 			const store = await ctx.get(OutgoingStore, {});
 			const asked = await store.ask({ thing, request, actor }, ctx);
-			this.#taskWakes.get(thing)?.notify();
+			const wake = this.#taskWakes.get(thing);
+			if (request.op === "stop") wake?.stop(request.task);
+			wake?.notify();
 			return asked;
 		});
 	}

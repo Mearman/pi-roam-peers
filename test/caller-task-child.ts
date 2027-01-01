@@ -26,6 +26,7 @@ const runtime = (await server.host.registry(ServerRuntime, context)).value;
 const commit = runtime.store.commit.bind(runtime.store);
 const table = (name: string) => `${OutgoingStore.name}:${peersPlugin.id(name)}`;
 
+let armed = cut !== "reply";
 if (cut === "ask" || cut === "page" || cut === "reply") {
 	const boundary = table(cut === "ask" ? "outgoing-inputs" : cut === "page" ? "outgoing-reports" : "outgoing-links");
 	assert.ok(runtime.store.tables.has(boundary));
@@ -36,9 +37,9 @@ if (cut === "ask" || cut === "page" || cut === "reply") {
 				order: write.order,
 				async apply(step) {
 					const staged = await write.apply(step);
-					crossed ||= staged.some(
-						(entry) => entry.kind === "put" && entry.table === boundary && entry.row.thing === thing,
-					);
+					crossed ||=
+						armed &&
+						staged.some((entry) => entry.kind === "put" && entry.table === boundary && entry.row.thing === thing);
 					return staged;
 				},
 			})),
@@ -54,6 +55,11 @@ const principal = await owner(server, context);
 assert.ok(process.send);
 process.on("message", async (command: unknown) => {
 	try {
+		if (command === "arm") {
+			armed = true;
+			process.send?.({ reply: "armed" });
+			return;
+		}
 		if (command === "exit") {
 			assert.deepEqual(server.errors, []);
 			await server.close(context);
@@ -80,7 +86,7 @@ process.on("message", async (command: unknown) => {
 					assert.ok(link.send);
 					return link.send({ task, input: command.input, text: "Crash-safe follow-up" }, ctx);
 				}
-				if (command === "running" || command === "answered" || command === "stopped") {
+				if (command === "running" || command === "answered" || command === "stopping" || command === "stopped") {
 					assert.ok(link.tasks);
 					await until(
 						link.tasks,
