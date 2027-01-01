@@ -8,6 +8,7 @@ import {
 	type Notice,
 	nextReports,
 	nextToSend,
+	shouldRepeatStop,
 	startTask,
 } from "../core/caller-task.ts";
 import { DEFAULT_LIMITS, LINK_MAX_INPUTS } from "../core/limits.ts";
@@ -48,7 +49,10 @@ type Session = {
 };
 type Envelope = { request: Request; stream: string; attempt: number; epoch: number };
 type Packet = Envelope &
-	({ direction: "request"; json: string } | { direction: "answer"; json: string; verified: boolean });
+	(
+		| { direction: "request"; json: string }
+		| { direction: "answer"; json: string; verified: boolean; receiverEpoch: number }
+	);
 type Retry = { at: number; failures: number; attempt: number };
 
 export type Mutation =
@@ -60,7 +64,9 @@ export type Mutation =
 	| "report-number-only"
 	| "deliver-without-id"
 	| "forget-refusal"
-	| "settle-on-stop-ask";
+	| "settle-on-stop-ask"
+	| "skip-recorded-stop"
+	| "settle-overtaken-start";
 
 export type ActionName =
 	| "start"
@@ -178,6 +184,8 @@ class World {
 	private readonly stopped = new Set<string>();
 	private readonly confirmed = new Set<string>();
 	private readonly outcomes = new Map<string, string>();
+	private readonly settledRefusalEpoch = new Map<string, number>();
+	private readonly lostAnswerEpoch = new Map<string, number>();
 	private readonly remoteEnds = new Map<string, string>();
 	private readonly shown = new Set<string>();
 	private readonly placed = new Map<string, number>();
@@ -317,6 +325,11 @@ class World {
 		}
 	}
 
+	private nextTaskRequest(task: CallerTask): TaskRequest | undefined {
+		if (this.mutation === "skip-recorded-stop" && task.stop?.phase === "recorded") return undefined;
+		return nextToSend(task);
+	}
+
 	private send(taskId?: string): void {
 		if (this.caller.ended !== undefined) return;
 		if (this.caller.closing !== undefined) {
@@ -337,7 +350,7 @@ class World {
 		const request =
 			this.mutation === "resend-confirmed" && this.confirmed.has(taskId) && task.stop === undefined
 				? task.inputs[0].request
-				: nextToSend(task);
+				: this.nextTaskRequest(task);
 		if (request === undefined) return;
 		const stream = request.op === "stop" ? `stop/${taskId}` : inputId(request);
 		if ((this.retries.get(stream)?.at ?? 0) > this.time) return;
@@ -454,7 +467,13 @@ class World {
 			}
 		} else answer = this.control(request);
 		check(answer !== undefined, "wire", `no answer for ${request.op}`);
-		this.packets.push({ ...packet, direction: "answer", json: JSON.stringify(answer), verified: true });
+		this.packets.push({
+			...packet,
+			direction: "answer",
+			json: JSON.stringify(answer),
+			verified: true,
+			receiverEpoch: this.receiverEpoch,
+		});
 	}
 
 	private hear(packet: Extract<Packet, { direction: "answer" }>): void {
@@ -468,7 +487,7 @@ class World {
 		this.lastAnswer = this.time;
 		const value: unknown = JSON.parse(packet.json);
 		const answer = readAnswer(request.op, value);
-		this.retry(packet, !answer.ok && answer.forNow);
+		let again = !answer.ok && answer.forNow;
 		if (request.op === "close") {
 			const reason = this.caller.closing;
 			check(reason !== undefined, "Q6", "received a close without having asked for one");
@@ -479,13 +498,30 @@ class World {
 				const task = this.caller.tasks.get(request.task);
 				check(task !== undefined, "T6", "answer delivered to a request with no local record");
 				if (!answer.ok) {
-					if (!answer.forNow && request.op !== "stop") this.outcomes.set(inputId(request), "refused");
-					this.changeCaller(task, { kind: "refused", request, ...answer });
+					if (request.op === "start" && answer.code === "ended" && task.stop !== undefined) {
+						const code = this.mutation === "settle-overtaken-start" ? "expired" : answer.code;
+						this.changeCaller(task, { kind: "refused", request, ...answer, code });
+						check(this.caller === before, "T18", "settled a start overtaken by its stop before its report");
+					} else {
+						this.changeCaller(task, { kind: "refused", request, ...answer });
+						if (!answer.forNow && request.op !== "stop") {
+							const key = inputId(request);
+							this.outcomes.set(key, "refused");
+							const input = task.inputs.find((entry) => entry.id === key);
+							const settled = this.caller.tasks.get(task.id)?.inputs.find((entry) => entry.id === key);
+							if (input?.phase === "waiting" && settled?.phase === "ended" && settled.outcome.kind === "refused") {
+								this.settledRefusalEpoch.set(key, packet.receiverEpoch);
+							}
+						}
+					}
 				} else if (request.op === "stop") {
 					const result = readAnswer("stop", value);
 					check(result.ok, "wire", "stop answer changed while decoding");
 					if ("outcome" in result) this.remoteEnds.set(task.id, result.outcome);
 					this.changeCaller(task, { kind: "stop-confirmed", result });
+					const updated = this.caller.tasks.get(task.id);
+					check(updated !== undefined, "T6", "stop answer removed a recorded task");
+					again = this.caller.closing === undefined && shouldRepeatStop(updated);
 				} else {
 					const key = inputId(request);
 					this.confirmed.add(key);
@@ -493,6 +529,7 @@ class World {
 				}
 			}
 		}
+		this.retry(packet, again);
 		check(packet.verified || before === this.caller, "Q6", "an unauthenticated answer changed the caller's store");
 	}
 
@@ -552,7 +589,13 @@ class World {
 				text: "Link ended",
 				terms: this.receiver.terms,
 			};
-			this.hear({ ...packet, direction: "answer", verified: false, json: JSON.stringify(answer) });
+			this.hear({
+				...packet,
+				direction: "answer",
+				verified: false,
+				json: JSON.stringify(answer),
+				receiverEpoch: this.receiverEpoch,
+			});
 		} else if (packet.direction === "request") this.receive(packet);
 		else this.hear(packet);
 	}
@@ -704,6 +747,7 @@ class World {
 		this.confirmed.clear();
 		this.remoteEnds.clear();
 		this.outcomes.clear();
+		this.settledRefusalEpoch.clear();
 		this.reportIds.clear();
 		for (const report of this.caller.reports) this.reportIds.add(report.id);
 		for (const task of this.caller.tasks.values()) {
@@ -718,9 +762,14 @@ class World {
 
 	private restoreReceiver(): void {
 		this.crashReceiver();
+		this.receiverEpoch++;
+		for (const report of this.receiver.reports) {
+			if (report.kind === "ended" && this.receiverBackup.store.reports[report.number - 1]?.id !== report.id) {
+				this.lostAnswerEpoch.set(report.id, this.receiverEpoch);
+			}
+		}
 		this.receiver = this.receiverBackup.store;
 		this.sessions = structuredClone(this.receiverBackup.sessions);
-		this.receiverEpoch++;
 		this.accepted.clear();
 		this.refused.clear();
 		this.stopped.clear();
@@ -822,6 +871,17 @@ class World {
 		this.checkCaller();
 	}
 
+	private refusedAfterLosingAnswer(input: string): boolean {
+		// Design section 11 allows a restored receiver to refuse an input whose answer it forgot.
+		const refusal = this.settledRefusalEpoch.get(input);
+		if (this.restoreDetected || refusal === undefined) return false;
+		return this.caller.reports.some((report) => {
+			if (report.kind !== "ended" || report.input !== input) return false;
+			const restored = this.lostAnswerEpoch.get(report.id);
+			return restored !== undefined && restored <= refusal;
+		});
+	}
+
 	private checkCaller(): void {
 		for (const task of this.caller.tasks.values()) {
 			if (task.state === "failed" || task.state === "stopped") {
@@ -835,7 +895,11 @@ class World {
 				if (input.phase !== "ended") continue;
 				const known = this.outcomes.get(input.id);
 				if (known === "answered")
-					check(input.outcome.kind === known, "T22", `lost the earlier answer of ${input.id}`);
+					check(
+						input.outcome.kind === known || (input.outcome.kind === "refused" && this.refusedAfterLosingAnswer(input.id)),
+						"T22",
+						`lost the earlier answer of ${input.id}`,
+					);
 				if (input.outcome.kind === "answered" || input.outcome.kind === "cut-short") {
 					check(known === input.outcome.kind, "T22", `settled ${input.id} without its report`);
 				}
@@ -872,7 +936,7 @@ class World {
 	private atRest(): boolean {
 		if (this.caller.closing !== undefined && this.caller.ended === undefined) return false;
 		if (this.caller.ended === undefined) {
-			for (const task of this.caller.tasks.values()) if (nextToSend(task) !== undefined) return false;
+			for (const task of this.caller.tasks.values()) if (this.nextTaskRequest(task) !== undefined) return false;
 		}
 		for (const task of this.receiver.tasks.values()) {
 			if (task.kind !== "task") continue;
@@ -901,6 +965,7 @@ class World {
 		}
 		for (const task of this.caller.tasks.values()) {
 			const remote = this.receiver.tasks.get(task.id);
+			check(task.state !== "stopping" || task.stop?.phase !== "recorded", "T9", "left an acknowledged stop pending");
 			// A receipt without a subsequent report can be lost from the receiver's backup without changing the report cursor (R2, section 11).
 			if (this.receiverEpoch > 0 && !this.restoreDetected) {
 				const lostInput = task.inputs.some(
@@ -908,11 +973,8 @@ class World {
 						input.phase === "accepted" &&
 						(remote?.kind !== "task" || !remote.inputs.some((row) => row.id === input.id)),
 				);
-				const lostStop =
-					task.stop?.phase === "recorded" &&
-					(remote === undefined || (remote.kind === "task" && !remote.stopRecorded));
 				const lostRefusal = task.state === "refused" && remote === undefined;
-				if (lostInput || lostStop || lostRefusal || missingEnds.has(task.id)) continue;
+				if (lostInput || lostRefusal || missingEnds.has(task.id)) continue;
 			}
 			if (remote === undefined && this.reserved === LINK_MAX_INPUTS) {
 				check(
@@ -960,8 +1022,9 @@ export const examples: readonly {
 			["wait", 0, 8],
 			["send", 1],
 			["deliver", 2],
+			["deliver", 2],
 			deliver,
-			deliver,
+			["deliver", 1],
 			...lane(1, 6),
 		],
 	},
@@ -1067,6 +1130,11 @@ export const examples: readonly {
 		reserved: 0,
 		expected: { r2Closures: 1 },
 		steps: [["start", 1], ["save-caller"], ["stop", 1], ["send", 1], ["restore-caller"]],
+	},
+	{
+		name: "T9 a repeated stop reaches a receiver that lost the original receipt and report",
+		reserved: 0,
+		steps: [["start", 1], ["stop", 1], ["send", 1], deliver, deliver, ["restore-receiver"]],
 	},
 ];
 

@@ -6,6 +6,7 @@ import {
 	type CallerTask,
 	nextReports,
 	nextToSend,
+	shouldRepeatStop,
 	startTask,
 	step,
 } from "../core/caller-task.ts";
@@ -164,9 +165,11 @@ describe("stopping", () => {
 			["waiting", "waiting", "waiting"],
 		);
 		assert.deepEqual(nextToSend(task), stop);
-		const recorded = advance(task, stopRecorded);
+		assert.equal(shouldRepeatStop(task), false);
+		const recorded = structuredClone(advance(task, stopRecorded));
 		assert.equal(recorded.state, "stopping");
 		assert.deepEqual(nextToSend(recorded), stop);
+		assert.equal(shouldRepeatStop(recorded), true);
 		const result = applyReports(
 			new Map([[TASK, recorded]]),
 			undefined,
@@ -177,8 +180,9 @@ describe("stopping", () => {
 		assert.equal(ended?.state, "stopped");
 		assert.ok(ended);
 		assert.equal(nextToSend(ended), undefined);
+		assert.equal(shouldRepeatStop(ended), false);
 		assert.deepEqual(
-			ended?.inputs.map((input) => input.phase === "ended" && input.outcome.kind),
+			ended.inputs.map((input) => input.phase === "ended" && input.outcome.kind),
 			["answered", "cut-short", "dropped"],
 		);
 		assert.deepEqual(
@@ -369,6 +373,12 @@ describe("reports and link failure", () => {
 		assert.equal(step(stopping, unknownOnFullLink, localTime).linkEnd, "gone-back");
 		const stopAlreadyRecorded = advance(waiting(), stopAsked, stopRecorded);
 		assert.equal(step(stopAlreadyRecorded, unknownOnFullLink, localTime).linkEnd, "gone-back");
+		const refusedAfterReceipt = step(
+			stopAlreadyRecorded,
+			{ kind: "stop-confirmed", result: { outcome: "refused", reason: "expired" } },
+			localTime,
+		);
+		assert.deepEqual(refusedAfterReceipt, { task: stopAlreadyRecorded, tell: [], linkEnd: "gone-back" });
 	});
 
 	it("Q6 R1 R2 loses only work still unknown on an authorised link end and preserves first outcomes", () => {

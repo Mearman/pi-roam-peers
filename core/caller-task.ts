@@ -151,10 +151,9 @@ function refuseInput(task: CallerTask, id: string, refusal: Refused): Change {
 		(input.phase === "ended" && (input.outcome.kind === "answered" || input.outcome.kind === "cut-short"));
 	if (accepted) return { ...unchanged(task), linkEnd: "gone-back" };
 	if (hasEnded(task) || input.phase === "ended") return unchanged(task);
-	if (id === task.id && task.stop === undefined) {
+	if (id === task.id) {
 		return finish(task, { state: "refused", refusal }, (entry) => (entry === input ? refusal : { kind: "dropped" }));
 	}
-	// A stop could have overtaken the start. Any task end still comes from the reports or the stop's own outcome.
 	const tell: Notice[] = [];
 	const inputs = mapInputs(task.inputs, (entry) =>
 		entry === input ? settleInput(task, entry, refusal, tell) : entry,
@@ -169,9 +168,9 @@ function refuse(task: CallerTask, event: Extract<CallerEvent, { kind: "refused" 
 	if (code === "unknown_task" && task.confirmed) {
 		return { ...unchanged(task), linkEnd: "gone-back" };
 	}
-	// The receiver can refuse a start as ended only if it recorded a stop before the start arrived.
-	if (request.op === "start" && code === "ended" && task.stop === undefined) {
-		return { ...unchanged(task), linkEnd: "gone-back" };
+	if (request.op === "start" && code === "ended") {
+		// The stop overtook the start. Only the stop's report settles the task and its inputs (T18, T22).
+		return task.stop === undefined ? { ...unchanged(task), linkEnd: "gone-back" } : unchanged(task);
 	}
 	if (forNow) return unchanged(task);
 	if (request.op === "stop") {
@@ -290,10 +289,17 @@ export function step(task: CallerTask, event: CallerEvent, now: number): Change 
 	}
 }
 
+/** Whether an acknowledged stop remains eligible for retry at the intervals of nextDelay (T9). */
+export function shouldRepeatStop(task: CallerTask): boolean {
+	return task.linkEnd === undefined && task.stop?.phase === "recorded" && !hasEnded(task);
+}
+
 /** The next eligible task request on a usable link, before applying the link's retry delay. The caller records a `sent` event before dispatching it (T6). */
 export function nextToSend(task: CallerTask): TaskRequest | undefined {
-	if (task.linkEnd !== undefined) return undefined;
-	if (task.stop !== undefined) return task.stop.phase === "waiting" ? { op: "stop", task: task.id } : undefined;
+	if (task.linkEnd !== undefined || task.state === "refused") return undefined;
+	if (task.stop !== undefined) {
+		return task.stop.phase === "waiting" || shouldRepeatStop(task) ? { op: "stop", task: task.id } : undefined;
+	}
 	if (hasEnded(task)) return undefined;
 	return task.inputs.find((input) => input.phase === "waiting")?.request;
 }
