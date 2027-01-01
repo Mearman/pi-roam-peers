@@ -20,21 +20,21 @@ A task runs with the tools, files, credentials and instructions the project give
 ## Form a link
 
 1. Set up the receiver's address first. Use the [tailnet guide](tailnet.md) or the [local network guide](local-network.md) and check it from the caller's machine.
-2. On the receiving project, open **More to make**, choose **New thing…**, then choose **Link from a peer**. Name the link and set **Follow-ups**, **Tasks at once**, **Onward delegation** and **Link life in days**. The defaults allow follow-ups and three tasks at once, leave onward delegation off, and allow 30 days from forming.
-3. Open the new link's **Settings** and select **Make offer**. Select **Copy code** and give the code to the calling project's administrator through a route you already trust. The code can be used once, expires after ten minutes and can only be seen when made. To cancel an unused offer, select **Withdraw offer**.
-4. On the calling project, open **More to make**, choose **New thing…**, then choose **Linked Pi**. Name it and open its **Settings**. Enter the code in **Paste offer code** and select **Read offer code**. Review **Receiver addresses**, the receiver's claimed name, the limits and the lifetime before selecting **Form link**.
+2. In the receiving Pi's sidebar, open the project's **Actions for \<project>** menu and select **New…**. Check that the dialog says **New in \<project>**, then choose **Link from a peer**. If it says **New in Global**, close it and use the project's menu. To name the link, select its title and enter the name. Set **Follow-ups**, **Tasks at once**, **Onward delegation** and **Link life in days**, then select **Make**.
+3. In the sidebar, open the new link's **Actions for \<link>** menu and select **Open settings**. Select **Make offer**, then **Copy code**. Give the code privately to the calling project's administrator through a route you already trust. The code is shown when made and can only be redeemed once. To cancel an unused offer, select **Withdraw offer**.
+4. In the calling Pi's sidebar, open the project's **Actions for \<project>** menu and select **New…**. Check for **New in \<project>** and select **Linked Pi**. This creates the link immediately. To name it, open **Actions for Linked Pi**, select **Rename**, type the name and press Enter. Open **Actions for \<link>** and select **Open settings**. Enter the code in **Paste offer code** and select **Read offer code**. Review **Receiver addresses**, the receiver's name, the limits and the lifetime before selecting **Form link**.
 5. Check for **In use** on the calling Pi. If it says **Forming the link, not finished**, it is still waiting for a reply. If it says **The link could not be formed**, check that the receiver is reachable and get a fresh code. If you want to abandon a link that is still forming, select **Give up**.
 
 ## Change a link
 
-- On the receiving Pi, change **Follow-ups**, **Tasks at once** or **Onward delegation**, then select **Save limits**. To change **Expiry**, enter the new duration and select **Set expiry**. Expiry stops new work and follow-ups. Use **Tasks** to follow or stop existing work.
+- On the receiving Pi, change **Follow-ups**, **Tasks at once** or **Onward delegation**, then select **Save limits**. To change **Expiry**, enter the new duration and select **Set expiry**. Expiry stops new work and follow-ups. Select the link in the sidebar to follow or stop existing work.
 - On the calling Pi, change **Receiver addresses, one per line** and select **Save addresses**. Keep the HTTPS origin for each route that reaches the same receiving Pi. **Agents here may use this link** controls permission for agents in the calling project.
 
 ## Hand over, follow up or stop a task
 
-1. Open **Tasks** on the calling link. Enter the work under **Task text** and select **Hand over**.
+1. Select the calling link in the project sidebar. Enter the work under **Task text** and select **Hand over**.
 2. Read the task's state and **Last answer** in its row. If the link allows follow-ups, enter **Follow-up text** on the task and select **Send follow-up**.
-3. Select **Stop** to end the task. If the calling Pi shows **Stop asked, not confirmed**, the receiver may still be working. A receiving administrator can open **Tasks** on the incoming link and select **Stop** there. Select **Open session** on the receiving task to see its Pi session.
+3. Select **Stop** to end the task. If the calling Pi shows **Stop asked, not confirmed**, the receiver may still be working. A receiving administrator can select the incoming link in the sidebar and select **Stop** there. Select **Open session** on the receiving task to see its Pi session.
 
 ## Agent tools
 
@@ -57,4 +57,4 @@ A place administrator can see the end state and its reason in that link's **Sett
 
 ## If one side went back to older records
 
-When a Pi detects that one side went back to older records, the affected link ends with the reason **One of the two servers went back to older records**. The **Inbox** request titled **Linked Pis records** asks administrators to acknowledge the notice. Owners see the affected link and any other local links that may need review. On each Pi, open the server's **Settings**, select **Peer links on this Pi** and review the full list. Check when the records were restored and which other links or tasks could be affected. Close or revoke any other affected links in their own **Settings**, then make fresh offers for the links you still need. See [Restoring a whole machine](limits.md#restoring-a-whole-machine) before starting a restored Pi.
+When Linked Pis detects older records, it ends the affected link with the reason **One of the two servers went back to older records**. In **Inbox**, acknowledge the **Linked Pis records** notice. On each Pi, open **Settings** and select **Peer links on this Pi** to review the affected links. Check for links made after the backup on the Pi that still holds them and for work that might still be running on the receiver. [End the affected links](#end-a-link), then make fresh offers for the links you still need. See [Restoring a whole machine](limits.md#restoring-a-whole-machine) before starting a restored Pi.
