@@ -67,9 +67,31 @@ export function IncomingSettings(props: Props) {
 	const { held, readOnly } = props;
 	const link = held.data.link;
 	const manage = readOnly ? undefined : held.can.manage;
-	const { t } = useMessages(messages);
 	return (
 		<Stack align="stretch" gap="small">
+			<IncomingDetails link={link} showLimits={manage === undefined || link.state !== "in-use"} />
+			{(link.state === "new" || link.state === "offered") && <OfferSettings link={link} manage={manage} />}
+			{(link.state === "in-use" || link.state === "expired") && manage && (
+				<IncomingEdits key={link.state} link={link} manage={manage} />
+			)}
+			{link.state === "ended" && manage && props.kept === null && (
+				<RemoveEnded workspace={props.workspace} thing={props.thing} />
+			)}
+		</Stack>
+	);
+}
+
+/** The receiver's current state, with peer claims and delivery facts identified in words. */
+export function IncomingDetails({
+	link,
+	showLimits = true,
+}: {
+	readonly link: IncomingLink;
+	readonly showLimits?: boolean;
+}) {
+	const { t } = useMessages(messages);
+	return (
+		<>
 			<RowNote>{t(INCOMING_STATE_KEYS[link.state])}</RowNote>
 			{"claimedName" in link && (
 				<RowNote>
@@ -85,20 +107,15 @@ export function IncomingSettings(props: Props) {
 					)}
 				</RowList>
 			)}
-			{"limits" in link && (manage === undefined || link.state !== "in-use") && <LimitValues limits={link.limits} />}
+			{"limits" in link && showLimits && <LimitValues limits={link.limits} />}
 			{link.state === "offered" && <RowNote>{t("lastsDays", link.lifeDays)}</RowNote>}
-			{(link.state === "new" || link.state === "offered") && <OfferSettings link={link} manage={manage} />}
-			{(link.state === "in-use" || link.state === "expired") && manage && (
-				<IncomingEdits key={link.state} link={link} manage={manage} />
-			)}
 			{link.state === "ended" && (
 				<>
 					<RowNote>{t(INCOMING_END_KEYS[link.why])}</RowNote>
 					<RowNote>{t(link.callerTold ? "callerTold" : "callerNotTold")}</RowNote>
-					{manage && props.kept === null && <RemoveEnded workspace={props.workspace} thing={props.thing} />}
 				</>
 			)}
-		</Stack>
+		</>
 	);
 }
 
