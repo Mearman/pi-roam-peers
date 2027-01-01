@@ -4,20 +4,30 @@ import { fromBase64url, toBase64url } from "../core/bytes.ts";
 import { CoreError } from "../core/error.ts";
 import { openAnswer, openRequest, readEnvelope, sealAnswer, sealRequest } from "../core/seal.ts";
 
-// Fixed vectors generated with Python cryptography 48.0.0. Reproduce with:
-// from base64 import urlsafe_b64encode
-// from cryptography.hazmat.primitives import hashes
-// from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-// from cryptography.hazmat.primitives.kdf.hkdf import HKDF
-// key, link = bytes(range(32)), bytes(range(32, 48)) request_salt, answer_salt = bytes(range(48, 80)), bytes(range(80, 112))
-// for direction, salt, aad, plaintext in (
-//     (b'request', request_salt, b'1|request|' + link, '{"text":"café"}'.encode()),
-//     (b'answer', answer_salt, b'1|answer|' + link + b'|' + request_salt, b'{"ok":true}'),
-// ):
-//     derived = HKDF(hashes.SHA256(), 32, salt, b'mearman.peers/1 ' + direction).derive(key)
-//     box = AESGCM(derived).encrypt(bytes(12), plaintext, aad)
-//     print(*(urlsafe_b64encode(field).rstrip(b'=').decode() for field in (salt, box)))
-// print(urlsafe_b64encode(link).rstrip(b'=').decode())
+/**
+ * Fixed vectors generated with Python cryptography 48.0.0.
+ *
+ * @example
+ * ```python
+ * from base64 import urlsafe_b64encode
+ * from cryptography.hazmat.primitives import hashes
+ * from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+ * from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+ *
+ * key = bytes(range(32))
+ * link = bytes(range(32, 48))
+ * request_salt = bytes(range(48, 80))
+ * answer_salt = bytes(range(80, 112))
+ * for direction, salt, aad, plaintext in (
+ *     (b'request', request_salt, b'1|request|' + link, '{"text":"café"}'.encode()),
+ *     (b'answer', answer_salt, b'1|answer|' + link + b'|' + request_salt, b'{"ok":true}'),
+ * ):
+ *     derived = HKDF(hashes.SHA256(), 32, salt, b'mearman.peers/1 ' + direction).derive(key)
+ *     box = AESGCM(derived).encrypt(bytes(12), plaintext, aad)
+ *     print(*(urlsafe_b64encode(field).rstrip(b'=').decode() for field in (salt, box)))
+ * print(urlsafe_b64encode(link).rstrip(b'=').decode())
+ * ```
+ */
 const key = Uint8Array.from({ length: 32 }, (_, index) => index);
 const request = {
 	v: 1,

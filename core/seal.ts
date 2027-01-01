@@ -1,8 +1,8 @@
 import { createCipheriv, createDecipheriv, hkdfSync } from "node:crypto";
 import { fromBase64url, randomBytes, toBase64url } from "./bytes.ts";
 import { CoreError } from "./error.ts";
+import { VERSION } from "./wire.ts";
 
-const VERSION = 1;
 const KEY_BYTES = 32;
 const LINK_BYTES = 16;
 const OFFER_BYTES = 16;
@@ -56,7 +56,11 @@ function readBox(json: Record<string, unknown>): DecodedBox | undefined {
 	}
 }
 
-/** Checks parsed request JSON and decodes its fields before authentication. A redemption's public key is inside its box. */
+/**
+ * Checks parsed request JSON and decodes its fields before authentication. A redemption's public key is inside its box.
+ *
+ * This reader handles one protocol version. Each later version needs its own envelope reader.
+ */
 export function readEnvelope(json: unknown): Envelope {
 	if (!isRecord(json) || !Object.hasOwn(json, "v")) return { kind: "malformed" };
 	const version = json.v;
@@ -80,15 +84,15 @@ export function readEnvelope(json: unknown): Envelope {
 }
 
 function deriveKey(key: Uint8Array, salt: Uint8Array, direction: Direction): Uint8Array {
-	return new Uint8Array(hkdfSync("sha256", key, salt, `mearman.peers/1 ${direction}`, KEY_BYTES));
+	return new Uint8Array(hkdfSync("sha256", key, salt, `mearman.peers/${VERSION} ${direction}`, KEY_BYTES));
 }
 
 function requestAad(link: Uint8Array): Buffer {
-	return Buffer.concat([Buffer.from("1|request|"), link]);
+	return Buffer.concat([Buffer.from(`${VERSION}|request|`), link]);
 }
 
 function answerAad(link: Uint8Array, requestSalt: Uint8Array): Buffer {
-	return Buffer.concat([Buffer.from("1|answer|"), link, Buffer.from("|"), requestSalt]);
+	return Buffer.concat([Buffer.from(`${VERSION}|answer|`), link, Buffer.from("|"), requestSalt]);
 }
 
 function sealBox(
@@ -131,7 +135,7 @@ function openBox(key: Uint8Array, direction: Direction, aad: Uint8Array, { salt,
 	}
 }
 
-/** Seals a JSON value with a 32-byte link key and 16-byte link id, returning the message and its fresh salt. */
+/** Seals a JSON value with a 32-byte link key and 16-byte link id, returning the message and its fresh salt. Invalid lengths throw `RangeError`. */
 export function sealRequest(
 	key: Uint8Array,
 	link: Uint8Array,
@@ -149,7 +153,7 @@ export function openRequest(key: Uint8Array, message: unknown): { value: unknown
 	return { value: openBox(key, "request", requestAad(envelope.link), envelope), salt: envelope.salt };
 }
 
-/** Seals a JSON value for a specific request, using its 16-byte link id and 32-byte salt with the 32-byte link key. */
+/** Seals a JSON value for a specific request, using its 16-byte link id and 32-byte salt with the 32-byte link key. Invalid lengths throw `RangeError`. */
 export function sealAnswer(key: Uint8Array, link: Uint8Array, requestSalt: Uint8Array, value: unknown): SealedAnswer {
 	if (key.length !== KEY_BYTES || link.length !== LINK_BYTES || requestSalt.length !== SALT_BYTES) {
 		throw new RangeError("invalid key, link or request salt length");

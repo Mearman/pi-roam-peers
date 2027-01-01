@@ -1,4 +1,4 @@
-// The one error `core/` throws. Its text is fixed per code: what was refused may be a secret or come from another server.
+// Fixed messages keep secret or peer-supplied input out of protocol refusals.
 
 /** What was wrong. */
 export type CoreErrorCode = "bad-encoding" | "bad-address" | "bad-code" | "code-version" | "bad-message" | "not-ours";
