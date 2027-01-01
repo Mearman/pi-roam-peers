@@ -94,9 +94,10 @@ export function OutgoingSettings({ held, readOnly }: Props) {
 /** The public facts of any outgoing state, with the peer's name marked as its claim. */
 export function OutgoingDetails({ link }: { readonly link: OutgoingLink }) {
 	const { t } = useMessages(messages);
+	const expiryPassed = usePastDeadline(link.state === "in-use" ? link.expiresAt : undefined);
 	return (
 		<>
-			<RowNote>{t(OUTGOING_STATE_KEYS[link.state])}</RowNote>
+			<RowNote>{t(expiryPassed ? "outgoingKnownExpiry" : OUTGOING_STATE_KEYS[link.state])}</RowNote>
 			{"why" in link && <RowNote>{t(OUTGOING_END_KEYS[link.why])}</RowNote>}
 			{link.state === "closed" && !link.confirmed && <RowNote>{t("outgoingGivenUp")}</RowNote>}
 			{link.state === "failed" && <RowNote>{t(OUTGOING_FAILURE_KEYS[link.reason])}</RowNote>}
@@ -108,7 +109,6 @@ export function OutgoingDetails({ link }: { readonly link: OutgoingLink }) {
 			) : (
 				"lifeDays" in link && <RowNote>{t("lastsDays", link.lifeDays)}</RowNote>
 			)}
-			{link.state === "in-use" && <DeadlineNote at={link.expiresAt} text={t("outgoingKnownExpiry")} />}
 			{"lastAnswerAt" in link && link.lastAnswerAt !== undefined && (
 				<RowList>
 					<ValueRow label={t("lastAnswer")} value={when(link.lastAnswerAt)} />
@@ -150,15 +150,25 @@ function ReceiverTerms({ terms }: { readonly terms: Pick<Terms, "claimedName" | 
 	);
 }
 
-function DeadlineNote({ at, text }: { readonly at: number; readonly text: string }) {
+function usePastDeadline(at: number | undefined): boolean {
 	const [now, setNow] = useState(Date.now);
 	useEffect(() => {
-		if (now >= at) return;
-		// Long link lives can exceed the browser's signed 32-bit timeout.
-		const timer = window.setTimeout(() => setNow(Date.now()), Math.min(at - now, 2_147_483_647));
+		if (at === undefined) return;
+		let timer: number | undefined;
+		const update = () => {
+			const current = Date.now();
+			setNow(current);
+			// Long link lives can exceed the browser's signed 32-bit timeout.
+			if (at > current) timer = window.setTimeout(update, Math.min(at - current, 2_147_483_647));
+		};
+		update();
 		return () => window.clearTimeout(timer);
-	}, [at, now]);
-	return now >= at ? <RowNote>{text}</RowNote> : null;
+	}, [at]);
+	return at !== undefined && now >= at;
+}
+
+function DeadlineNote({ at, text }: { readonly at: number; readonly text: string }) {
+	return usePastDeadline(at) ? <RowNote>{text}</RowNote> : null;
 }
 
 function CodeEntry({ manage }: { readonly manage: Manage }) {

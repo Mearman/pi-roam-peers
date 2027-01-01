@@ -53,9 +53,12 @@ for (const viewport of [
 		const addressField = page.screen.getByRole<HTMLTextAreaElement>("textbox", {
 			name: "Receiver addresses, one per line",
 		});
-		fireEvent.change(addressField, { target: { value: `${addressField.value}\nhttp://localhost:12345` } });
+		const newAddress = "http://127.0.0.1:1";
+		fireEvent.change(addressField, {
+			target: { value: viewport.phone ? `${addressField.value}\n${newAddress}` : newAddress },
+		});
 		await page.user.click(page.screen.getByRole("button", { name: "Save addresses" }));
-		await page.screen.findByText(/^http:\/\/localhost:/);
+		await page.screen.findByText(newAddress);
 		await page.user.click(page.screen.getByRole("button", { name: "Close link" }));
 		await page.screen.findByText("Running tasks stop when the other Pi receives the close request.");
 		assert.equal(
@@ -63,6 +66,11 @@ for (const viewport of [
 			false,
 		);
 		await page.user.click(page.screen.getByRole("button", { name: /^Close$/ }));
+		if (!viewport.phone) {
+			await page.screen.findByText("Closing, not confirmed: tasks may still run on the other server");
+			await page.user.click(page.screen.getByRole("button", { name: "Give up" }));
+			await page.screen.findByText("The other server never confirmed the closing: tasks may still run there");
+		}
 		await page.screen.findByText("Closed");
 	});
 }
@@ -87,6 +95,10 @@ it("L8 R2 V2 Q6: every state, end reason and reachability is shown in words", as
 			{ ...answered, state: "in-use", reachability: { reason: "reachable" } },
 			"In use",
 			"The other server can be reached",
+		],
+		[
+			{ ...answered, state: "in-use", expiresAt: 1, reachability: { reason: "reachable" } },
+			"The last reported expiry has passed.",
 		],
 		[
 			{ ...answered, state: "expired", reachability: { reason: "not-this-server" } },
