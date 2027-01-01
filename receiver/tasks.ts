@@ -25,6 +25,7 @@ import {
 	WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import { compile } from "@earendil-works/pi-schema";
+import { FIRST_TASK, type ReachedSession, type TaskOrigin } from "../caller/chain.ts";
 import {
 	type IncomingEnd,
 	type IncomingTask,
@@ -125,7 +126,16 @@ const History = peersPlugin.table("receiver-history", {
 	columns: { key: str(), firstTaskAt: int() },
 	key: ["key"],
 });
-const HISTORY = { key: "first-task" };
+const Origins = peersPlugin.table("chain-origins", {
+	version: 1,
+	columns: { session: SessionId, thing: ThingId, task: str(), at: int(), crossed: int(), ended: bool() },
+	key: ["session"],
+});
+const Reach = peersPlugin.table("chain-reach", {
+	version: 1,
+	columns: { session: SessionId, roots: json(arr(SessionId), { version: 1 }), unknown: bool() },
+	key: ["session"],
+});
 export const Access = oneOf("allowed", "not_allowed", "unavailable");
 export const DeliveryKey = obj({ ...TaskKeyFields, input: str(), delivery: str() });
 export const ReportCursor = obj({ number: int(), id: str() });
@@ -217,6 +227,19 @@ export function taskRecords(
 	const inputs = self.table(Inputs);
 	const reports = self.table(Reports);
 	const history = self.table(History);
+	const origins = self.table(Origins);
+	const reached = self.table(Reach);
+
+	async function saveOrigin(tx: Tx, key: TaskAddress, task: Metadata, now: number): Promise<void> {
+		if (task.kind !== "task" || task.session.phase !== "made") return;
+		if (!isSession(task.session.id)) throw new Error("The task session has an invalid id.");
+		const session = task.session.id;
+		const previous = await tx.get(origins, { session });
+		const ended = task.ending !== undefined || task.state === "failed" || task.state === "stopped";
+		if (previous?.ended === ended) return;
+		const origin: TaskOrigin = { ...key, session, at: previous?.at ?? now, crossed: task.crossed, ended };
+		tx.put(origins, origin);
+	}
 
 	const readInputs = (tx: Tx, key: TaskAddress) =>
 		tx.rows(
@@ -228,6 +251,13 @@ export function taskRecords(
 
 	/** Finds the received task for this session, or blocks delivery when ancestry cannot name one owner. */
 	async function receivedTaskOf(tx: Tx, session: SessionId): Promise<TaskAddress | "blocked" | undefined> {
+		const observed = await tx.get(reached, { session });
+		if (observed?.unknown === true || (observed !== undefined && observed.roots.length > 1)) return "blocked";
+		const root = observed?.roots[0];
+		if (root !== undefined) {
+			const origin = await tx.get(origins, { session: root });
+			return origin === undefined ? "blocked" : { thing: origin.thing, task: origin.task };
+		}
 		for await (const { thing, task } of tx.rows(
 			tasks,
 			query(Tasks).where((row) => eq(row.session, session)),
@@ -332,6 +362,7 @@ export function taskRecords(
 			endedAt: finish?.at ?? existing?.endedAt,
 			revision: (existing?.revision ?? 0) + 1,
 		});
+		await saveOrigin(tx, key, metadata, now);
 		const counted = (item: ReceiverTask | undefined) =>
 			item?.state === "accepted" || item?.state === "working" ? 1 : 0;
 		const newTask = Number(before === undefined);
@@ -349,9 +380,9 @@ export function taskRecords(
 			event.op === "start" &&
 			before === undefined &&
 			task.kind === "task" &&
-			(await tx.get(history, HISTORY)) === undefined
+			(await tx.get(history, FIRST_TASK)) === undefined
 		) {
-			tx.put(history, { ...HISTORY, firstTaskAt: now });
+			tx.put(history, { ...FIRST_TASK, firstTaskAt: now });
 		}
 		return { changed: true, answer };
 	}
@@ -386,6 +417,14 @@ export function taskRecords(
 				if (report.kind !== "accepted" && row.endedAt === undefined) tx.put(tasks, { ...row, endedAt: report.at });
 			}
 		},
+		facts: { origins: self.cache(origins, {}), history: self.cache(history, {}) },
+		recoverOrigins: (ctx: Ctx) =>
+			self.tx(async (tx) => {
+				const first = (await tx.get(history, FIRST_TASK))?.firstTaskAt;
+				for await (const { thing, task, metadata } of tx.rows(tasks, query(Tasks))) {
+					await saveOrigin(tx, { thing, task }, metadata, first ?? Date.now());
+				}
+			}, ctx),
 		remove(tx: Tx, thing: IncomingRow["thing"]): void {
 			tx.delete(tallies, { thing });
 			tx.deleteWhere(tasks, (row) => eq(row.thing, thing));
@@ -424,6 +463,17 @@ export function taskRecords(
 						...(newest === undefined ? {} : { lastAnswer: shownInput(newest) }),
 						...(next !== undefined && last !== undefined ? { moreAfter: last.position } : {}),
 					};
+				}, ctx),
+			rememberReaches: (observed: ReachedSession[], ctx: Ctx) =>
+				self.tx(async (tx) => {
+					for (const row of observed) {
+						const known = await tx.get(reached, { session: row.session });
+						const roots = [...new Set([...(known?.roots ?? []), ...row.roots])];
+						const unknown = known?.unknown === true || row.unknown;
+						if (known?.roots.length === roots.length && known.unknown === unknown) continue;
+						tx.put(reached, { session: row.session, roots, unknown });
+					}
+					return null;
 				}, ctx),
 			taskRequest: (
 				{
@@ -584,7 +634,8 @@ export function taskRecords(
 					}
 					return null;
 				}, ctx),
-			firstTaskAt: (ctx: Ctx) => self.tx(async (tx) => (await tx.get(history, HISTORY))?.firstTaskAt ?? null, ctx),
+			firstTaskAt: (ctx: Ctx) =>
+				self.tx(async (tx) => (await tx.get(history, FIRST_TASK))?.firstTaskAt ?? null, ctx),
 		},
 	};
 }

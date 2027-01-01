@@ -115,11 +115,16 @@ function unchanged(task: CallerTask): Change {
 	return { task, tell: [] };
 }
 
+/** The durable notice id for the outcome of one input. */
+export function inputNoticeId(task: string, input: string): string {
+	return `input:${task}:${input}`;
+}
+
 function settleInput(task: CallerTask, input: CallerInput, outcome: InputOutcome, tell: Notice[]): CallerInput {
 	if (input.phase === "ended") return input;
 	tell.push({
 		kind: "input",
-		id: `input:${task.id}:${input.id}`,
+		id: inputNoticeId(task.id, input.id),
 		task: task.id,
 		input: input.id,
 		asker: input.asker,

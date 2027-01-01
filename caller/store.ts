@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import {
 	arr,
 	bool,
+	type CheckRead,
 	type Ctx,
 	eq,
 	evolveTable,
@@ -16,8 +17,11 @@ import {
 	obj,
 	opt,
 	type PiRoamPrincipal,
+	PluginError,
 	queries,
 	query,
+	type Reference,
+	SessionId,
 	type Static,
 	str,
 	ThingId,
@@ -27,7 +31,9 @@ import {
 	unknown,
 	WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
+import { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { Sealed } from "@earendil-works/pi-roam/v1/server/secrets";
+import { compile } from "@earendil-works/pi-schema";
 import {
 	Asked,
 	ContactFailure,
@@ -51,8 +57,22 @@ import {
 } from "../core/caller-task.ts";
 import { readAnswer, TermsSchema, VERSIONS, type Terms as WireTerms } from "../core/wire.ts";
 import { peersPlugin } from "../plugin.ts";
+import { IncomingStore } from "../receiver/store.ts";
 import { toolTaskMethods, toolTaskReads } from "../tools/task-views.ts";
 import { Actor, recordAsk } from "./act.ts";
+import {
+	ChildStatus,
+	chainChildren,
+	chainTranscripts,
+	type Facts,
+	FIRST_TASK,
+	helperRoot,
+	observedReaches,
+	type Permission,
+	permission,
+	type ReachedSession,
+	sessionsWithTranscripts,
+} from "./chain.ts";
 import {
 	DeliveryResult,
 	NoticeDelivery,
@@ -147,6 +167,8 @@ export const OutgoingStore = peersPlugin.local("outgoing-store", {
 		endLink: method(obj({ thing: ThingId, end: End, expectedRun: opt(str()) }), bool()),
 		all: method(obj({}), arr(RecordSchema)),
 		ask: method(obj({ thing: ThingId, request: TaskRequest, actor: Actor }), Asked),
+		onwardChildren: method(SessionId, arr(ChildStatus)),
+		onwardHelpers: method(SessionId, arr(SessionId)),
 		work: method(Run, union([Work, nul()])),
 		prepareTask: method(ReadyTask, union([TaskRequest, nul()])),
 		taskReply: method(obj({ ...runFields, request: TaskRequest, reply: Reply }), bool()),
@@ -268,6 +290,17 @@ export function newRecord(thing: ThingId, place: WorkspaceId): LinkRecord {
 	return { thing, place, agentsMayUse: true, progress: { step: "new" } };
 }
 
+const isSession = compile(SessionId).check;
+
+function receiverFacts(read: CheckRead, receiver: Reference<typeof IncomingStore>): Facts {
+	const { origins, links, history } = read(receiver.chainFacts);
+	return {
+		origin: (session) => origins.get({ session }),
+		link: (thing) => links.get({ thing }),
+		first: history.get(FIRST_TASK)?.firstTaskAt,
+	};
+}
+
 /** Serves the outgoing rows and starts retry jobs in the same commit as the transitions that need them. */
 export function serveOutgoingStore(
 	host: FacetHost<PiRoamPrincipal>,
@@ -277,6 +310,43 @@ export function serveOutgoingStore(
 	host.serve(OutgoingStore, (_params, self) => {
 		const table = self.table(Links);
 		const tasks = taskTables(self);
+		const scan = chainTranscripts(self);
+		const children = chainChildren(self, tasks);
+		const runtime = self.registry(ServerRuntime);
+
+		async function prepare(session: SessionId, ctx: Ctx<PiRoamPrincipal>): Promise<(tx: Tx) => Permission> {
+			const receiver = await ctx.get(IncomingStore, {});
+			await receiver.recover(ctx);
+			const evidence = await scan([session], ctx);
+			const decision = (read: CheckRead) => permission(evidence, receiverFacts(read, receiver), session, Date.now());
+			let result: Permission = { crossed: 1 };
+			let refusal: PluginError | undefined;
+			let reached: ReachedSession[] = [];
+			await self.tx(async (tx) => {
+				tx.check((read) => {
+					refusal = undefined;
+					reached = observedReaches(evidence, receiverFacts(read, receiver), Date.now());
+					try {
+						result = decision(read);
+					} catch (error) {
+						if (!(error instanceof PluginError)) throw error;
+						refusal = error;
+					}
+				});
+			}, ctx);
+			if (reached.length > 0) await receiver.rememberReaches(reached, ctx);
+			return (tx) => {
+				if (refusal !== undefined) throw refusal;
+				tx.check((read) => {
+					const latest = decision(read);
+					if (latest.parent !== result.parent || latest.crossed !== result.crossed) {
+						throw new PluginError("not_allowed", "The session's onward permission changed during the ask.");
+					}
+				});
+				return result;
+			};
+		}
+
 		const retry = self.job(Resume, {
 			run: async (args, ctx) => {
 				await resume(args, ctx);
@@ -376,6 +446,7 @@ export function serveOutgoingStore(
 					break;
 				case "forget":
 					if (!retained) return false;
+					await children.retain(tx, thing);
 					tasks.forget(tx, thing);
 					tx.delete(table, { thing });
 					return true;
@@ -472,15 +543,54 @@ export function serveOutgoingStore(
 					if (row === undefined || (expectedRun !== undefined && row.run !== expectedRun)) return false;
 					return endLink(tx, row, end);
 				}, ctx),
-			ask: ({ thing, request, actor }, ctx) =>
-				self.tx(async (tx) => {
-					const row = await tx.get(table, { thing });
-					if (row?.progress.step !== "formed" || row.run === undefined) {
-						throw invalid("args", "This link is not in use.");
-					}
-					const result = await recordAsk(tx, tasks, row, request, actor, Date.now());
-					tx.start(retry, { thing, run: row.run }, { key: row.run });
+			ask: async ({ thing, request, actor }, ctx) => {
+				const record = (scope: Ctx, check: (tx: Tx) => Permission | undefined) =>
+					self.tx(async (tx) => {
+						const row = await tx.get(table, { thing });
+						if (row?.progress.step !== "formed" || row.run === undefined) {
+							throw invalid("args", "This link is not in use.");
+						}
+						const result = await recordAsk(
+							tx,
+							tasks,
+							row,
+							request,
+							actor,
+							Date.now(),
+							() => check(tx),
+							(parent) => children.add(tx, thing, request.task, parent),
+						);
+						if (result !== undefined) tx.start(retry, { thing, run: row.run }, { key: row.run });
+						return result;
+					}, scope);
+				const initial = await record(ctx, () => (actor.agent ? undefined : { crossed: 1 }));
+				if (initial !== undefined) return initial;
+				const session = actor.key.slice("session:".length);
+				if (!actor.key.startsWith("session:") || !isSession(session))
+					throw new Error("An agent ask has no session.");
+				return runtime.value.host.root(async (root) => {
+					const result = await record(root, await prepare(session, root));
+					if (result === undefined) throw new Error("The agent ask has no onward decision.");
 					return result;
+				}, ctx);
+			},
+			onwardChildren: (session, ctx) => self.tx((tx) => children.read(tx, session), ctx),
+			onwardHelpers: (session, ctx) =>
+				runtime.value.host.root(async (root) => {
+					const receiver = await root.get(IncomingStore, {});
+					const sessions = await sessionsWithTranscripts(root);
+					const evidence = await scan([session, ...sessions], root);
+					let helpers: SessionId[] = [];
+					await self.tx(async (tx) => {
+						tx.check((read) => {
+							const facts = receiverFacts(read, receiver);
+							const now = Date.now();
+							helpers = sessions.filter(
+								(candidate) => candidate !== session && helperRoot(evidence, facts, candidate, now) === session,
+							);
+						});
+					}, root);
+					return helpers;
 				}, ctx),
 			work: (key, ctx) =>
 				self.tx(async (tx) => {

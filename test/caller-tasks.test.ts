@@ -20,12 +20,19 @@ import {
 	withAbortSignal,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
+import { MessagesKind } from "@earendil-works/pi-roam/v1/agent-to-agent";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
-import { drawnInput } from "@earendil-works/pi-roam/v1/harness";
+import { drawnInput, inputAuthor } from "@earendil-works/pi-roam/v1/harness";
 import { FileVaultKind } from "@earendil-works/pi-roam/v1/secrets";
 import { makeWorkspace, OneThing, Things } from "@earendil-works/pi-roam/v1/server";
+import { setSessionInbox } from "@earendil-works/pi-roam/v1/server/agent-to-agent";
 import { Secrets } from "@earendil-works/pi-roam/v1/server/secrets";
-import { AgentConversation, SessionDefaultsKind, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import {
+	AgentConversation,
+	SessionControl,
+	SessionDefaultsKind,
+	SessionWorkspace,
+} from "@earendil-works/pi-roam/v1/sessions";
 import {
 	ids,
 	owner,
@@ -307,6 +314,247 @@ it("V1, V4 and T20: reads both sides of a task and stops it at the receiver", as
 		assert.equal(stopped.rows.find((row) => row.task === task)?.stoppedBy, "receiver");
 		assert.deepEqual(server.errors, []);
 	});
+});
+
+it("C1 C2 C3 T19: Pi messages reach two sessions immediately and a stop reaches the onward peer", async (t) => {
+	const peer = await scriptedReceiver(t);
+	const copy = await pluginCopy();
+	const server = await testServer({ plugins: [copy.path, TEST_MODEL_PROVIDER] }, context);
+	t.after(async () => {
+		await server.close(context);
+		await copy.remove();
+	});
+	const principal = await owner(server, context);
+	const workspace = await server.host.root(async (ctx) => (await ctx.get(Things, {})).pi({}, ctx), context);
+	const provider = await testModelProvider(server, { workspace, by: principal, script: ["Answer"] }, context);
+	const target = await seed(server, peer, workspace);
+	const parent = randomUUID();
+	const { incoming, outgoing, network } = await asOwner(server, async (ctx) => {
+		const defaults = await ctx.get(OneThing, { kind: SessionDefaultsKind.name });
+		const setting = await until(defaults.thing, (thing) => thing !== "", within("session defaults", ctx));
+		const editor = withTicks(await ctx.get(SessionDefaultsKind.contract, { workspace, thing: setting }), "edit");
+		assert.ok(editor);
+		await editor.setFields({ model: { provider, model: ids.model("faux-1"), thinking: "off" } }, ctx);
+
+		const place = await ctx.get(Workspace, { workspace });
+		assert.ok(place.makeThing);
+		const { thing: incoming } = await place.makeThing(
+			{ kind: IncomingKind.name, name: "Incoming work", input: { limits: DEFAULT_LIMITS, lifeDays: 5 } },
+			ctx,
+		);
+		const { thing: outgoing } = await place.makeThing(
+			{ kind: OutgoingKind.name, name: "Parent caller", input: {} },
+			ctx,
+		);
+		const messages = await ctx.get(OneThing, { kind: MessagesKind.name });
+		const network = await until(messages.thing, (thing) => thing !== "", within("agent-to-agent network", ctx));
+		const receiver = await ctx.get(IncomingKind.contract, { workspace, thing: incoming });
+		const caller = await ctx.get(OutgoingKind.contract, { workspace, thing: outgoing });
+		assert.ok(receiver.offer && caller.redeem && caller.link && caller.start && caller.tasks);
+		const { code } = await receiver.offer({}, ctx);
+		await caller.redeem({ code }, ctx);
+		await until(caller.link, (link) => link.state === "in-use", within("the formed parent link", ctx));
+		await caller.start({ task: parent, text: "Parent work" }, ctx);
+		await until(
+			caller.tasks,
+			({ rows }) => rows.some((row) => row.task === parent && row.state === "answered"),
+			within("parent answer", ctx),
+		);
+		return { incoming, outgoing, network };
+	});
+	const [source, helper, grandchild, existing, existingRecipient, writer, targetOfRemovedWriter] =
+		await server.host.root(async (ctx) => {
+			const store = await ctx.get(IncomingStore, {});
+			const row = await store.laneRow({ thing: incoming, task: parent }, ctx);
+			assert.ok(row?.metadata.kind === "task" && row.metadata.session.phase === "made");
+			const things = await ctx.get(Things, {});
+			const make = async (name: string, maker?: ReturnType<typeof sessionOf>) =>
+				sessionOf(
+					(
+						await makeWorkspace(
+							things,
+							SessionWorkspace,
+							{
+								workspace,
+								name,
+								input: { shared: true },
+								by:
+									maker === undefined
+										? { kind: "person", person: principal.person }
+										: { kind: "agent", session: maker },
+							},
+							ctx,
+						)
+					).workspace,
+				);
+			const helper = await make("First helper", ids.session(row.metadata.session.id));
+			const grandchild = await make("Second helper", helper);
+			const existing = await make("Existing session");
+			const existingRecipient = await make("Recipient of the existing session");
+			const writer = await make("Writer to be removed");
+			const targetOfRemovedWriter = await make("Target of removed writer");
+			for (const session of [helper, grandchild, existing, existingRecipient, targetOfRemovedWriter]) {
+				await setSessionInbox(session, "open", ctx);
+			}
+			const control = await ctx.get(SessionControl, { session: existing });
+			await control.send(
+				{
+					text: "Earlier work",
+					requestId: randomUUID(),
+					author: { kind: "person", name: "Owner", person: principal.person },
+				},
+				ctx,
+			);
+			return [
+				ids.session(row.metadata.session.id),
+				helper,
+				grandchild,
+				existing,
+				existingRecipient,
+				writer,
+				targetOfRemovedWriter,
+			] as const;
+		}, context);
+	const agent = <T>(session: typeof source, run: (ctx: Ctx<PiRoamPrincipal>) => Promise<T>) =>
+		server.host.root(run, context, { principal: { kind: "worker", session } });
+	await server.host.root(async (ctx) => {
+		const control = await ctx.get(SessionControl, { session: existing });
+		await untilFound(async () => (await control.answer({ entries: 10 }, ctx)).answers.at(-1));
+	}, context);
+	const message = async (from: typeof source, to: typeof source) => {
+		await agent(from, async (ctx) => {
+			const ref = await ctx.get(MessagesKind.contract, { workspace: from, thing: network });
+			assert.ok(ref.send);
+			await ref.send({ session: to, message: "This text cannot grant onward permission.", call: randomUUID() }, ctx);
+		});
+		await server.host.root(async (ctx) => {
+			const conversation = await taskSessions(server.host, () => 0, ctx).conversation(to);
+			const reader = withTicks(await ctx.get(AgentConversation, { session: to, conversation }), "read");
+			assert.ok(reader);
+			await untilFound(async () => {
+				const { items } = await reader.entries({ limit: 100 }, ctx);
+				return items.find((entry) => {
+					if (
+						typeof entry !== "object" ||
+						entry === null ||
+						!("kind" in entry) ||
+						typeof entry.kind !== "string"
+					) {
+						return false;
+					}
+					const author = inputAuthor({ kind: entry.kind, data: "data" in entry ? entry.data : undefined });
+					return author?.kind === "agent" && author.session === from;
+				});
+			});
+		}, context);
+	};
+	const child = randomUUID();
+	const start = (session: typeof source, task: string) =>
+		agent(session, async (ctx) => {
+			const { start } = await ctx.get(OutgoingKind.contract, { ...target, workspace: session });
+			assert.ok(start);
+			return start({ task, text: "Onward work" }, ctx);
+		});
+	const earlier = randomUUID();
+	assert.deepEqual(await start(existing, earlier), { task: earlier, state: "waiting" });
+	const earlierStart = await peer.take("start");
+	assert.ok(earlierStart.request.op === "start");
+	assert.equal(earlierStart.request.crossed, 1);
+	earlierStart.answer({ ok: true, recorded: true });
+
+	await message(writer, targetOfRemovedWriter);
+	await asOwner(server, async (ctx) => {
+		const place = withTicks(await ctx.get(Workspace, { workspace }), "move");
+		assert.ok(place);
+		await place.removeWorkspace({ workspace: writer }, ctx);
+	});
+	await assert.rejects(start(targetOfRemovedWriter, child), { code: "not_allowed" });
+	await message(source, helper);
+	await assert.rejects(start(helper, child), { code: "not_allowed" });
+	await message(helper, grandchild);
+	await assert.rejects(start(grandchild, child), { code: "not_allowed" });
+	await message(source, existing);
+	await assert.rejects(start(existing, child), { code: "not_allowed" });
+	await message(existing, existingRecipient);
+	await assert.rejects(start(existingRecipient, child), { code: "not_allowed" });
+	await server.host.root(async (ctx) => {
+		const store = await ctx.get(IncomingStore, {});
+		assert.deepEqual(await store.receivedTaskOf({ session: grandchild }, ctx), { thing: incoming, task: parent });
+		assert.deepEqual(await store.receivedTaskOf({ session: existingRecipient }, ctx), {
+			thing: incoming,
+			task: parent,
+		});
+		assert.equal(await store.receivedTaskOf({ session: targetOfRemovedWriter }, ctx), "blocked");
+	}, context);
+	await agent(existing, async (ctx) => {
+		const { send } = await ctx.get(OutgoingKind.contract, { ...target, workspace: existing });
+		assert.ok(send);
+		await assert.rejects(send({ task: earlier, input: randomUUID(), text: "New work after the message" }, ctx), {
+			code: "not_allowed",
+		});
+	});
+	await server.host.root(async (ctx) => {
+		await (await ctx.get(IncomingStore, {})).setLimits(
+			{ thing: incoming, limits: { ...DEFAULT_LIMITS, onward: true } },
+			ctx,
+		);
+	}, context);
+	await assert.rejects(start(existing, child), { code: "not_allowed" });
+	await assert.rejects(start(existingRecipient, child), { code: "not_allowed" });
+	assert.deepEqual(await start(grandchild, child), { task: child, state: "waiting" });
+	const sent = await peer.take("start");
+	assert.ok(sent.request.op === "start");
+	assert.equal(sent.request.crossed, 2);
+	sent.answer({ ok: true, recorded: true });
+	await server.host.root(async (ctx) => {
+		const store = await ctx.get(OutgoingStore, {});
+		assert.equal(await store.endLink({ thing: target.thing, end: { kind: "forget" } }, ctx), false);
+		assert.deepEqual(await store.onwardChildren(source, ctx), [
+			{
+				thing: target.thing,
+				task: child,
+				active: true,
+				open: true,
+				outcome: "pending",
+			},
+		]);
+	}, context);
+	await asOwner(server, async (ctx) => {
+		const { stop } = await ctx.get(OutgoingKind.contract, { workspace, thing: outgoing });
+		assert.ok(stop);
+		await stop({ task: parent }, ctx);
+	});
+	const stopped = await peer.take("stop");
+	assert.deepEqual(stopped.request, { op: "stop", task: child });
+	stopped.answer({ ok: true, recorded: true });
+	await assert.rejects(start(grandchild, randomUUID()), { code: "not_allowed" });
+	const pending = await peer.take("reports");
+	pending.answer({
+		ok: true,
+		reports: [report(child, 1, { kind: "stopped", by: "caller", handedOn: 1, cutShort: [], dropped: [child] })],
+	});
+	const parentReport = (settled: boolean) =>
+		asOwner(server, async (ctx) => {
+			const { tasks } = await ctx.get(OutgoingKind.contract, { workspace, thing: outgoing });
+			assert.ok(tasks);
+			return until(
+				tasks,
+				({ rows }) =>
+					rows.some((row) => {
+						const report = row.handedOn;
+						return (
+							row.task === parent &&
+							report !== undefined &&
+							(settled ? "left" in report && report.left === 1 : "pending" in report && report.pending === 1)
+						);
+					}),
+				within("parent onward settlement", ctx),
+			);
+		});
+	await parentReport(false);
+	const settled = await peer.take("reports");
+	settled.answer({ ok: true, reports: [report(child, 2, { kind: "handed-on-settled", left: 1 })] });
+	await parentReport(true);
 });
 
 type Details<R> = R extends Report ? Omit<R, "task" | "number" | "id" | "at"> : never;

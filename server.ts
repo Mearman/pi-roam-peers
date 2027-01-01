@@ -11,10 +11,10 @@ import { serveIncomingStore } from "./receiver/store.ts";
 import { serveToolsKind } from "./tools/kind.ts";
 
 export default defineFacet((host) => {
-	const receiver = serveReceiverRequests(host, serveReceiverRoute(host));
+	const onward = serveOutgoingKind(host);
+	const receiver = serveReceiverRequests(host, serveReceiverRoute(host), undefined, onward);
 	serveIncomingStore(host, receiver.ended);
 	serveIncomingKind(host, receiver.stop);
-	serveOutgoingKind(host);
 	servePeerDelivery(host);
 	serveToolsKind(host);
 	serveLinkInventory(host);
