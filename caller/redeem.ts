@@ -16,7 +16,7 @@ import { nextDelay } from "../core/backoff.ts";
 import { fromBase64url, randomBytes, toBase64url } from "../core/bytes.ts";
 import { decodeCode, type Offer } from "../core/code.ts";
 import { CoreError } from "../core/error.ts";
-import { NameSchema } from "../core/limits.ts";
+import { MAX_ADDRESSES, NameSchema } from "../core/limits.ts";
 import { beginRedemption, type RedemptionState } from "../core/pairing.ts";
 import { type Request, VERSION, VERSIONS } from "../core/wire.ts";
 import type { Actor } from "./act.ts";
@@ -193,11 +193,28 @@ export class CallerLinks {
 	}
 
 	/** Records a redemption and its exact request before the job may touch the network. */
-	async redeem(thing: ThingId, place: WorkspaceId, code: string, hostname: string, ctx: CtxHere): Promise<null> {
+	async redeem(
+		thing: ThingId,
+		place: WorkspaceId,
+		{ code, address, replaceLast }: { code: string; address?: string | undefined; replaceLast?: boolean | undefined },
+		hostname: string,
+		ctx: CtxHere,
+	): Promise<null> {
 		const enteredAt = Date.now();
 		const offer = offerCode(code);
+		const terms = termsOf(offer);
 		let state: RedemptionState;
 		try {
+			if (address !== undefined) {
+				const origin = parseAddress(address).origin;
+				if (!terms.addresses.includes(origin)) {
+					if (terms.addresses.length === MAX_ADDRESSES) {
+						if (replaceLast !== true) throw invalid("args", "The offer already has eight addresses.");
+						terms.addresses.pop();
+					}
+					terms.addresses.push(origin);
+				}
+			}
 			state = beginRedemption(offer, randomBytes, Claim.check(hostname) ? hostname : "Pi").state;
 		} catch (error) {
 			if (!(error instanceof CoreError)) throw error;
@@ -217,7 +234,7 @@ export class CallerLinks {
 			const value = new TextEncoder().encode(JSON.stringify(state));
 			try {
 				const token = await secrets.put({ thing, value }, ctx);
-				await this.#start(row, { step: "redeeming", token, enteredAt, terms: termsOf(offer) }, ctx);
+				await this.#start(row, { step: "redeeming", token, enteredAt, terms }, ctx);
 			} finally {
 				value.fill(0);
 			}

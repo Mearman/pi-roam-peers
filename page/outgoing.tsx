@@ -1,7 +1,7 @@
 // Settings for a link from this Pi to another server.
 
 import { Button, Input, Stack, TextArea } from "@earendil-works/elanor-react";
-import { checkValue } from "@earendil-works/pi-roam/v1";
+import { checkValue, withAbortSignal } from "@earendil-works/pi-roam/v1";
 import {
 	type Access,
 	ConfirmPopover,
@@ -25,6 +25,10 @@ import {
 	type ReachFailure,
 	type Terms,
 } from "../contract.ts";
+import { parseAddress } from "../core/address.ts";
+import { CoreError } from "../core/error.ts";
+import { MAX_ADDRESSES } from "../core/limits.ts";
+import type { SearchResults } from "../discovery/contract.ts";
 import {
 	messages,
 	OUTGOING_END_KEYS,
@@ -171,6 +175,60 @@ function DeadlineNote({ at, text }: { readonly at: number; readonly text: string
 	return usePastDeadline(at) ? <RowNote>{text}</RowNote> : null;
 }
 
+function PeerSearch({ manage, choose }: { readonly manage: Manage; readonly choose: (address: string) => void }) {
+	const { t } = useMessages(messages);
+	const { overlap } = useAction(manage);
+	const [open, setOpen] = useState(false);
+	const [results, setResults] = useState<SearchResults>();
+	const [error, setError] = useState<string>();
+	useEffect(() => {
+		if (!open) return;
+		const search = new AbortController();
+		void overlap((ctx) => manage.searchPeers({}, withAbortSignal(search.signal, ctx))).then((result) => {
+			if (search.signal.aborted) return;
+			if (result.kind === "done") setResults(result.value);
+			else setError(result.error);
+		});
+		return () => search.abort();
+	}, [open, overlap, manage]);
+	const close = () => {
+		setOpen(false);
+		setResults(undefined);
+		setError(undefined);
+	};
+	if (!open) return <Button onClick={() => setOpen(true)}>{t("findPeers")}</Button>;
+	return (
+		<>
+			<Button onClick={close}>{t("closeSearch")}</Button>
+			{results === undefined && error === undefined && <RowNote>{t("searchingPeers")}</RowNote>}
+			{results?.failures.map(({ source, title, reason }) => (
+				<ErrorLine key={source} text={t(reason === "timed-out" ? "sourceTimedOut" : "sourceFailed", title)} />
+			))}
+			{results?.candidates.length === 0 && <RowNote>{t("noPeers")}</RowNote>}
+			{results && results.candidates.length > 0 && (
+				<ul style={{ overflowWrap: "anywhere" }}>
+					{results.candidates.map(({ source, title, address, name, greeted }) => (
+						<li key={JSON.stringify([source, address])}>
+							<Button
+								onClick={() => {
+									choose(address);
+									close();
+								}}
+							>
+								<bdi>{name || address}</bdi>
+							</Button>
+							<RowNote>
+								<bdi>{address}</bdi> · <bdi>{title}</bdi> · {t(greeted ? "greeted" : "notGreeted")}
+							</RowNote>
+						</li>
+					))}
+				</ul>
+			)}
+			<ErrorLine text={error} />
+		</>
+	);
+}
+
 function CodeEntry({ manage }: { readonly manage: Manage }) {
 	const { t } = useMessages(messages);
 	const action = useAction(manage);
@@ -178,7 +236,22 @@ function CodeEntry({ manage }: { readonly manage: Manage }) {
 	const [preview, setPreview] = useState<OfferPreview>();
 	const [invalid, setInvalid] = useState(false);
 	const [redeemed, setRedeemed] = useState(false);
+	const [addressText, setAddress] = useState("");
 	const code = text.trim();
+	const inputAddress = addressText.trim();
+	let address: string | undefined;
+	let invalidAddress = false;
+	if (inputAddress !== "") {
+		try {
+			address = parseAddress(inputAddress).origin;
+		} catch (error) {
+			if (!(error instanceof CoreError && error.code === "bad-address")) throw error;
+			invalidAddress = true;
+		}
+	}
+	const replace =
+		address !== undefined && preview?.addresses.length === MAX_ADDRESSES && !preview.addresses.includes(address);
+	const lastAddress = replace ? preview?.addresses.at(-1) : undefined;
 	const read = async () => {
 		const invalid = checkValue(Code, code) !== undefined;
 		setInvalid(invalid);
@@ -186,10 +259,15 @@ function CodeEntry({ manage }: { readonly manage: Manage }) {
 		const result = await action.run((ctx) => manage.readCode({ code }, ctx));
 		if (result.kind === "done") setPreview(result.value);
 	};
-	const redeem = async () => {
+	const redeem = async (replaceLast: boolean) => {
 		setText("");
 		setPreview(undefined);
-		const result = await action.run((ctx) => manage.redeem({ code }, ctx));
+		const result = await action.run((ctx) =>
+			manage.redeem(
+				{ code, ...(address === undefined ? {} : { address }), ...(replaceLast ? { replaceLast } : {}) },
+				ctx,
+			),
+		);
 		if (result.kind === "done") setRedeemed(true);
 	};
 	return (
@@ -206,6 +284,15 @@ function CodeEntry({ manage }: { readonly manage: Manage }) {
 					setInvalid(false);
 				}}
 			/>
+			<Input
+				aria-label={t("additionalAddress")}
+				autoComplete="off"
+				spellCheck={false}
+				value={addressText}
+				disabled={action.pending || redeemed}
+				onChange={(event) => setAddress(event.currentTarget.value)}
+			/>
+			{!action.pending && !redeemed && <PeerSearch manage={manage} choose={setAddress} />}
 			<Button
 				disabled={action.pending || redeemed || code === "" || preview !== undefined}
 				onClick={() => void read()}
@@ -217,11 +304,17 @@ function CodeEntry({ manage }: { readonly manage: Manage }) {
 					<ReceiverTerms terms={preview} />
 					<RowNote>{t("lastsDays", preview.lifeDays)}</RowNote>
 					<DeadlineNote at={preview.codeExpiresAt} text={t("oldCode")} />
-					<Button disabled={action.pending} onClick={() => void redeem()}>
-						{t("formLink")}
+					{lastAddress !== undefined && (
+						<RowNote>
+							<bdi>{t("addressesFull", lastAddress)}</bdi>
+						</RowNote>
+					)}
+					<Button disabled={action.pending || invalidAddress} onClick={() => void redeem(replace)}>
+						{t(replace ? "formAndReplace" : "formLink")}
 					</Button>
 				</>
 			)}
+			<ErrorLine text={invalidAddress ? t("badAdditionalAddress") : undefined} />
 			<ErrorLine text={invalid ? t("badCode") : action.error} />
 		</>
 	);
@@ -243,6 +336,16 @@ function AddressEdit({ addresses, manage }: { readonly addresses: readonly strin
 				disabled={action.pending}
 				onChange={(event) => setDraft(event.currentTarget.value)}
 			/>
+			{!action.pending && (
+				<PeerSearch
+					manage={manage}
+					choose={(address) => {
+						const current = next ?? addresses;
+						if (!current.includes(address)) setDraft([...current, address].join("\n"));
+					}}
+				/>
+			)}
+			{next !== undefined && next.length > MAX_ADDRESSES && <RowNote>{t("tooManyAddresses")}</RowNote>}
 			<Button
 				disabled={action.pending || checkValue(Addresses, next) !== undefined}
 				onClick={() => {

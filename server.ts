@@ -3,6 +3,7 @@
 import { defineFacet } from "@earendil-works/pi-roam/v1";
 import { servePeerDelivery } from "./caller/deliver.ts";
 import { serveOutgoingKind } from "./caller/outgoing-kind.ts";
+import { serveDiscovery } from "./discovery/index.ts";
 import { serveLinkInventory } from "./page/inventory.server.ts";
 import { serveIncomingKind } from "./receiver/incoming-kind.ts";
 import { serveReceiverRequests } from "./receiver/requests.ts";
@@ -11,6 +12,7 @@ import { serveIncomingStore } from "./receiver/store.ts";
 import { serveToolsKind } from "./tools/kind.ts";
 
 export default defineFacet((host) => {
+	serveDiscovery(host);
 	const onward = serveOutgoingKind(host);
 	const receiver = serveReceiverRequests(host, serveReceiverRoute(host), undefined, onward);
 	serveIncomingStore(host, receiver.ended);

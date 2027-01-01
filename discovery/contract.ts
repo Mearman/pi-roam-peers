@@ -1,0 +1,13 @@
+import { arr, bool, obj, oneOf, type Static, str } from "@earendil-works/pi-roam/v1";
+import { MAX_NAME_LENGTH } from "../core/limits.ts";
+import { peersPlugin } from "../plugin.ts";
+
+export const HELLO_PATH = peersPlugin.route("hello");
+
+const text = str({ max: MAX_NAME_LENGTH });
+const suggestion = obj({ source: text, title: text, name: text, address: text, greeted: bool() });
+export const SearchResults = obj({
+	candidates: arr(suggestion),
+	failures: arr(obj({ source: text, title: text, reason: oneOf("failed", "timed-out") })),
+});
+export type SearchResults = Static<typeof SearchResults>;

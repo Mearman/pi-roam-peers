@@ -10,6 +10,8 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { ServerRuntime, thingServer } from "@earendil-works/pi-roam/v1/server";
 import { OutgoingKind, TASK_PAGE_SIZE } from "../contract.ts";
+import { searchPeers } from "../discovery/search.ts";
+import { Sources } from "../discovery/sources.ts";
 import type { OnwardWork } from "../receiver/lane.ts";
 import { actor, claimedAsker } from "./act.ts";
 import { CallerLinks, readCode } from "./redeem.ts";
@@ -31,6 +33,7 @@ export function serveOutgoingKind(host: FacetHost<PiRoamPrincipal>): (server: Ho
 		implement: ({ thing, workspace, self, caller, granted }) => {
 			const store = self.get(OutgoingStore, {});
 			const runtime = self.registry(ServerRuntime);
+			const sources = self.registry(Sources);
 			const view = self.liveQuery(store.view.at, { thing }, { first: 1 });
 			const tasks = self.list("tasks", [[store.taskViews.at, { thing }]], { first: TASK_PAGE_SIZE });
 			const asker = actor(caller, granted);
@@ -41,7 +44,12 @@ export function serveOutgoingKind(host: FacetHost<PiRoamPrincipal>): (server: Ho
 				taskDetails: (request, ctx) => store.taskDetails({ thing, ...request }, ctx),
 				agentsMayUse: () => self.derive([view], ([{ rows }]) => rows[0]?.agentsMayUse ?? true),
 				readCode: async ({ code }) => readCode(code),
-				redeem: ({ code }, ctx) => links.redeem(thing, workspace, code, runtime.value.machine.hostname, ctx),
+				redeem: (args, ctx) => links.redeem(thing, workspace, args, runtime.value.machine.hostname, ctx),
+				searchPeers: (_args, ctx) =>
+					searchPeers(
+						[...sources.value.values()].map(({ value }) => value),
+						ctx.abortSignal,
+					),
 				setAddresses: ({ addresses }, ctx) => links.setAddresses(thing, addresses, ctx),
 				setAgentsMayUse: ({ allowed }, ctx) => links.setAgentsMayUse(thing, workspace, allowed, ctx),
 				close: (ctx) => links.close(thing, ctx),

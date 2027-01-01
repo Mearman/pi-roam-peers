@@ -1,0 +1,9 @@
+import type { FacetHost, PiRoamPrincipal } from "@earendil-works/pi-roam/v1";
+import { serveHello } from "./hello.ts";
+import { serveSources } from "./sources.ts";
+
+/** Serves the discovery source registry and greeting. */
+export function serveDiscovery(host: FacetHost<PiRoamPrincipal>): void {
+	serveSources(host);
+	serveHello(host);
+}
