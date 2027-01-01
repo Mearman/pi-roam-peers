@@ -35,7 +35,12 @@ describe("agents hand work over between two Pi Roam servers", () => {
 			(requests) => requests.some(({ status }) => status === undefined),
 		);
 		servers.model.release("initial");
-		await observe("the first answer reaches the caller", pair.reports, (reports) => reports.length > 0, REPORT_MS);
+		await observe(
+			"the first answer reaches the caller",
+			() => pair.callerFirstInput(task),
+			(first) => first?.state === "answered",
+			REPORT_MS,
+		);
 		await pair.running("HOLD:second");
 		assert.equal((await pair.receiverSessions())[0]?.session, remote.session);
 
