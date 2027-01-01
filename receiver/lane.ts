@@ -15,7 +15,7 @@ import {
 import { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { Things } from "@earendil-works/pi-roam/v1/server";
 import { compile } from "@earendil-works/pi-schema";
-import { nextWork } from "../core/receiver-task.ts";
+import { nextWork, type ReceiverWork } from "../core/receiver-task.ts";
 import { type RestLook, taskSessions } from "./session.ts";
 import { IncomingStore } from "./store.ts";
 import type { LaneEvent, LaneRow, TaskKey } from "./task-records.ts";
@@ -163,7 +163,7 @@ export function receiverLane(
 	async function place(
 		key: Key,
 		target: Target,
-		input: Extract<Row["inputs"][number], { phase: "held" | "placing" }>,
+		input: Extract<ReceiverWork, { kind: "place" }>["input"],
 	): Promise<string | undefined> {
 		const status = await sessions.takeover(target);
 		if (status !== undefined) {
@@ -177,16 +177,8 @@ export function receiverLane(
 		await boundary("before-send", key);
 
 		const sent = await serial(key, async () => {
-			const current = await load(key);
-			if (
-				current === null ||
-				current.ended ||
-				current.metadata.kind !== "task" ||
-				current.metadata.ending !== undefined
-			) {
-				return false;
-			}
-			if (!current.inputs.some((item) => item.id === input.id && item.phase === "placing")) return false;
+			const current = await (await store()).placement({ ...key, input: input.id }, ctx);
+			if (current === null) return false;
 			const missing = await sessions.missing(target.session);
 			if (missing !== undefined) {
 				await takeOver(key, target, missing.reason);
@@ -196,7 +188,7 @@ export function receiverLane(
 				await sessions.place({
 					...target,
 					input: input.id,
-					text: input.text,
+					text: current.text,
 					from: { link: current.link, task: key.task, name: await linkName(key.thing) },
 				});
 			} catch (error) {
@@ -231,8 +223,8 @@ export function receiverLane(
 			await sleep(CHECK_INTERVAL_MS, ctx);
 			return;
 		}
-		const placed = row.inputs.find((item) => item.phase === "placed");
-		if (placed === undefined) {
+		const placed = row.inputs[0];
+		if (placed?.phase !== "placed") {
 			const status = await sessions.takeover(target);
 			if (status !== undefined) await takeOver(key, target, status.reason);
 			else await sleep(CHECK_INTERVAL_MS, ctx);
@@ -247,13 +239,11 @@ export function receiverLane(
 			const current = await load(key);
 			if (current?.ended !== false || current.metadata.kind !== "task" || current.metadata.ending !== undefined)
 				return;
-			const read = async () => {
-				const delivery = (await load(key))?.delivery;
-				return delivery?.held.length === 0 ? delivery.generation : undefined;
-			};
+			const incoming = await store();
+			const read = () => incoming.deliveryGeneration(key, ctx);
 			// Capture the delivery generation before the first onward-work look and compare it after the session look.
 			const generation = await read();
-			if (generation === undefined) {
+			if (generation === null) {
 				await sleep(CHECK_INTERVAL_MS, withAbortSignal(signal, ctx));
 				return;
 			}

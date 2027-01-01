@@ -53,6 +53,7 @@ const session = ids.session("session");
 const task = "00000000-0000-4000-8000-000000000001";
 const reportId = "00000000-0000-4000-8000-000000000002";
 const asker = "Caller";
+const firstInputText = "First input";
 const progress = {
 	step: "abandoned",
 	terms: {
@@ -91,7 +92,7 @@ const incomingRows: Rows = {
 		...incomingTask,
 		position: 0,
 		id: task,
-		input: { phase: "dropped", id: task, text: "First input", digest: "digest" },
+		input: { phase: "dropped", id: task, text: firstInputText, digest: "digest" },
 	},
 	"incoming-reports@1": { thing: incomingThing, number: 1, id: reportId, report },
 	"receiver-history@1": { key: "first-task", firstTaskAt: 1 },
@@ -197,5 +198,27 @@ it("R1: restarts on the current plugin and keeps rows from every pre-restore tab
 	}, context);
 	assert.deepEqual(current.errors, []);
 	await current.stop(context);
-	assert.deepEqual(storedRows(current.dataDir), before);
+	const inputTable = `${incoming.name}:mearman.peers.incoming-inputs`;
+	const { [inputTable]: _oldInputs, ...beforeOtherTables } = before;
+	const { [inputTable]: migratedInputs, ...afterOtherTables } = storedRows(current.dataDir);
+	assert.deepEqual(afterOtherTables, beforeOtherTables);
+	assert.deepEqual(
+		migratedInputs?.map(({ thing, task, position, id, legacy, toMove }) => ({
+			thing,
+			task,
+			position,
+			id,
+			legacy,
+			toMove,
+		})),
+		[{ ...incomingTask, position: 0, id: task, legacy: null, toMove: 0 }],
+	);
+
+	using db = new DatabaseSync(join(current.dataDir, "server", "store.sqlite"), { readOnly: true });
+	const bodyTable = `${incoming.name}:mearman.peers.incoming-input-bodies`;
+	const bodies = db.prepare(`SELECT thing, task, position, text FROM "${bodyTable}"`).all();
+	assert.deepEqual(
+		bodies.map((row) => ({ ...row })),
+		[{ ...incomingTask, position: 0, text: firstInputText }],
+	);
 });

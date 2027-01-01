@@ -1,12 +1,13 @@
 // The repository as `testServer` can load it (Pi gap: a plugin folder with another plugin inside it is refused).
 
+import assert from "node:assert/strict";
 import { cp, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type Context, until } from "@earendil-works/pi-roam/v1";
-import { Http } from "@earendil-works/pi-roam/v1/server";
+import { type Context, sleep } from "@earendil-works/pi-roam/v1";
 import { type TestServer, within } from "@earendil-works/pi-roam/v1/testing";
+import { UNSUPPORTED_VERSION, VERSIONS } from "../core/wire.ts";
 import { RECEIVER_PATH } from "../receiver/route.ts";
 import { dependencies } from "./plugin-dependencies.ts";
 
@@ -26,8 +27,22 @@ export async function pluginCopy(): Promise<{ readonly path: string; remove(): P
 	return { path, remove: () => rm(own, { recursive: true, force: true }) };
 }
 
-/** Waits until startup recovery has published the receiver's HTTP route. */
+/** Waits for version negotiation, which starts when the receiver has finished recovery. */
 export async function waitForReceiver(server: TestServer, context: Context): Promise<void> {
-	const router = await server.host.registry(Http, context);
-	await until(router, (value) => value.route("POST", RECEIVER_PATH) !== undefined, within("the peer route", context));
+	const waiting = within("the recovered peer route", context);
+	const body = JSON.stringify({ v: Math.max(...VERSIONS) + 1 });
+	for (;;) {
+		const response = await fetch(`http://127.0.0.1:${server.port}${RECEIVER_PATH}`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body,
+			signal: waiting.abortSignal,
+		});
+		if (response.status === 200) {
+			assert.deepEqual(await response.json(), UNSUPPORTED_VERSION);
+			return;
+		}
+		assert.equal(response.status, 404, await response.text());
+		await sleep(10, waiting);
+	}
 }

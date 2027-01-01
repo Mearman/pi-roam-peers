@@ -50,9 +50,12 @@ import type { MarkTransactions } from "./mark.ts";
 import type { IncomingRow, Links } from "./store.ts";
 import {
 	DeliveryState,
-	HeldInput,
+	InputReply,
+	InputState,
 	type LaneEvent,
 	type LaneRow,
+	LegacyInput,
+	type Placement,
 	RefusedInput,
 	TaskKey,
 	TaskKeyFields,
@@ -106,18 +109,39 @@ const InputsV1 = peersPlugin.table("incoming-inputs", {
 		...TaskKeyFields,
 		position: int(),
 		id: str(),
-		input: opt(json(HeldInput, { version: 1 })),
+		input: opt(json(LegacyInput, { version: 1 })),
 		refusal: opt(json(RefusedInput, { version: 1 })),
 	},
 	key: ["thing", "task", "position"],
 	indexes: { by_id: ["thing", "id"] },
 });
-const Inputs = evolveTable(InputsV1, (edit) =>
+const InputsV2 = evolveTable(InputsV1, (edit) =>
 	edit
 		.add("answered", bool({ default: false }))
 		.rows(({ input }) => ({ answered: input?.phase === "answered" }))
 		.index("by_answered", ["thing", "task", "answered"]),
 );
+const Inputs = evolveTable(InputsV2, (edit) =>
+	edit
+		.rename("input", "legacy")
+		.add("record", opt(json(InputState, { version: 1 })))
+		.add("pending", bool({ default: false }))
+		.add("toMove", bool({ default: false }))
+		.rows(({ legacy }) => {
+			if (legacy === undefined) return {};
+			const { text: _text, ...input } = legacy;
+			const record = input.phase === "answered" ? { id: input.id, digest: input.digest, phase: input.phase } : input;
+			return { record, pending: pendingInput(record), toMove: true };
+		})
+		.index("by_pending", ["thing", "task", "pending"])
+		.index("by_move", ["toMove"]),
+);
+const InputBodies = peersPlugin.table("incoming-input-bodies", {
+	version: 1,
+	columns: { ...TaskKeyFields, position: int(), text: str(), reply: opt(json(InputReply, { version: 1 })) },
+	key: ["thing", "task", "position"],
+});
+const BODY_MOVE_PAGE = 8;
 const Reports = peersPlugin.table("incoming-reports", {
 	version: 1,
 	columns: { ...ThingField, number: int(), id: str(), report: json(ReportSchema, { version: 1 }) },
@@ -208,9 +232,16 @@ function viewTask({
 	};
 }
 
-function shownInput({ id, text, ...input }: Static<typeof HeldInput>): TaskInput {
-	if (input.phase === "answered") {
-		const reply = input.outcome;
+function pendingInput(input: ReceiverInput): boolean {
+	return input.phase === "held" || input.phase === "placing" || input.phase === "placed";
+}
+
+function shownInput(
+	{ id, phase }: ReceiverInput,
+	{ text, reply }: { text: string; reply?: Static<typeof InputReply> },
+): TaskInput {
+	if (phase === "answered") {
+		if (reply === undefined) throw new Error("An answered incoming input has no reply.");
 		return "answer" in reply
 			? { id, text, state: "answered", answer: reply.answer, cut: reply.cut }
 			: { id, text, state: "answered", silent: true };
@@ -218,7 +249,7 @@ function shownInput({ id, text, ...input }: Static<typeof HeldInput>): TaskInput
 	return {
 		id,
 		text,
-		state: input.phase === "cut-short" || input.phase === "dropped" ? input.phase : "accepted",
+		state: phase === "cut-short" || phase === "dropped" ? phase : "accepted",
 	};
 }
 
@@ -233,6 +264,7 @@ export function taskRecords(
 	const tallies = self.table(Tallies);
 	const tasks = self.table(Tasks);
 	const inputs = self.table(Inputs);
+	const bodies = self.table(InputBodies);
 	const reports = self.table(Reports);
 	const history = self.table(History);
 	const origins = self.table(Origins);
@@ -249,13 +281,24 @@ export function taskRecords(
 		tx.put(origins, origin);
 	}
 
-	const readInputs = (tx: Tx, key: TaskAddress) =>
-		tx.rows(
-			inputs,
-			query(Inputs)
-				.where((row) => and(eq(row.thing, key.thing), eq(row.task, key.task)))
-				.orderBy((row) => row.position, "asc"),
-		);
+	const inputQuery = (key: TaskAddress) =>
+		query(Inputs).where((row) => and(eq(row.thing, key.thing), eq(row.task, key.task)));
+	const pendingQuery = (key: TaskAddress) => inputQuery(key).where((row) => eq(row.pending, true));
+	type InputRow = NonNullable<Awaited<ReturnType<typeof firstPending>>>;
+	async function firstPending(tx: Tx, key: TaskAddress) {
+		return (await tx.page(inputs, pendingQuery(key), 1)).items[0];
+	}
+
+	async function bodyOf(tx: Tx, row: InputRow): Promise<{ text: string; reply?: Static<typeof InputReply> }> {
+		const { thing, task, position, legacy } = row;
+		// Local details may be opened before the startup move reaches their page.
+		if (legacy !== undefined) {
+			return { text: legacy.text, reply: legacy.phase === "answered" ? legacy.outcome : undefined };
+		}
+		const body = await tx.get(bodies, { thing, task, position });
+		if (body === undefined) throw new Error("An accepted incoming input has no body.");
+		return body;
+	}
 
 	/** Finds the received task for this session, or blocks delivery when ancestry cannot name one owner. */
 	async function receivedTaskOf(tx: Tx, session: SessionId): Promise<TaskAddress | "blocked" | undefined> {
@@ -275,16 +318,35 @@ export function taskRecords(
 		return undefined;
 	}
 
-	async function readTask(tx: Tx, key: TaskAddress, metadata: Metadata): Promise<ReceiverTask> {
+	async function readTask(tx: Tx, key: TaskAddress, metadata: Metadata, event: ReceiverEvent) {
 		const accepted: ReceiverInput[] = [];
+		const positions: number[] = [];
 		const refused: [string, InputRefusal][] = [];
-		for await (const row of readInputs(tx, key)) {
-			if (row.input !== undefined) accepted.push(row.input);
+		// A terminal report names every pending input. An ordinary transition needs only the current input and, when it comes to rest, whether one follows it. A replayed follow-up also needs its recorded digest.
+		const finishes =
+			event.op === "stop-done" ||
+			(event.op === "taken-over" && event.cause === "written") ||
+			(metadata.kind === "task" &&
+				metadata.session.phase !== "made" &&
+				(event.op === "stop" || event.op === "ended" || event.op === "failed" || event.op === "taken-over"));
+		const pending = pendingQuery(key);
+		let rows: readonly InputRow[] | AsyncIterable<InputRow> = [];
+		if (event.op === "input") rows = tx.rows(inputs, inputQuery(key));
+		else if (finishes) rows = tx.rows(inputs, pending);
+		else if (event.op === "came-to-rest") rows = (await tx.page(inputs, pending, 2)).items;
+		else if (event.op === "placing" || event.op === "placed" || event.op === "placement-unknown")
+			rows = (await tx.page(inputs, pending, 1)).items;
+		for await (const row of rows) {
+			if (row.record !== undefined) {
+				accepted.push(row.record);
+				positions.push(row.position);
+			}
 			if (row.refusal !== undefined) refused.push([row.id, row.refusal]);
 		}
 		const refusedInputs = Object.fromEntries(refused);
-		if (metadata.kind === "task") return { ...metadata, refusedInputs, inputs: accepted };
-		return { ...metadata, refusedInputs };
+		const task: ReceiverTask =
+			metadata.kind === "task" ? { ...metadata, refusedInputs, inputs: accepted } : { ...metadata, refusedInputs };
+		return { task, positions };
 	}
 
 	async function idUsedElsewhere(tx: Tx, key: TaskAddress, id: string): Promise<boolean> {
@@ -312,7 +374,8 @@ export function taskRecords(
 		if (event.op === "came-to-rest" && (delivery.generation !== generation || delivery.held.length > 0)) {
 			return { changed: false, answer: undefined };
 		}
-		const before = existing === undefined ? undefined : await readTask(tx, key, existing.metadata);
+		const previous = existing === undefined ? undefined : await readTask(tx, key, existing.metadata, event);
+		const before = previous?.task;
 		const count = (await tx.get(tallies, { thing: key.thing })) ?? {
 			thing: key.thing,
 			ids: 0,
@@ -342,9 +405,25 @@ export function taskRecords(
 		const refusedInputs = Object.entries(task.refusedInputs);
 		const accepted = task.kind === "task" ? task.inputs : [];
 		const previousInputs = before?.kind === "task" ? before.inputs : [];
-		for (const [position, input] of accepted.entries()) {
-			if (input === previousInputs[position]) continue;
-			tx.put(inputs, { ...key, position, id: input.id, input, answered: input.phase === "answered" });
+		for (const [index, record] of accepted.entries()) {
+			if (record === previousInputs[index]) continue;
+			const fields = { record, answered: record.phase === "answered", pending: pendingInput(record) };
+			const position = previous?.positions[index];
+			if (position === undefined) {
+				if (event.op !== "start" && event.op !== "input") throw new Error("An input needs a request.");
+				const at = { ...key, position: index };
+				tx.put(inputs, { ...at, ...fields, id: record.id });
+				tx.put(bodies, { ...at, text: event.text });
+			} else {
+				const at = { ...key, position };
+				tx.update(inputs, at, fields);
+				const reply = emitted.find((report) => report.kind === "ended" && report.input === record.id);
+				if (reply?.kind === "ended") {
+					tx.update(bodies, at, {
+						reply: "answer" in reply ? { answer: reply.answer, cut: reply.cut } : { silent: true },
+					});
+				}
+			}
 		}
 		// Accepted inputs grow from zero. Refusals use negative positions so neither grows over the other.
 		for (const [index, [id, refusal]] of refusedInputs.entries()) {
@@ -432,6 +511,30 @@ export function taskRecords(
 			return { blocked, targets };
 		},
 		stopTasks,
+		async moveInputBodies(ctx: Ctx): Promise<void> {
+			const remaining = query(Inputs).where((row) => eq(row.toMove, true));
+			for (;;) {
+				const moved = await mark.write(
+					async (tx) => {
+						const { items } = await tx.page(inputs, remaining, BODY_MOVE_PAGE);
+						for (const { thing, task, position, legacy } of items) {
+							if (legacy === undefined) throw new Error("An incoming input marked for migration has no body.");
+							const at = { thing, task, position };
+							tx.put(bodies, {
+								...at,
+								text: legacy.text,
+								reply: legacy.phase === "answered" ? legacy.outcome : undefined,
+							});
+							tx.update(inputs, at, { legacy: undefined, toMove: false });
+						}
+						return items.length;
+					},
+					ctx,
+					(count) => count > 0,
+				);
+				if (moved < BODY_MOVE_PAGE) return;
+			}
+		},
 		restoreTaskTimes: async (tx: Tx, thing: ThingId): Promise<void> => {
 			const legacy = newestIncomingTasks({ thing }).where((row) => eq(row.askedAt, 0));
 			if ((await tx.page(tasks, legacy, 1)).items.length === 0) return;
@@ -459,6 +562,7 @@ export function taskRecords(
 			tx.delete(tallies, { thing });
 			tx.deleteWhere(tasks, (row) => eq(row.thing, thing));
 			tx.deleteWhere(inputs, (row) => eq(row.thing, thing));
+			tx.deleteWhere(bodies, (row) => eq(row.thing, thing));
 			tx.deleteWhere(reports, (row) => eq(row.thing, thing));
 		},
 		methods: {
@@ -472,25 +576,32 @@ export function taskRecords(
 					const row = await tx.get(tasks, key);
 					if (row?.metadata.kind !== "task") return null;
 					const { metadata } = row;
-					const first = (await tx.get(inputs, { ...key, position: 0 }))?.input;
-					if (first === undefined) throw new Error("An incoming task has no first input.");
-					const records = query(Inputs).where(({ thing, task }) => and(eq(thing, key.thing), eq(task, key.task)));
+					const first = await tx.get(inputs, { ...key, position: 0 });
+					if (first?.record === undefined) throw new Error("An incoming task has no first input.");
+					const records = inputQuery(key);
 					const answer = records.where((row) => eq(row.answered, true)).orderBy((row) => row.position, "desc");
-					const newest = (await tx.page(inputs, answer, 1)).items[0]?.input;
+					const newest = (await tx.page(inputs, answer, 1)).items[0];
 					// The wire keeps refused inputs separately and has no text or timestamp for them.
 					const followUps = records.where((row) => ne(row.position, 0));
 					const remaining = after === undefined ? followUps : followUps.where((row) => gt(row.position, after));
 					const { items, next } = await tx.page(inputs, remaining, TASK_PAGE_SIZE);
+					const shown: TaskInput[] = [];
+					for (const entry of items) {
+						const { id, record, refusal } = entry;
+						if (record !== undefined) shown.push(shownInput(record, await bodyOf(tx, entry)));
+						else {
+							if (refusal === undefined) throw new Error("An incoming input has no record.");
+							shown.push({ id, state: "refused", refusal: refusal.reason });
+						}
+					}
 					const last = items.at(-1);
 					return {
-						first: shownInput(first),
-						followUps: items.map(({ id, input, refusal }): TaskInput => {
-							if (input !== undefined) return shownInput(input);
-							if (refusal === undefined) throw new Error("An incoming input has no record.");
-							return { id, state: "refused", refusal: refusal.reason };
-						}),
+						first: shownInput(first.record, await bodyOf(tx, first)),
+						followUps: shown,
 						...(metadata.name === undefined ? {} : { name: metadata.name }),
-						...(newest === undefined ? {} : { lastAnswer: shownInput(newest) }),
+						...(newest?.record === undefined
+							? {}
+							: { lastAnswer: shownInput(newest.record, await bodyOf(tx, newest)) }),
 						...(next !== undefined && last !== undefined ? { moreAfter: last.position } : {}),
 					};
 				}, ctx),
@@ -561,19 +672,32 @@ export function taskRecords(
 					const row = await tx.get(links, { thing: key.thing });
 					const task = await tx.get(tasks, key);
 					if (row?.link === undefined || task === undefined) return null;
-					const accepted: Static<typeof HeldInput>[] = [];
-					for await (const input of readInputs(tx, key)) {
-						if (input.input !== undefined) accepted.push(input.input);
-					}
+					const next = (await firstPending(tx, key))?.record;
 					return {
 						metadata: task.metadata,
-						inputs: accepted,
+						// The lane and report delivery only need the input at the head of the queue.
+						inputs: next === undefined ? [] : [next],
 						place: row.place,
 						person: row.link.person,
-						link: row.link.id,
 						ended: row.link.ended !== undefined,
 						delivery: task.delivery,
 					};
+				}, ctx),
+			placement: ({ input, ...key }: TaskAddress & { input: string }, ctx: Ctx) =>
+				mark.read(async (tx): Promise<Static<typeof Placement> | null> => {
+					const link = (await tx.get(links, { thing: key.thing }))?.link;
+					if (link === undefined || link.ended !== undefined) return null;
+					const task = await tx.get(tasks, key);
+					if (task?.metadata.kind !== "task" || task.metadata.ending !== undefined) return null;
+					const next = await firstPending(tx, key);
+					if (next?.record?.phase !== "placing" || next.record.id !== input) return null;
+					const { text } = await bodyOf(tx, next);
+					return { text, link: link.id };
+				}, ctx),
+			deliveryGeneration: (key: TaskAddress, ctx: Ctx) =>
+				mark.read(async (tx) => {
+					const delivery = (await tx.get(tasks, key))?.delivery;
+					return delivery?.held.length === 0 ? delivery.generation : null;
 				}, ctx),
 			laneIndex: (ctx: Ctx) =>
 				mark.read(async (tx) => {
@@ -640,18 +764,16 @@ export function taskRecords(
 					const row = await tx.get(tasks, key);
 					if (row?.metadata.kind !== "task" || row.metadata.ending !== undefined) return false;
 					if (row.delivery.held.some((hold) => hold.delivery === delivery && hold.input === input)) return true;
-					for await (const entry of readInputs(tx, key)) {
-						if (entry.id !== input || entry.input?.phase !== "placed") continue;
-						tx.put(tasks, {
-							...row,
-							delivery: {
-								generation: row.delivery.generation + 1,
-								held: [...row.delivery.held, { delivery, input }],
-							},
-						});
-						return true;
-					}
-					return false;
+					const current = (await firstPending(tx, key))?.record;
+					if (current?.phase !== "placed" || current.id !== input) return false;
+					tx.put(tasks, {
+						...row,
+						delivery: {
+							generation: row.delivery.generation + 1,
+							held: [...row.delivery.held, { delivery, input }],
+						},
+					});
+					return true;
 				}, ctx),
 			releaseDelivery: ({ input, delivery, ...key }: Static<typeof DeliveryKey>, ctx: Ctx) =>
 				mark.write(async (tx) => {

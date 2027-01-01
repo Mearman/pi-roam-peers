@@ -82,6 +82,14 @@ Otherwise the agent's next answer to the caller could repeat what that person wr
 
 Pi keeps a plugin's waiting input through a Stop and runs it next, so an input queued behind a run would start after the task was stopped. The receiver therefore keeps follow-ups in its own records and places one only when the session is idle. It also makes each answer belong to one input. The cost is that a follow-up cannot reach an agent in the middle of its work.
 
+### Receiver input bodies live apart from their state
+
+Pi Roam 1.12 reads whole rows inside a transaction. The receiver keeps input text and reply bodies in a separate table so the lane can read the next pending phase and check delivery without loading text (Q7). A terminal report still reads the pending ids it must name. Placement reads one input body, and the details view reads the bodies on its page. Pi's table evolution updates one table at a time, so startup moves old bodies in batches, recording each body and clearing its old copy in the same transaction. Reopen if Pi supports transactional column projections and cross-table schema migrations.
+
+### The public route waits for recovery to finish
+
+Requests for a supported version receive the uniform stranger response until the background routine completes recovery (Q5, Q7). Pi retries a failed routine with backoff. HTTP traffic cannot start another recovery pass, and callers with established links can retry without recording an end.
+
 ### An empty session may be left by a crash
 
 Pi 1.12 offers no way to make a workspace under a chosen id or attach immutable plugin metadata when it is made. Before making a session, the receiver records the task's creation intent. After a restart it considers only unrecorded sessions whose place and exact task-id suffix match an intent. A name alone can belong to an ordinary session. When a candidate has a transcript or Pi refuses removal, the receiver logs the refusal, preserves the session and continues starting the lane. The suffix is stripped only from a recorded session and only for its own task id. Reopen when Pi supports idempotent workspace creation or immutable metadata at creation.

@@ -96,7 +96,6 @@ export function serveReceiverRoute(host: FacetHost<PiRoamPrincipal>) {
 			);
 			return answer === null ? stranger : { kind: "json", value: { ...answer } };
 		}
-		await store.recover(ctx);
 		const id = toBase64url(envelope.link);
 		const row = await store.byLink({ id }, ctx);
 		const link = row?.link;
@@ -179,8 +178,9 @@ export function serveReceiverRoute(host: FacetHost<PiRoamPrincipal>) {
 	}
 
 	contribute(host, peersPlugin.id("receiver"), (self) => {
+		// The route gives a uniform refusal until both the restore check and recovery finish.
 		const routes = self.writable<{ routes: Record<string, { public: true; handler: typeof receive }> }>({
-			routes: {},
+			routes: { [`POST ${RECEIVER_PATH}`]: { public: true, handler: async () => stranger } },
 		});
 		self.contribute(Http, routes);
 		self.onLive(async (ctx) => {
