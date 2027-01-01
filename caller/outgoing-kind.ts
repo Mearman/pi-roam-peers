@@ -28,7 +28,7 @@ export function serveOutgoingKind(host: FacetHost<PiRoamPrincipal>): void {
 				link: () => self.derive([view], ([{ rows }]) => rows[0]?.link ?? { state: "new" }),
 				tasks: () => constant([]),
 				agentsMayUse: () => self.derive([view], ([{ rows }]) => rows[0]?.agentsMayUse ?? true),
-				readCode: ({ code }) => readCode(code),
+				readCode: async ({ code }) => readCode(code),
 				redeem: ({ code }, ctx) => links.redeem(thing, workspace, code, ctx),
 				setAddresses: ({ addresses }, ctx) => links.setAddresses(thing, addresses, ctx),
 				setAgentsMayUse: ({ allowed }, ctx) => links.setAgentsMayUse(thing, workspace, allowed, ctx),
