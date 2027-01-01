@@ -509,7 +509,11 @@ class World {
 							this.outcomes.set(key, "refused");
 							const input = task.inputs.find((entry) => entry.id === key);
 							const settled = this.caller.tasks.get(task.id)?.inputs.find((entry) => entry.id === key);
-							if (input?.phase === "waiting" && settled?.phase === "ended" && settled.outcome.kind === "refused") {
+							if (
+								input?.phase === "waiting" &&
+								settled?.phase === "ended" &&
+								settled.outcome.kind === "refused"
+							) {
 								this.settledRefusalEpoch.set(key, packet.receiverEpoch);
 							}
 						}
@@ -896,7 +900,8 @@ class World {
 				const known = this.outcomes.get(input.id);
 				if (known === "answered")
 					check(
-						input.outcome.kind === known || (input.outcome.kind === "refused" && this.refusedAfterLosingAnswer(input.id)),
+						input.outcome.kind === known ||
+							(input.outcome.kind === "refused" && this.refusedAfterLosingAnswer(input.id)),
 						"T22",
 						`lost the earlier answer of ${input.id}`,
 					);
