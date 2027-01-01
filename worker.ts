@@ -1,5 +1,18 @@
-// The plugin on a session's worker. It registers nothing: a worker renders none of the plugin's texts.
+import { contribute, defineFacet } from "@earendil-works/pi-roam/v1";
+import { switchedTools, switchesTools } from "@earendil-works/pi-roam/v1/worker/harness";
+import { TOOL_SWITCHES, ToolsKind } from "./contract.ts";
+import { peersPlugin } from "./plugin.ts";
+import { PEERS_DESCRIPTION, PEERS_INSTRUCTIONS, peerTools } from "./tools/tools.ts";
 
-import { defineFacet } from "@earendil-works/pi-roam/v1";
-
-export default defineFacet(() => {});
+export default defineFacet((host) => {
+	contribute(host, peersPlugin.id("agent"), (part) => {
+		switchedTools(part, ToolsKind, peerTools());
+		switchesTools(part, ToolsKind, {
+			description: PEERS_DESCRIPTION,
+			instructions: PEERS_INSTRUCTIONS,
+			names: TOOL_SWITCHES,
+			seed: "Linked Pis",
+			scope: "main",
+		});
+	});
+});

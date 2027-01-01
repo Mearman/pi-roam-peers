@@ -50,6 +50,7 @@ import {
 } from "../core/caller-task.ts";
 import { readAnswer, TermsSchema, VERSIONS, type Terms as WireTerms } from "../core/wire.ts";
 import { peersPlugin } from "../plugin.ts";
+import { toolTaskMethods, toolTaskReads } from "../tools/task-views.ts";
 import { Actor, recordAsk } from "./act.ts";
 import { ReportCursor, ReportRequest, TaskRequest, Tasks, taskTables, viewTask } from "./tasks.ts";
 
@@ -121,6 +122,7 @@ export const OutgoingStore = peersPlugin.local("outgoing-store", {
 	version: 1,
 	params: {},
 	members: {
+		...toolTaskMethods,
 		view: queries(View, { at: AtThing }),
 		taskViews: queries(OutgoingTask, { at: AtThing }),
 		inventory: queries(OutgoingInventoryEntry, { all: obj({}) }),
@@ -387,6 +389,7 @@ export function serveOutgoingStore(
 
 		self.onLive(recover);
 		return {
+			...toolTaskReads(self, tasks),
 			view: self.queries(
 				table,
 				{
