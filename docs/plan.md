@@ -17,7 +17,7 @@ contract.ts                             the kinds and their ids, for every host
 own.ts  own.server.ts                   what only this plugin's facets share
 server.ts  worker.ts  web.tsx           the three facets: they only register what the folders below define
 core/                                   the protocol and the state machines: no import of Pi Roam, no I/O
-  bytes.ts  code.ts  seal.ts  pairing.ts  wire.ts  address.ts  backoff.ts
+  bytes.ts  error.ts  limits.ts  code.ts  address.ts  seal.ts  pairing.ts  wire.ts  backoff.ts
   receiver-task.ts  caller-task.ts
 receiver/                               store, routes, the task lane, the session watcher
 caller/                                 store, client, sender, follower, delivery into sessions
@@ -35,7 +35,7 @@ e2e/                                    two real servers, a scripted model, a pr
 | Kind | What a thing of it is | Ticks |
 | --- | --- | --- |
 | `mearman.peers.incoming` | One link into this server, living in the place its tasks run in | Read: see its state and tasks (Admin, people). Manage: offer, withdraw, change limits and expiry, revoke (Admin, people only) |
-| `mearman.peers.outgoing` | One link to another server, living in the place that may use it | Read (Viewer). Use: hand over, follow up, stop (people at Participant; agents at Participant). Manage: enter a code, change addresses, close (Admin, people only) |
+| `mearman.peers.outgoing` | One link to another server, living in the place that may use it | Read: its state, its tasks with their inputs and answers (Viewer, agents too). Use: hand over, follow up, stop (people at Participant; agents at Participant). Manage: enter a code, change addresses, close (Admin, people only) |
 | `mearman.peers.tools` | The agents' tools with a switch each (`toolSwitches`), seeded in Pi | As every tool set |
 
 Both link kinds are configuration, made by people at Admin only (`make: { atLeast: admin, for: "people" }`), and are not `override` kinds. Use is taken from a person, a group or one session's agents through Pi's own Share. Pi has no row for all of a place's agents, so an outgoing link has a switch of its own for them, on for a new link, which the server checks at every ask (L9).
@@ -47,8 +47,8 @@ A code never travels in a make's input, because Pi keeps inputs to the kind's sc
 ### 4.1 Carriage
 
 - One route: `POST /x/mearman.peers/v1`, public, JSON in and out, body at most 1 MiB. Pi already refuses foreign origins and unknown host names before the handler.
-- Every failure before a message is authenticated (no such link or offer, bad seal, malformed body, version not supported excepted) answers HTTP 404 with the same empty JSON object. Everything after answers HTTP 200 with a sealed answer.
-- A version the server does not speak answers HTTP 200 with `{ "versions": [1] }`, unsealed.
+- Every failure before a message is authenticated (no such link or offer, a used or ended offer, a bad seal, a malformed body, but not an unsupported version) answers HTTP 404 with the same empty JSON object. Everything after answers HTTP 200 with a sealed answer.
+- A version the server does not speak answers HTTP 200 with `{ "versions": [1] }`, unsealed. The caller shows it and changes nothing. A link records the version it uses, and moves up when a sealed answer names a higher one (Q8).
 - The caller sends with `redirect: "error"`, a deadline per request, and `https:` only, except to loopback (`localhost`, `127.0.0.1`, `[::1]`), where `http:` is allowed.
 
 ### 4.2 Sealed messages
@@ -110,36 +110,42 @@ The kinds of report: `accepted`; `ended`, with the answer and whether it is cut,
 **Lane** (`receiver/lane.ts`): one worker per unfinished task, started from the store when the plugin goes live and when a task is recorded. It takes the next step the rows ask for and records it:
 
 1. Make the session in the link's place as the person who made the offer (`makeWorkspace` with `SessionWorkspace`), then record its id. A session whose id was never recorded is removed on the next start: sessions made for a link are named with the task's id until recorded.
-2. Look whether a person has written since the last look (that ends the task, T21). Record "placing" for the next input with the time of the newest answer so far, then `SessionControl.send` with the recorded conversation, a fixed author and the input's id as `requestId`. The same call after a crash places nothing twice.
-3. Wait for the session to come to rest: its row's summary in the place's `children` (`run`, `busy`, which counts its helpers, `answeredAt`), and no task it or a session it made handed on still open (T5). Then `SessionControl.answer`.
+2. Look whether somebody else has written since the last look (that ends the task, T21). Nothing is placed while an input before it has not ended (T4), or once a stop is recorded (T18). Record "placing" for the next input with the time of the newest answer so far, then `SessionControl.send` with the recorded conversation, a fixed author and the input's id as `requestId`. The same call after a crash places nothing twice.
+3. Wait for the session to come to rest: its row's summary in the place's `children` (`run`, `busy`, which counts its helpers, `answeredAt`), and no task it or a session it made handed on still open (T5). Then `SessionControl.answer`. Archived, removed, stopped by a person or written to by somebody else ends the task here as well (T21).
 4. Record the outcome and its report in one transaction.
-5. When a stop is recorded: `SessionControl.stop` until the session is at rest, then record Stopped.
+5. When a stop is recorded, and when the task fails: `SessionControl.stop` for the session and its helpers until all are at rest, and a stop asked for of every task they handed on that has not ended. Then record the end with its report, which names the inputs cut short and dropped and the number of tasks handed on that are still open. One last report says how many of those were never confirmed (T19).
+
+A `start` or an `input` is decided in the transaction that records it: the link's state and expiry, whether the offering person may still start sessions in the place, the limits, the links crossed, and the 10,000 records a link holds (L3 to L7, C3, Q7).
 
 **Long poll**: `reports` waits on the store's commit for its link, or until the time asked. One per link: a newer one answers the older at once with nothing new.
 
-**Ends**: revoke, close, a removed place or thing, a link never confirmed and a restore go through one function, so each stops the tasks the same way. A person who loses the place ends nothing: new work is refused (L3). A revoked link's record keeps its key for the one answer it still gives, until an administrator removes the thing. Removing the thing of a link in use revokes it first and keeps the record with its key for 30 days more, so that the caller can still be told.
+**Ends**: revoke, close, a removed place or thing, a link never confirmed and a restore go through one function, so each stops the tasks the same way. A person who loses the place ends nothing: new work is refused (L3). A revoked link's record keeps its key for the one answer it still gives, until an administrator removes the thing. Removing the thing of a link in use revokes it first and keeps the record with its key for 30 days more, so that the caller can still be told. The things of a removed place go the same way (L10).
 
-**Restored store**: the store holds a random mark, and a file beside it in the server's data folder holds the same one. Pi's backup carries stores and not that file. When the two differ at a start, or the file is missing while the store holds a mark, the store was restored: before the route or any loop starts, every link is ended, incoming ones as revoked and outgoing ones as closed, every offer is withdrawn, and both marks are made new (R1).
+**Restored store**: the store holds a random mark, and a file beside it in the server's data folder holds the same one. Pi's backup carries stores and not that file. When the two differ at a start, or the file is missing while the store holds a mark, the store was restored: before the route or any loop starts, every link is ended, incoming ones as revoked and outgoing ones as closed, every offer is withdrawn, and both marks are made new (R1). The closings are sent by the loops afterwards. Whoever puts back a whole machine removes the file first, which has the same effect (section 11 of the design).
 
 ## 6. Caller
 
 **Store** (`caller/store.ts`): `outgoing`, `tasks`, `inputs`, `stops`, `reports` with whether each was delivered. Pure rules in `core/caller-task.ts`.
 
-**Sender** and **follower** (`caller/link.ts`): one loop each per usable link, started when the plugin goes live. The sender delivers what is recorded and not confirmed, in order per task, with `core/backoff.ts`. The follower keeps one `reports` request open while a task of the link has not ended or a last report about handed-on work is still to come (T14), and records each page with its last report in one transaction. An answer that does not open under the link's key changes only what the link shows about being reached (Q6). Answers are read up to a limit of 1 MiB and cut off past it (Q7).
+**Forming** (`caller/redeem.ts`): the redemption with its key pair goes to the vault and the store before it is sent, and is repeated for at most twenty minutes. The link's key and the pending `confirm` are stored before that is sent, which is then repeated until it is answered (F5, F6).
 
-**Delivery** (`caller/deliver.ts`): a report for a session goes in with `SessionControl.send`, its id as `requestId`, as the plugin's own entry kind, so the transcript draws it with its origin and the agent reads it inside a marked block.
+**Asking**: a start, a follow-up or a stop is refused or recorded with its id in one transaction, before the network is touched: the right to use the link, its switch for agents, the size of the text, that an agent's session started the task, and the sessions a task has reached (L9, Q7, C1).
+
+**Sender** and **follower** (`caller/link.ts`): one loop each per usable link, started when the plugin goes live. The sender delivers what is recorded and not confirmed, in order per task and one input at a time (T4), with `core/backoff.ts`. Once a stop is asked for, nothing of that task is sent but the stop (T9). The follower keeps one `reports` request open while a task of the link has not ended or a last report about handed-on work is still to come (T14), and records each page with its last report in one transaction. How a task ended, and what became of its inputs, comes from the reports alone (T22). A report about something this side never recorded, or `gone_back`, ends the link (R2). An answer that does not open under the link's key changes only what the link shows about being reached (Q6). Answers are read up to a limit of 1 MiB and cut off past it (Q7).
+
+**Delivery** (`caller/deliver.ts`): a report for a session goes in with `SessionControl.send`, its id as `requestId`, as the plugin's own entry kind, so the transcript draws it with its origin and the agent reads it inside a marked block. When it cannot be told after a crash whether it went in, it is not sent again and the task's list says so (T15).
 
 **No chaining**: the server keeps a table of the sessions a received task has reached (C1): the task's own session, every session that a reached one made (Pi records who made a session), and every session that a reached one wrote to (a part of the plugin in each session's worker reports an input whose author is another session). A row says by which task and in which of the three ways, and a session can have several. Before recording a task the caller's server looks the asking session up there. A session with a row is refused. The exception is a task's session or helper whose rows all name that task and never a session outside these, while the task's link allows onward delegation: it sends the task's count plus one (C3).
 
 ## 7. Agents and people
 
-Tools, each behind its switch, for the main conversation: `links` (the links in reach, their state), `start({ link, text, name? })`, `send({ task, text })`, `stop({ task })`, `tasks({ link? })`. A task's id derives from the tool call's id, so a call run again after a restart is the same task (T9). `start` answers at once; the answer arrives as a message.
+Tools, each behind its switch, for the main conversation: `links` (the links in reach, their state), `start({ link, text, name? })`, `send({ task, text })`, `stop({ task })`, `tasks({ link? })`. A task's id derives from the tool call's id, so a call run again after a restart is the same task, and the same holds for a follow-up and a stop (T10). A session can use only tasks it started. `start` answers at once; the answer arrives as a message.
 
 People: a Settings part per link kind (offer and its code once, enter a code, limits, expiry, state, revoke or close), and a view with the link's tasks, where people with Use can hand over, follow up and stop.
 
 ## 8. Finding servers
 
-`discovery/` gives a registry of sources, each `{ name, search(ctx): candidates }`, asked only while a person has the search open. A candidate is a name, an address, a source. Sources: mDNS (`_pi-peers._tcp`), `tailscale status --json`, Radius's list of Pis. `GET /x/mearman.peers/hello` answers the protocol versions and the chosen name only when the administrator turned announcing on, else 404.
+`discovery/` gives a registry of sources, each `{ name, search(ctx): candidates }`, asked only while a person has the search open. A candidate is a name, an address, a source. Sources: mDNS (`_pi-peers._tcp`), `tailscale status --json`, Radius's list of Pis. `GET /x/mearman.peers/hello` answers the protocol versions and the chosen name only when an owner turned announcing on, else 404 (D3). Choosing a candidate fills in an address and sends nothing (D4).
 
 ## 9. Checks
 
