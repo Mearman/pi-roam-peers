@@ -31,13 +31,13 @@ import { openAnswer, sealRedemption, sealRequest } from "../core/seal.ts";
 import { type Request, readAnswer } from "../core/wire.ts";
 import { peersPlugin } from "../plugin.ts";
 import { CONFIRM_LIFETIME_MS, makeOffer, OFFER_LIFETIME_MS } from "../receiver/offer.ts";
+import { RECEIVER_PATH } from "../receiver/route.ts";
 import { IncomingStore } from "../receiver/store.ts";
-import { pluginCopy } from "./plugin-copy.ts";
+import { pluginCopy, waitForReceiver } from "./plugin-copy.ts";
 
 const LIMITS = { followUps: false, tasksAtOnce: 2, onward: false };
 const LIFE_DAYS = 5;
 const CALLER = "Claimed laptop";
-const RECEIVER_PATH = "/x/mearman.peers/v1";
 let copy: Awaited<ReturnType<typeof pluginCopy>>;
 let server: TestServer;
 
@@ -48,6 +48,7 @@ before(async () => {
 		const { thing } = await ctx.get(OneThing, { kind: FileVaultKind.name });
 		await until(thing, (id) => id !== "", within("the built-in file vault", ctx));
 	}, context);
+	await waitForReceiver(server, context);
 });
 after(async () => {
 	await server?.close(context);
@@ -275,7 +276,7 @@ it("F5: reconciles a vault write before commit and returns the same committed an
 		fault.mock.restore();
 	}
 	server = await server.restart(context);
-	await onServer(async (ctx) => (await ctx.get(IncomingStore, {})).recover(ctx));
+	await waitForReceiver(server, context);
 	assert.deepEqual(await tokens(), before);
 	const first = await post(caller.message);
 	assert.equal(first.status, 200);
@@ -285,6 +286,7 @@ it("F5: reconciles a vault write before commit and returns the same committed an
 	assert.equal(await second.text(), bytes);
 	// The first answer never reached the caller's pairing code.
 	server = await server.restart(context);
+	await waitForReceiver(server, context);
 	const retried = await post(caller.message);
 	assert.equal(retried.status, 200);
 	assert.equal(await retried.text(), bytes);

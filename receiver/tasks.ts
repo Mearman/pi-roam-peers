@@ -24,6 +24,7 @@ import {
 	type Tx,
 	WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
+import { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { compile } from "@earendil-works/pi-schema";
 import { FIRST_TASK, type ReachedSession, type TaskOrigin } from "../caller/chain.ts";
 import {
@@ -45,6 +46,7 @@ import {
 } from "../core/receiver-task.ts";
 import { type Report, ReportSchema, type TaskRequestSchema, type Terms, TermsSchema, VERSIONS } from "../core/wire.ts";
 import { peersPlugin } from "../plugin.ts";
+import type { MarkTransactions } from "./mark.ts";
 import type { IncomingRow, Links } from "./store.ts";
 import {
 	DeliveryState,
@@ -136,6 +138,7 @@ const Reach = peersPlugin.table("chain-reach", {
 	columns: { session: SessionId, roots: json(arr(SessionId), { version: 1 }), unknown: bool() },
 	key: ["session"],
 });
+const isConversation = compile(ConversationKey).check;
 export const Access = oneOf("allowed", "not_allowed", "unavailable");
 export const DeliveryKey = obj({ ...TaskKeyFields, input: str(), delivery: str() });
 export const ReportCursor = obj({ number: int(), id: str() });
@@ -217,6 +220,7 @@ function shownInput({ id, text, ...input }: Static<typeof HeldInput>): TaskInput
 
 export function taskRecords(
 	self: StoreSelf<PiRoamPrincipal>,
+	mark: MarkTransactions,
 	links: TableOf<typeof Links>,
 	linkTable: typeof Links,
 	linkEnded: (thing: IncomingRow["thing"]) => void,
@@ -400,7 +404,29 @@ export function taskRecords(
 		}
 	}
 
+	async function* restoredSessions(tx: Tx) {
+		for await (const { thing, metadata } of tx.rows(tasks, query(Tasks))) {
+			if (metadata.kind !== "task" || metadata.session.phase !== "made") continue;
+			if ((await tx.get(links, { thing }))?.link?.ended !== "restored") continue;
+			yield { ...metadata, session: metadata.session };
+		}
+	}
+
 	return {
+		async restoreSessions(tx: Tx) {
+			const blocked = new Set<string>();
+			const targets = [];
+			for await (const metadata of restoredSessions(tx)) {
+				const { session } = metadata;
+				blocked.add(session.id);
+				if (nextWork({ ...metadata, inputs: [], refusedInputs: {} }).kind !== "stop-session") continue;
+				if (!isSession(session.id) || !isConversation(session.conversation)) {
+					throw new Error("The restored task has no recorded session and conversation");
+				}
+				targets.push({ session: session.id, conversation: session.conversation });
+			}
+			return { blocked, targets };
+		},
 		stopTasks,
 		restoreTaskTimes: async (tx: Tx, thing: ThingId): Promise<void> => {
 			const legacy = newestIncomingTasks({ thing }).where((row) => eq(row.askedAt, 0));
@@ -419,7 +445,7 @@ export function taskRecords(
 		},
 		facts: { origins: self.cache(origins, {}), history: self.cache(history, {}) },
 		recoverOrigins: (ctx: Ctx) =>
-			self.tx(async (tx) => {
+			mark.write(async (tx) => {
 				const first = (await tx.get(history, FIRST_TASK))?.firstTaskAt;
 				for await (const { thing, task, metadata } of tx.rows(tasks, query(Tasks))) {
 					await saveOrigin(tx, { thing, task }, metadata, first ?? Date.now());
@@ -438,7 +464,7 @@ export function taskRecords(
 				{ at: newestIncomingTasks },
 			),
 			taskDetails: ({ after, ...key }: TaskAddress & TaskDetailsRequest, ctx: Ctx): Promise<TaskDetails | null> =>
-				self.tx(async (tx) => {
+				mark.read(async (tx) => {
 					const row = await tx.get(tasks, key);
 					if (row?.metadata.kind !== "task") return null;
 					const { metadata } = row;
@@ -465,7 +491,7 @@ export function taskRecords(
 					};
 				}, ctx),
 			rememberReaches: (observed: ReachedSession[], ctx: Ctx) =>
-				self.tx(async (tx) => {
+				mark.write(async (tx) => {
 					for (const row of observed) {
 						const known = await tx.get(reached, { session: row.session });
 						const roots = [...new Set([...(known?.roots ?? []), ...row.roots])];
@@ -489,7 +515,7 @@ export function taskRecords(
 				},
 				ctx: Ctx,
 			) =>
-				self.tx(async (tx) => {
+				mark.write(async (tx) => {
 					const row = await tx.get(links, { thing });
 					const link = row?.link;
 					if (row === undefined || link?.id !== id) return null;
@@ -515,7 +541,7 @@ export function taskRecords(
 				{ event, generation, ...key }: TaskAddress & { event: LocalEvent; generation?: number },
 				ctx: Ctx,
 			) =>
-				self.tx(async (tx) => {
+				mark.write(async (tx) => {
 					const row = await tx.get(links, { thing: key.thing });
 					if (row?.link === undefined) return false;
 					const reduced =
@@ -525,9 +551,9 @@ export function taskRecords(
 					return (await apply(tx, key, row, row.link, reduced, Date.now(), "allowed", generation)).changed;
 				}, ctx),
 			receivedTaskOf: ({ session }: { session: SessionId }, ctx: Ctx) =>
-				self.tx(async (tx) => (await receivedTaskOf(tx, session)) ?? null, ctx),
+				mark.read(async (tx) => (await receivedTaskOf(tx, session)) ?? null, ctx),
 			laneRow: (key: TaskAddress, ctx: Ctx) =>
-				self.tx(async (tx): Promise<Static<typeof LaneRow> | null> => {
+				mark.read(async (tx): Promise<Static<typeof LaneRow> | null> => {
 					const row = await tx.get(links, { thing: key.thing });
 					const task = await tx.get(tasks, key);
 					if (row?.link === undefined || task === undefined) return null;
@@ -547,7 +573,7 @@ export function taskRecords(
 					};
 				}, ctx),
 			laneIndex: (ctx: Ctx) =>
-				self.tx(async (tx) => {
+				mark.read(async (tx) => {
 					const places = new Set<IncomingRow["place"]>();
 					const sessions: string[] = [];
 					const work: TaskAddress[] = [];
@@ -565,7 +591,7 @@ export function taskRecords(
 				{ thing, id, after }: { thing: IncomingRow["thing"]; id: string; after?: Static<typeof ReportCursor> },
 				ctx: Ctx,
 			) => {
-				const result = await self.tx(async (tx): Promise<Static<typeof ReportPage> | null> => {
+				const result = await mark.write(async (tx): Promise<Static<typeof ReportPage> | null> => {
 					const row = await tx.get(links, { thing });
 					const link = row?.link;
 					if (row === undefined || link?.id !== id) return null;
@@ -604,7 +630,7 @@ export function taskRecords(
 				return result;
 			},
 			take: ({ input, delivery, ...key }: Static<typeof DeliveryKey>, ctx: Ctx) =>
-				self.tx(async (tx) => {
+				mark.write(async (tx) => {
 					const row = await tx.get(tasks, key);
 					if (row?.metadata.kind !== "task" || row.metadata.ending !== undefined) return false;
 					if (row.delivery.held.some((hold) => hold.delivery === delivery && hold.input === input)) return true;
@@ -622,7 +648,7 @@ export function taskRecords(
 					return false;
 				}, ctx),
 			releaseDelivery: ({ input, delivery, ...key }: Static<typeof DeliveryKey>, ctx: Ctx) =>
-				self.tx(async (tx) => {
+				mark.write(async (tx) => {
 					const row = await tx.get(tasks, key);
 					const matches = (hold: { delivery: string; input: string }) =>
 						hold.delivery === delivery && hold.input === input;
@@ -635,7 +661,7 @@ export function taskRecords(
 					return null;
 				}, ctx),
 			firstTaskAt: (ctx: Ctx) =>
-				self.tx(async (tx) => (await tx.get(history, FIRST_TASK))?.firstTaskAt ?? null, ctx),
+				mark.read(async (tx) => (await tx.get(history, FIRST_TASK))?.firstTaskAt ?? null, ctx),
 		},
 	};
 }

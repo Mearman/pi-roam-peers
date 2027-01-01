@@ -15,6 +15,7 @@ import {
 	opt,
 	PersonId,
 	participant,
+	Server,
 	Session,
 	SessionId,
 	type Static,
@@ -377,6 +378,15 @@ export const OutgoingKind = peersPlugin.thing("outgoing", {
 
 /** An outgoing link's thing id. */
 export type OutgoingId = IdOf<typeof OutgoingKind>;
+
+/** A session worker can check whether its task link survived startup. */
+export const RestoreGate = peersPlugin.remote("restore-gate", {
+	version: 1,
+	params: {},
+	hostAddress: () => Server(),
+	admission: obj({ session: SessionId }),
+	methods: { blocked: method(undefined, bool()) },
+});
 
 /** The agents' tools' switches, in the order Settings shows them. */
 export const TOOL_SWITCHES = ["links", "start", "send", "stop", "tasks"] as const;

@@ -74,7 +74,7 @@ export const messages = peersPlugin.messages({
 		incomingEndRevoked: "Revoked here",
 		incomingEndClosed: "Closed by the other server",
 		incomingEndUnconfirmed: "The other server never confirmed the link",
-		incomingEndRestored: "This server was restored from a backup",
+		incomingEndRestored: "Ended because this server’s records were put back from a copy",
 		incomingEndGoneBack: "One of the two servers went back to older records",
 		incomingEndVersion: "This server no longer supports the link’s protocol version",
 		callerTold: "The other server has been told",
@@ -125,7 +125,7 @@ export const messages = peersPlugin.messages({
 		outgoingClosed: "Closed",
 		outgoingFailed: "The link could not be formed",
 		outgoingEndAdministrator: "Closed here",
-		outgoingEndRestored: "This server was restored from a backup",
+		outgoingEndRestored: "Ended because this server’s records were put back from a copy",
 		outgoingEndGoneBack: "One of the two servers went back to older records",
 		outgoingEndVersion:
 			"This server no longer supports the link’s protocol version: tasks may still run on the other server",

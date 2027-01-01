@@ -38,7 +38,7 @@ import {
 	WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import { FileVaultKind } from "@earendil-works/pi-roam/v1/secrets";
-import { OneThing, Things } from "@earendil-works/pi-roam/v1/server";
+import { OneThing, ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
 import { Sealed as SealedKey, Secrets, withSecret } from "@earendil-works/pi-roam/v1/server/secrets";
 import { FirstTask, OnwardLink, ReachedSession, TaskOrigin } from "../caller/chain.ts";
 import {
@@ -55,8 +55,11 @@ import { fromBase64url, randomBytes, toBase64url } from "../core/bytes.ts";
 import { CoreError } from "../core/error.ts";
 import { answerRedemption, readRedemption, sameRedemption } from "../core/pairing.ts";
 import { TaskRequestSchema, VERSION, VERSIONS } from "../core/wire.ts";
+import { askAboutOlderRecords, OlderRecordsNotice } from "../notices.ts";
 import { peersPlugin } from "../plugin.ts";
+import { markTransactions, restoreMembers } from "./mark.ts";
 import { CONFIRM_LIFETIME_MS, makeOffer, redemptionOffer } from "./offer.ts";
+import { taskSessions } from "./session.ts";
 import { LaneEvent, LaneRow, TaskKey, TaskKeyFields } from "./task-records.ts";
 import { Access, DeliveryKey, LaneIndex, ReportCursor, ReportPage, taskRecords } from "./tasks.ts";
 
@@ -136,6 +139,10 @@ export const IncomingStore = peersPlugin.local("incoming-store", {
 	version: 1,
 	params: {},
 	members: {
+		...restoreMembers,
+		stopRestored: method(),
+		noticeLinks: method(undefined, arr(ThingId)),
+		restoredSession: method(obj({ session: str() }), bool()),
 		links: queries(IncomingLink, { ofThing: Thing }),
 		inventory: queries(IncomingInventoryEntry, { all: obj({}) }),
 		taskViews: queries(IncomingTask, { at: Thing }),
@@ -221,11 +228,21 @@ function supported(link: Link): boolean {
 
 export function serveIncomingStore(
 	host: FacetHost<PiRoamPrincipal>,
-	linkEnded: (thing: Row["thing"]) => void = () => {},
+	linkEnded: (thing: Row["thing"]) => void,
+	ready: Promise<void>,
 ): void {
 	host.serve(IncomingStore, (_params, self) => {
 		const links = self.table(Links);
-		const tasks = taskRecords(self, links, Links, linkEnded, endLink);
+		const runtime = self.registry(ServerRuntime);
+		const mark = markTransactions(self, "incoming", ready);
+		const notice = self.job(OlderRecordsNotice, {
+			run: async (args, ctx) => {
+				await mark.read((tx) => tx.get(links, { thing: args.thing }), ctx);
+				await askAboutOlderRecords(args, ctx);
+				return {};
+			},
+		});
+		const tasks = taskRecords(self, mark, links, Links, linkEnded, endLink);
 		const chainLinks = self.cache(links, {
 			columns: ["thing", "limits", "link"],
 			schema: OnwardLink,
@@ -236,6 +253,7 @@ export function serveIncomingStore(
 			}),
 		});
 		let recovered: Promise<void> | undefined;
+		let blockedSessions = new Set<string>();
 
 		async function endLink(
 			tx: Tx,
@@ -249,11 +267,12 @@ export function serveIncomingStore(
 			await tasks.stopTasks(tx, thing);
 			const next = { ...withoutOffer(row), link: { ...link, pending: undefined, ended: why, closedByCaller } };
 			tx.put(links, next);
+			if (why === "gone-back") tx.start(notice, { thing, place: row.place }, { key: thing });
 			return next;
 		}
 
 		async function changeTerms(thing: Row["thing"], change: (row: Row) => Row, ctx: Ctx): Promise<null> {
-			return self.tx(async (tx) => {
+			return mark.write(async (tx) => {
 				const row = await tx.get(links, { thing });
 				if (row === undefined || row.link?.ended !== undefined) throw invalid("args", "This link has ended");
 				const next = change(row);
@@ -271,14 +290,14 @@ export function serveIncomingStore(
 					const cursor = after;
 					const all = query(Links).orderBy((row) => row.thing, "asc");
 					const remaining = cursor === undefined ? all : all.where((row) => gt(row.thing, cursor));
-					const page = await self.tx((tx) => tx.page(links, remaining, BATCH_SIZE), ctx);
+					const page = await mark.read((tx) => tx.page(links, remaining, BATCH_SIZE), ctx);
 					for (const row of page.items) {
 						after = row.thing;
-						await self.tx((tx) => tasks.restoreTaskTimes(tx, row.thing), ctx);
+						await mark.write((tx) => tasks.restoreTaskTimes(tx, row.thing), ctx);
 						if (row.link?.sealedKey !== undefined) continue;
 						const current =
 							row.link !== undefined && row.link.ended === undefined && !supported(row.link)
-								? await self.tx((tx) => endLink(tx, row.thing, "version"), ctx)
+								? await mark.write((tx) => endLink(tx, row.thing, "version"), ctx)
 								: row;
 						if (current === undefined) continue;
 						if (current !== row && current.link?.ended !== undefined) linkEnded(row.thing);
@@ -309,6 +328,46 @@ export function serveIncomingStore(
 				return tasks.methods.receivedTaskOf(key, ctx);
 			},
 			chainFacts: { ...tasks.facts, links: chainLinks },
+			checkRestore: ({ dataDir }, ctx) => mark.check(dataDir, ctx),
+			recordRestore: ({ id }, ctx) =>
+				mark.record(
+					id,
+					async (tx) => {
+						const ended: ThingId[] = [];
+						for await (const row of tx.rows(links, query(Links))) {
+							if (row.link === undefined) {
+								if (row.offer !== undefined) tx.put(links, withoutOffer(row));
+							} else if (row.link.ended === undefined) {
+								await endLink(tx, row.thing, "restored");
+								ended.push(row.thing);
+							}
+						}
+						return ended;
+					},
+					ctx,
+				),
+			flushRestore: (ctx) => mark.flush(ctx),
+			noticeLinks: (ctx) =>
+				mark.read(async (tx) => {
+					const active: ThingId[] = [];
+					for await (const row of tx.rows(links, query(Links))) {
+						if (row.link !== undefined && row.link.ended === undefined) active.push(row.thing);
+					}
+					return active;
+				}, ctx),
+			stopRestored: async (ctx) => {
+				const { blocked, targets } = await self.tx(tasks.restoreSessions, ctx);
+				if (targets.length > 0) {
+					const sessions = taskSessions(runtime.value.host, () => 0, ctx);
+					for (const target of targets) await sessions.stop(target);
+				}
+				blockedSessions = blocked;
+				return null;
+			},
+			restoredSession: async ({ session }, ctx) => {
+				await mark.checked(ctx);
+				return blockedSessions.has(session);
+			},
 			links: self.queries(
 				links,
 				{ map: shown, reads: ["offer", "link", "limits", "lifeDays"] },
@@ -328,7 +387,7 @@ export function serveIncomingStore(
 				{ all: (_args: Record<never, never>) => query(Links) },
 			),
 			create: (row, ctx) =>
-				self.tx(async (tx) => {
+				mark.write(async (tx) => {
 					if ((await tx.get(links, { thing: row.thing })) === undefined) {
 						tx.put(links, { ...row, offerId: NO_ID, linkId: NO_ID, deadline: NO_DEADLINE });
 					}
@@ -336,7 +395,7 @@ export function serveIncomingStore(
 				}, ctx),
 			remove: async ({ thing }, ctx) => {
 				const removedAt = Date.now();
-				const row = await self.tx(async (tx) => {
+				const row = await mark.write(async (tx) => {
 					const row = await tx.get(links, { thing });
 					if (row?.link === undefined) {
 						tx.delete(links, { thing });
@@ -355,7 +414,7 @@ export function serveIncomingStore(
 					(value) => secrets.seal({ value }, ctx),
 					ctx,
 				);
-				return self.tx(async (tx) => {
+				return mark.write(async (tx) => {
 					const current = await tx.get(links, { thing });
 					if (current?.link !== undefined && current.link.sealedKey === undefined) {
 						tx.put(links, {
@@ -368,7 +427,7 @@ export function serveIncomingStore(
 				}, ctx);
 			},
 			endLink: async ({ thing, why }, ctx) => {
-				const previous = await self.tx(async (tx) => {
+				const previous = await mark.write(async (tx) => {
 					const row = await tx.get(links, { thing });
 					if (row === undefined) return undefined;
 					if (row.link === undefined) tx.put(links, withoutOffer(row));
@@ -391,7 +450,7 @@ export function serveIncomingStore(
 				),
 			recover,
 			publish: async ({ thing, person, receiver, origins }, ctx) => {
-				const current = await self.tx((tx) => tx.get(links, { thing }), ctx);
+				const current = await mark.read((tx) => tx.get(links, { thing }), ctx);
 				if (current === undefined || current.link !== undefined)
 					throw invalid("args", "This link cannot be offered");
 				await recover(ctx);
@@ -413,7 +472,7 @@ export function serveIncomingStore(
 					const token = await secrets.put({ thing, value: privateKey }, ctx);
 					fresh.push(token);
 					deciding = true;
-					const previous = await self.tx(async (tx) => {
+					const previous = await mark.write(async (tx) => {
 						const row = await tx.get(links, { thing });
 						if (row === undefined || row.link !== undefined) return undefined;
 						const id = toBase64url(offer.id);
@@ -447,7 +506,7 @@ export function serveIncomingStore(
 				}
 			},
 			withdraw: async ({ thing }, ctx) => {
-				const removed = await self.tx(async (tx) => {
+				const removed = await mark.write(async (tx) => {
 					const row = await tx.get(links, { thing });
 					if (row?.offer === undefined || row.link !== undefined) return undefined;
 					tx.put(links, withoutOffer(row));
@@ -457,7 +516,7 @@ export function serveIncomingStore(
 				return null;
 			},
 			redeem: async (message, ctx) => {
-				const found = await self.tx(
+				const found = await mark.read(
 					async (tx) =>
 						(
 							await tx.page(
@@ -483,7 +542,7 @@ export function serveIncomingStore(
 						const redemption = readRedemption({ id, secret }, message);
 						if ((await (await ctx.get(Things, {})).kindOf({ thing }, ctx)) === null) return null;
 						if (pending !== undefined) {
-							return self.tx(async (tx) => {
+							return mark.read(async (tx) => {
 								const row = await tx.get(links, { thing });
 								const retry = row?.link?.pending;
 								return retry !== undefined &&
@@ -522,7 +581,7 @@ export function serveIncomingStore(
 						} finally {
 							formed.linkKey.fill(0);
 						}
-						const result = await self.tx(async (tx) => {
+						const result = await mark.write(async (tx) => {
 							const row = await tx.get(links, { thing });
 							if (row?.offerId !== message.offer) return { answer: null, kept: false };
 							const prior = row.link?.pending;
@@ -577,7 +636,7 @@ export function serveIncomingStore(
 				}
 			},
 			byLink: ({ id }, ctx) =>
-				self.tx(
+				mark.read(
 					async (tx) =>
 						(
 							await tx.page(
@@ -589,7 +648,7 @@ export function serveIncomingStore(
 					ctx,
 				),
 			check: async ({ thing, id, op, goneBack, taskHandler }, ctx) => {
-				const result = await self.tx(async (tx) => {
+				const result = await mark.write(async (tx) => {
 					const row = await tx.get(links, { thing });
 					const link = row?.link;
 					if (row === undefined || link?.id !== id) return null;
@@ -647,25 +706,29 @@ export function serveIncomingStore(
 			sweep: async (ctx) => {
 				for (;;) {
 					const now = Date.now();
-					const expired = await self.tx(async (tx) => {
-						const row = (
-							await tx.page(
-								links,
-								query(Links)
-									.where((each) => lte(each.deadline, now))
-									.orderBy((each) => each.deadline, "asc"),
-								1,
-							)
-						).items[0];
-						if (row !== undefined) {
-							if (row.link?.sealedKey !== undefined) {
-								tx.delete(links, { thing: row.thing });
-								tasks.remove(tx, row.thing);
-							} else if (row.link === undefined) tx.put(links, withoutOffer(row));
-							else await endLink(tx, row.thing, "unconfirmed");
-						}
-						return row;
-					}, ctx);
+					const expired = await mark.write(
+						async (tx) => {
+							const row = (
+								await tx.page(
+									links,
+									query(Links)
+										.where((each) => lte(each.deadline, now))
+										.orderBy((each) => each.deadline, "asc"),
+									1,
+								)
+							).items[0];
+							if (row !== undefined) {
+								if (row.link?.sealedKey !== undefined) {
+									tx.delete(links, { thing: row.thing });
+									tasks.remove(tx, row.thing);
+								} else if (row.link === undefined) tx.put(links, withoutOffer(row));
+								else await endLink(tx, row.thing, "unconfirmed");
+							}
+							return row;
+						},
+						ctx,
+						(row) => row !== undefined,
+					);
 					if (expired === undefined) return null;
 					if (expired.link !== undefined) linkEnded(expired.thing);
 					await retire(await ctx.get(Secrets, {}), expired, ctx);

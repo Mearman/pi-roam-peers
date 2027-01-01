@@ -80,6 +80,10 @@ Pi 1.12 offers no way to make a workspace under a chosen id, so a crash between 
 
 After a hard crash Pi resumes a session from its store and asks the model again for the step it was in. That was seen in a trial with a killed server: one input, one answer, two model requests. It is Pi's recovery of its own sessions, not a second delivery.
 
+### Durable may replay a tool after its execution intent
+
+The worker checks the restore state before a tool records its execution intent. On restart Pi’s Durable harness can replay a tool that already recorded its intent when both the intent and its current implementation declare `replay: "safe"`. Pi recommends this policy for reads and permits it for writes with their own idempotency key. A replayed read may run before the check and makes no change. A replayed Linked Pis start, follow-up or stop still reaches the outgoing store, which waits for the restore check before recording anything. After a restore, the ask is refused because the link has ended and no task request is sent.
+
 ## Delivery
 
 ### Escaping less-than signs in marked blocks

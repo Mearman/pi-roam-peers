@@ -303,25 +303,22 @@ it("each switch removes its tool from the main conversation", async (t) => {
 async function parkAfterTool(path: string): Promise<void> {
 	const worker = join(path, "worker.ts");
 	const source = await readFile(worker, "utf8");
+	const hooks = "hooks: [";
+	assert.ok(source.includes(hooks));
 	const injection = `
-		part.contribute(HarnessPlugins, [defineExtension({
-			name: peersPlugin.id("park-test"),
-			hooks: [hook(ToolTask, { afterTool: async (call, _result, _api, context) => {
-				if (!${JSON.stringify((["start", "send", "stop"] as const).map(verb))}.includes(call.name)) return;
-				const marker = ${JSON.stringify(path)} + "/parked-" + call.name;
-				if (existsSync(marker)) return;
-				writeFileSync(marker, "");
-				await untilAborted(context);
-			}})],
-		})]);
+		hook(ToolTask, { afterTool: async (call, _result, _api, context) => {
+			if (!${JSON.stringify((["start", "send", "stop"] as const).map(verb))}.includes(call.name)) return;
+			const marker = ${JSON.stringify(path)} + "/parked-" + call.name;
+			if (existsSync(marker)) return;
+			writeFileSync(marker, "");
+			await untilAborted(context);
+		}}),
 	`;
 	await writeFile(
 		worker,
 		'import { existsSync, writeFileSync } from "node:fs";\n' +
 			'import { untilAborted } from "@earendil-works/pi-roam/v1";\n' +
-			'import { defineExtension, hook, ToolTask } from "@earendil-works/pi-roam/v1/worker";\n' +
-			'import { HarnessPlugins } from "@earendil-works/pi-roam/v1/worker/harness";\n' +
-			source.replace("\t\tswitchedTools", injection + "\t\tswitchedTools"),
+			source.replace(hooks, hooks + injection),
 	);
 }
 

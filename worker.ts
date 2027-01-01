@@ -1,11 +1,22 @@
-// The plugin on a session's worker.
+// The worker must hold every tool until the server has checked the store, even past Pi's ready timeout.
 
-import { allow, constant, contribute, defineFacet, deny, until } from "@earendil-works/pi-roam/v1";
-import { conversationId } from "@earendil-works/pi-roam/v1/harness";
-import { SessionHarness, switchedTools, switchesTools } from "@earendil-works/pi-roam/v1/worker/harness";
-import { PeerReportReceipt, peerReportSubmissionKey, TOOL_SWITCHES, ToolsKind } from "./contract.ts";
+import { allow, type Context, constant, contribute, defineFacet, deny, until } from "@earendil-works/pi-roam/v1";
+import { AgentTools, conversationId } from "@earendil-works/pi-roam/v1/harness";
+import { chord, defineExtension, hook, ToolTask } from "@earendil-works/pi-roam/v1/worker";
+import {
+	HarnessPlugins,
+	SessionHarness,
+	switchedTools,
+	switchesTools,
+	thingHarness,
+} from "@earendil-works/pi-roam/v1/worker/harness";
+import { PeerReportReceipt, peerReportSubmissionKey, RestoreGate, TOOL_SWITCHES, ToolsKind } from "./contract.ts";
 import { peersPlugin } from "./plugin.ts";
 import { PEERS_DESCRIPTION, PEERS_INSTRUCTIONS, peerTools } from "./tools/tools.ts";
+
+function blocked(context: Context): Promise<boolean> {
+	return chord(async (ctx) => (await ctx.get(RestoreGate, {})).blocked(ctx), context);
+}
 
 export default defineFacet((host) => {
 	host.serve(
@@ -34,14 +45,35 @@ export default defineFacet((host) => {
 				constant(principal.kind === "server" ? allow({}) : deny("Only the server can read delivery receipts")),
 		},
 	);
-	contribute(host, peersPlugin.id("agent"), (part) => {
-		switchedTools(part, ToolsKind, peerTools());
-		switchesTools(part, ToolsKind, {
+	contribute(host, peersPlugin.id("restore-tools"), (self) => {
+		switchedTools(self, ToolsKind, peerTools());
+		switchesTools(self, ToolsKind, {
 			description: PEERS_DESCRIPTION,
 			instructions: PEERS_INSTRUCTIONS,
 			names: TOOL_SWITCHES,
 			seed: "Linked Pis",
 			scope: "main",
 		});
+		thingHarness(self, AgentTools, (tools) =>
+			tools.some(({ kind }) => kind === ToolsKind.name)
+				? {
+						ready: async (ctx) => {
+							await blocked(ctx);
+						},
+					}
+				: {},
+		);
+		self.contribute(HarnessPlugins, [
+			defineExtension({
+				name: peersPlugin.id("restore-gate"),
+				hooks: [
+					hook(ToolTask, {
+						beforeTool: async (_call, _api, ctx) => {
+							if (await blocked(ctx)) return { block: "This task's link ended when the server was restored." };
+						},
+					}),
+				],
+			}),
+		]);
 	});
 });

@@ -5,6 +5,10 @@ import { cp, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { type Context, until } from "@earendil-works/pi-roam/v1";
+import { Http } from "@earendil-works/pi-roam/v1/server";
+import { type TestServer, within } from "@earendil-works/pi-roam/v1/testing";
+import { RECEIVER_PATH } from "../receiver/route.ts";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 
@@ -29,4 +33,10 @@ export async function pluginCopy(): Promise<{ readonly path: string; remove(): P
 		await cp(join(ROOT, "node_modules", name), join(path, "node_modules", name), { recursive: true });
 	}
 	return { path, remove: () => rm(own, { recursive: true, force: true }) };
+}
+
+/** Waits until startup recovery has published the receiver's HTTP route. */
+export async function waitForReceiver(server: TestServer, context: Context): Promise<void> {
+	const router = await server.host.registry(Http, context);
+	await until(router, (value) => value.route("POST", RECEIVER_PATH) !== undefined, within("the peer route", context));
 }

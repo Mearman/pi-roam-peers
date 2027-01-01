@@ -1,7 +1,9 @@
 // The receiver crash tests run Pi in this process and keep its folder across SIGKILL.
 
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import {
+	agentTool,
 	type Context,
 	BACKGROUND_CONTEXT as context,
 	type SessionId,
@@ -18,6 +20,7 @@ import {
 	AgentConversation,
 	SessionControl,
 	SessionDefaultsKind,
+	SessionStart,
 	SessionWorkspace,
 } from "@earendil-works/pi-roam/v1/sessions";
 import {
@@ -31,9 +34,10 @@ import {
 	within,
 } from "@earendil-works/pi-roam/v1/testing";
 import { compile } from "@earendil-works/pi-schema";
-import { IncomingKind } from "../contract.ts";
+import { IncomingKind, OutgoingKind, ToolsKind } from "../contract.ts";
 import { taskSessions } from "../receiver/session.ts";
 import { IncomingStore } from "../receiver/store.ts";
+import { waitForReceiver } from "./plugin-copy.ts";
 
 const plugins = process.argv[2];
 const dataDir = process.argv[3];
@@ -55,21 +59,9 @@ const isConversation = compile(ConversationKey).check;
 const sessions = taskSessions(server.host, () => 0, context);
 const realTime = Date.now;
 
-async function setup(useOtherPerson: boolean, followUps: boolean, holdFirst: boolean) {
-	const firstAnswer = holdFirst
-		? callAnswer("codemode", { code: 'return await tools.bash({ command: "sleep 30" });' })
-		: "First answer";
-	const provider = await testModelProvider(
-		server,
-		{
-			workspace: place,
-			by: principal,
-			script: [firstAnswer, "Follow-up answer", "Another answer", "A fourth answer"],
-		},
-		context,
-	);
-	const maker = useOtherPerson ? await person(server, { name: "Offer maker", in: [place] }, context) : principal;
-	return server.host.root(async (ctx) => {
+async function model(script: string[]): Promise<void> {
+	const provider = await testModelProvider(server, { workspace: place, by: principal, script }, context);
+	await server.host.root(async (ctx) => {
 		const defaults = await ctx.get(OneThing, { kind: SessionDefaultsKind.name });
 		const setting = await until(defaults.thing, (value) => value !== "", within("session defaults", ctx));
 		const editor = withTicks(
@@ -78,6 +70,20 @@ async function setup(useOtherPerson: boolean, followUps: boolean, holdFirst: boo
 		);
 		assert.ok(editor);
 		await editor.setFields({ model: { provider, model: ids.model("faux-1"), thinking: "off" } }, ctx);
+	}, context);
+}
+
+async function setup(useOtherPerson: boolean, followUps: boolean, holdFirst: boolean, restoreProbe: boolean) {
+	const firstAnswer = holdFirst
+		? callAnswer("codemode", { code: 'return await tools.bash({ command: "sleep 30" });' })
+		: "First answer";
+	await model(
+		restoreProbe
+			? [callAnswer("peers_restore_probe", {}), "No side effect"]
+			: [firstAnswer, "Follow-up answer", "Another answer", "A fourth answer"],
+	);
+	const maker = useOtherPerson ? await person(server, { name: "Offer maker", in: [place] }, context) : principal;
+	return server.host.root(async (ctx) => {
 		const vault = await ctx.get(OneThing, { kind: FileVaultKind.name });
 		await until(vault.thing, (value) => value !== "", within("the file vault", ctx));
 
@@ -124,6 +130,58 @@ async function transcript(session: SessionId, conversation: ConversationKey, ctx
 	}, ctx);
 }
 
+async function formOutgoing(code: string) {
+	const { thing } = await server.host.root(async (ctx) => {
+		const things = await ctx.get(Things, {});
+		return makeThing(
+			things,
+			OutgoingKind,
+			{
+				workspace: place,
+				name: "Restore test receiver",
+				input: {},
+				by: { kind: "person", person: principal.person },
+			},
+			ctx,
+		);
+	}, context);
+	return server.host.root(
+		async (ctx) => {
+			const outgoing = withTicks(await ctx.get(OutgoingKind.contract, { thing, workspace: place }), "manage");
+			assert.ok(outgoing);
+			await outgoing.redeem({ code }, ctx);
+			await until(outgoing.link, (link) => link.state === "in-use", within("the outgoing link", ctx));
+			return thing;
+		},
+		context,
+		{ principal },
+	);
+}
+
+async function beginReplay(thing: ThingId): Promise<SessionId> {
+	const args = JSON.stringify({ link: thing, text: "Work from the restored caller" });
+	const code = `return await tools.${agentTool(ToolsKind.name, "start")}(${args});`;
+	await model([callAnswer("codemode", { code }), "Done"]);
+	const session = await sessions.make({
+		place,
+		person: principal.person,
+		name: "Local session",
+		task: randomUUID(),
+	});
+	await sessions.named(session);
+	const conversation = await sessions.conversation(session);
+	await server.host.root(
+		async (ctx) => {
+			const writer = withTicks(await ctx.get(AgentConversation, { session, conversation }), "send");
+			assert.ok(writer);
+			await writer.submit({ parts: ["Hand the work over"], whenBusy: "followUp", requestId: "restore-replay" }, ctx);
+		},
+		context,
+		{ principal },
+	);
+	return session;
+}
+
 async function command(value: unknown): Promise<unknown> {
 	assert.ok(value !== null && typeof value === "object" && "op" in value);
 	if (value.op === "setup")
@@ -131,6 +189,7 @@ async function command(value: unknown): Promise<unknown> {
 			"other" in value && value.other === true,
 			!("followUps" in value) || value.followUps === true,
 			"holdFirst" in value && value.holdFirst === true,
+			"restoreProbe" in value && value.restoreProbe === true,
 		);
 	if (value.op === "clock") {
 		assert.ok("advance" in value && typeof value.advance === "number");
@@ -139,6 +198,14 @@ async function command(value: unknown): Promise<unknown> {
 		return null;
 	}
 	if (value.op === "strays") return sessions.strays(place);
+	if (value.op === "resume-session") {
+		assert.ok("session" in value && typeof value.session === "string");
+		const session = ids.session(value.session);
+		return server.host.root(async (ctx) => {
+			await ctx.get(SessionStart, { session });
+			return null;
+		}, context);
+	}
 	if (value.op === "sessions") {
 		return server.host.root(async (ctx) => {
 			const parent = await ctx.get(Workspace, { workspace: place });
@@ -146,6 +213,40 @@ async function command(value: unknown): Promise<unknown> {
 			return rows.filter(({ kind }) => kind === SessionWorkspace.name).map(({ workspace }) => workspace);
 		}, context);
 	}
+	if (value.op === "form-outgoing") {
+		assert.ok("code" in value && typeof value.code === "string");
+		return formOutgoing(value.code);
+	}
+	if (value.op === "replay-answer") {
+		assert.ok("session" in value && typeof value.session === "string");
+		const session = ids.session(value.session);
+		const conversation = await sessions.conversation(session);
+		return server.host.root(async (ctx) => {
+			const reader = withTicks(await ctx.get(AgentConversation, { session, conversation }), "read");
+			assert.ok(reader);
+			return (await reader.entries({ limit: 100 }, ctx)).items;
+		}, context);
+	}
+	if (value.op === "begin-replay" || value.op === "closed-tasks") {
+		assert.ok("thing" in value && isThing(value.thing));
+		const { thing } = value;
+		if (value.op === "begin-replay") return beginReplay(thing);
+		return server.host.root(
+			async (ctx) => {
+				const incoming = withTicks(await ctx.get(IncomingKind.contract, { thing, workspace: place }), "read");
+				assert.ok(incoming);
+				await until(
+					incoming.link,
+					(link) => link.state === "ended",
+					within("the closing reached the receiver", ctx),
+				);
+				return (await until(incoming.tasks, () => true, ctx)).rows;
+			},
+			context,
+			{ principal },
+		);
+	}
+
 	assert.ok("thing" in value && isThing(value.thing) && "task" in value && typeof value.task === "string");
 	const key = { thing: value.thing, task: value.task };
 	if (value.op === "revoke-person") {
@@ -220,8 +321,8 @@ async function command(value: unknown): Promise<unknown> {
 
 const runtime = (await server.host.registry(ServerRuntime, context)).value;
 const runner = await runtime.runner(context);
-assert.ok(runner);
-process.on("peers-test-crash", () => {
+function crash(): void {
+	assert.ok(runner);
 	// Pi forks each worker in its own process group. Only terminate the children of this fixture's runner.
 	for (const pid of runner.pids()) {
 		try {
@@ -231,10 +332,13 @@ process.on("peers-test-crash", () => {
 		}
 	}
 	process.kill(process.pid, "SIGKILL");
-});
+}
+process.on("peers-test-crash", crash);
 
 process.on("message", (value: unknown) => {
-	if (value === "close") {
+	if (value === "crash") {
+		crash();
+	} else if (value === "close") {
 		void server.close(context).then(() => process.disconnect());
 	} else if (value !== null && typeof value === "object" && "id" in value) {
 		void command(value).then(
@@ -243,4 +347,7 @@ process.on("message", (value: unknown) => {
 		);
 	}
 });
+if (process.env.PEERS_TEST_RESTORE_PAUSE !== "true") {
+	await waitForReceiver(server, context);
+}
 send({ port: server.port, dataDir: server.dataDir });

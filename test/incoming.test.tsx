@@ -117,7 +117,10 @@ it("L6 L7 R2 V2: incoming waiting, expired, and all end reasons read in words", 
 			{ ...facts, state: "ended", why: "unconfirmed", callerTold: false },
 			"The other server never confirmed the link",
 		],
-		[{ ...facts, state: "ended", why: "restored", callerTold: false }, "This server was restored from a backup"],
+		[
+			{ ...facts, state: "ended", why: "restored", callerTold: false },
+			"Ended because this server’s records were put back from a copy",
+		],
 		[
 			{ ...facts, state: "ended", why: "version", callerTold: false },
 			"This server no longer supports the link’s protocol version",

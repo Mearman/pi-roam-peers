@@ -1,8 +1,12 @@
 // A kind's server on a test host, with one place for a link and one party of each rank there.
 
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
 	BACKGROUND_CONTEXT as context,
+	defineFacet,
 	isChordError,
 	type JsonValue,
 	type PiRoamPrincipal,
@@ -14,13 +18,30 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { ids, type KindServer, kindServer, within } from "@earendil-works/pi-roam/v1/testing";
 import { peersPlugin } from "../plugin.ts";
-import server from "../server.ts";
+import { servePeers } from "../server.ts";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 
-/** The kind's server with the whole plugin's server facet. */
-export function peersServer<K extends ThingKind>(Kind: K): Promise<KindServer<K>> {
-	return kindServer({ name: peersPlugin.name, root: ROOT, server }, Kind, context);
+/** The plugin's server facet on a test host with a private directory for the restore marks. */
+export async function peersServer<K extends ThingKind>(Kind: K): Promise<KindServer<K>> {
+	const directory = await mkdtemp(join(tmpdir(), "peers-kind-marks-"));
+	const server = defineFacet((host, self) => servePeers(host, self, () => () => directory));
+	const kind = await kindServer({ name: peersPlugin.name, root: ROOT, server }, Kind, context).catch(
+		async (error: unknown) => {
+			await rm(directory, { recursive: true, force: true });
+			throw error;
+		},
+	);
+	return {
+		...kind,
+		async close() {
+			try {
+				await kind.close();
+			} finally {
+				await rm(directory, { recursive: true, force: true });
+			}
+		},
+	};
 }
 
 /** A person holding `role` at `place` and no other role. */

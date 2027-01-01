@@ -2,10 +2,12 @@ import assert from "node:assert/strict";
 import { fork } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, glob, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { backup, DatabaseSync } from "node:sqlite";
 import { after, before, it, type TestContext } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { markedBlock } from "../blocks.ts";
 import { randomBytes } from "../core/bytes.ts";
@@ -14,6 +16,7 @@ import { beginRedemption, finishRedemption } from "../core/pairing.ts";
 import { openAnswer, sealRequest } from "../core/seal.ts";
 import { type Answer, type Report, type Request, readAnswer } from "../core/wire.ts";
 import type { LaneBoundary } from "../receiver/lane.ts";
+import { MARK_FILES, readMark } from "../receiver/mark.ts";
 import { pluginCopy } from "./plugin-copy.ts";
 
 type Peer = ReturnType<typeof finishRedemption> & { thing: string };
@@ -27,6 +30,9 @@ type Command = {
 	followUps?: boolean;
 	holdFirst?: boolean;
 	advance?: number;
+	restoreProbe?: boolean;
+	session?: string;
+	code?: string;
 };
 type Cut = { at: LaneBoundary; occurrence?: number; pause?: boolean; serverOnly?: boolean };
 let plugin: Awaited<ReturnType<typeof pluginCopy>>;
@@ -40,7 +46,7 @@ before(async () => {
 	assert.ok(source.includes(call));
 	await writeFile(
 		entry,
-		`import { testBoundary } from "./test-boundary.ts";\n${source.replace(call, call.replace("undefined", "testBoundary"))}`,
+		`import { pauseRestore, testBoundary } from "./test-boundary.ts";\n${source.replace(call, call.replace("undefined", "testBoundary")).replace("const previous = await Promise.all", "await pauseRestore();\n\t\t\tconst previous = await Promise.all")}`,
 	);
 	await writeFile(
 		join(plugin.path, "test-boundary.ts"),
@@ -48,6 +54,14 @@ before(async () => {
 import { once } from "node:events";
 import type { LaneHook } from "./receiver/lane.ts";
 let hits = 0;
+export async function pauseRestore(): Promise<void> {
+	if (process.env.PEERS_TEST_RESTORE_PAUSE !== "true") return;
+	process.send?.({ hits: 1 });
+	for (;;) {
+		const [message] = await once(process, "message");
+		if (message === "continue") return;
+	}
+}
 export const testBoundary: LaneHook = async (boundary) => {
 	if (boundary !== process.env.PEERS_TEST_CUT) return;
 	hits++;
@@ -65,10 +79,73 @@ export const testBoundary: LaneHook = async (boundary) => {
 };
 `,
 	);
+	const peerTools = join(plugin.path, "tools", "tools.ts");
+	const toolSource = await readFile(peerTools, "utf8");
+	const startTool = "execute: async ({ link, text, name }, api, context) => {";
+	assert.ok(toolSource.includes(startTool));
+	await writeFile(
+		peerTools,
+		toolSource
+			.replace(
+				"export function peerTools() {",
+				'export function peerTools(pauseStart: (context: import("@earendil-works/pi-roam/v1").Context) => Promise<void>) {',
+			)
+			.replace(startTool, startTool + "\n\t\t\t\tawait pauseStart(context);"),
+	);
+
+	const worker = join(plugin.path, "worker.ts");
+	const workerSource = await readFile(worker, "utf8");
+	const hooks = workerSource.replace(
+		"beforeTool: async (_call, _api, ctx) => {",
+		`beforeTool: async (call, _api, ctx) => {
+						if (call.name === "peers_restore_probe") {
+							const directory = runtime.value.dir;
+							await appendFile(join(directory, "restore-attempt"), "attempt\\n");
+							if (!existsSync(join(directory, "restore-reopen"))) await untilAborted(ctx);
+						}`,
+	);
+	assert.notEqual(hooks, workerSource);
+	await writeFile(
+		worker,
+		`
+import { existsSync } from "node:fs";
+import { appendFile } from "node:fs/promises";
+import { join } from "node:path";
+import { obj, untilAborted } from "@earendil-works/pi-roam/v1";
+import { WorkerRuntime } from "@earendil-works/pi-roam/v1/worker";
+import { defineTool } from "@earendil-works/pi-roam/v1/worker/harness";
+${hooks
+	.replace(
+		"switchedTools(self, ToolsKind, peerTools());",
+		`const runtime = self.registry(WorkerRuntime);
+		switchedTools(self, ToolsKind, peerTools(async (context) => {
+			const directory = runtime.value.dir;
+			if (!existsSync(join(directory, "..", "..", "restore-replay"))) return;
+			await appendFile(join(directory, "start-intent"), "attempt\\n");
+			if (!existsSync(join(directory, "restore-reopen"))) await untilAborted(context);
+		}));`,
+	)
+	.replace(
+		"hooks: [",
+		`tools: [defineTool({
+		name: "peers_restore_probe",
+		description: "Record that the test tool ran",
+		parameters: obj({}),
+		direct: true,
+		replay: "unsafe",
+		execute: async () => {
+			await appendFile(join(runtime.value.dir, "restore-tool-ran"), "executed");
+			return { content: [{ type: "text", text: "Executed" }] };
+		},
+	})],
+	hooks: [`,
+	)}
+`,
+	);
 });
 after(async () => plugin?.remove());
 
-async function fixture(t: TestContext, cut?: Cut, same?: { dataDir: string; root: string }) {
+async function fixture(t: TestContext, cut?: Cut, same?: { dataDir: string; root: string }, pauseRestore = false) {
 	const root = same?.root ?? (await mkdtemp(join(tmpdir(), "w16-")));
 	if (same === undefined) {
 		cleanup.set(root, new Set());
@@ -85,6 +162,7 @@ async function fixture(t: TestContext, cut?: Cut, same?: { dataDir: string; root
 		env: {
 			...process.env,
 			TMPDIR: root,
+			PEERS_TEST_RESTORE_PAUSE: String(pauseRestore),
 			PEERS_TEST_CUT: cut?.at ?? "",
 			PEERS_TEST_OCCURRENCE: String(cut?.occurrence ?? 1),
 			PEERS_TEST_PAUSE: String(cut?.pause ?? false),
@@ -99,7 +177,10 @@ async function fixture(t: TestContext, cut?: Cut, same?: { dataDir: string; root
 	const exiting = once(child, "exit");
 	void exiting.catch(() => {});
 	cleanup.get(root)?.add(async () => {
-		if (child.connected) child.send("close");
+		if (child.connected) {
+			if (pauseRestore) child.send("continue");
+			child.send("close");
+		}
 		await exiting;
 	});
 	t.signal.addEventListener(
@@ -203,7 +284,10 @@ async function untilBoundary<T>(reached: Promise<T>, boundary: string): Promise<
 
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 
-async function peers(server: Fixture, options: Pick<Command, "other" | "followUps" | "holdFirst"> = {}) {
+async function peers(
+	server: Fixture,
+	options: Pick<Command, "other" | "followUps" | "holdFirst" | "restoreProbe"> = {},
+) {
 	const setup = await server.call({ op: "setup", ...options });
 	assert.ok(setup !== null && typeof setup === "object" && "links" in setup && Array.isArray(setup.links));
 	assert.ok("person" in setup && typeof setup.person === "string");
@@ -627,4 +711,192 @@ it("L5 T12 T14 R2 V1 same task id on two links, independent report cursors and a
 	assert.equal((await server.request(second, { op: "close" })).ok, true);
 	const woken = await polling;
 	assert.equal(!woken.ok && woken.code, "revoked");
+});
+
+async function snapshot(source: string, destination: string): Promise<void> {
+	using database = new DatabaseSync(source, { readOnly: true });
+	await backup(database, destination);
+}
+
+async function replaceStore(source: string, destination: string): Promise<void> {
+	await Promise.all(["-shm", "-wal"].map((suffix) => rm(destination + suffix, { force: true })));
+	await copyFile(source, destination);
+}
+
+async function eventually<T>(probe: () => Promise<T | undefined>, signal: AbortSignal): Promise<T> {
+	for (;;) {
+		const result = await probe();
+		if (result !== undefined) return result;
+		await delay(100, undefined, { signal });
+	}
+}
+
+it("R1: a restored working session cannot run a tool after the readiness timeout", async (t) => {
+	const live = await fixture(t);
+	const { first, second } = await peers(live, { restoreProbe: true });
+	const request = start();
+	assert.equal((await live.request(first, request)).ok, true);
+
+	const attempt = await eventually(
+		async () => {
+			for await (const path of glob("**/restore-attempt", { cwd: live.dataDir })) return join(live.dataDir, path);
+		},
+		AbortSignal.any([t.signal, AbortSignal.timeout(18_000)]),
+	);
+	const { session } = await inspect(live, first, request.task);
+	const directory = dirname(attempt);
+	const serverDb = join(live.dataDir, "server", "store.sqlite");
+	const workerDb = join(directory, "store.sqlite");
+	const serverCopy = join(live.root, "server-copy.sqlite");
+	const workerCopy = join(live.root, "worker-copy.sqlite");
+	await Promise.all([snapshot(serverDb, serverCopy), snapshot(workerDb, workerCopy)]);
+
+	const markPath = join(live.dataDir, "incoming.mark");
+	const prior = await readMark(markPath);
+	assert.ok(prior);
+	assert.equal((await live.request(second, { op: "confirm" })).ok, true);
+	const later = await readMark(markPath);
+	assert.ok(later !== undefined && later.name === prior.name && later.count > prior.count);
+	live.crash();
+	assert.deepEqual(await untilBoundary(live.exiting, "snapshot crash"), [null, "SIGKILL"]);
+
+	await Promise.all([replaceStore(serverCopy, serverDb), replaceStore(workerCopy, workerDb)]);
+	await writeFile(join(directory, "restore-reopen"), "");
+	const restored = await fixture(t, undefined, live, true);
+	await restored.untilCut();
+	const pending = await restored.post(sealRequest(first.linkKey, first.link, { op: "confirm" }).message);
+	assert.equal(pending.status, 404);
+	await pending.text();
+	await restored.call({ op: "resume-session", session });
+	const signal = AbortSignal.any([t.signal, AbortSignal.timeout(35_000)]);
+	await eventually(
+		async () => ((await readFile(attempt, "utf8")).split("attempt").length >= 3 ? true : undefined),
+		signal,
+	);
+	await delay(10_100, undefined, { signal: t.signal });
+	await assert.rejects(readFile(join(directory, "restore-tool-ran")), { code: "ENOENT" });
+	restored.resume();
+
+	await eventually(async () => {
+		const mark = await readMark(markPath);
+		return mark !== undefined && mark.name !== later.name ? true : undefined;
+	}, signal);
+	for (const peer of [first, second]) {
+		await eventually(async () => {
+			const response = await restored.post(sealRequest(peer.linkKey, peer.link, { op: "confirm" }).message);
+			return response.status === 200 ? true : undefined;
+		}, signal);
+		const answer = await restored.request(peer, { op: "confirm" });
+		assert.equal(!answer.ok && answer.code, "revoked");
+	}
+	await assert.rejects(readFile(join(directory, "restore-tool-ran")), { code: "ENOENT" });
+});
+
+it("R2 R1: a newer peer notices a whole restore and the kept marks detect the same copy on a later start", async (t) => {
+	const live = await fixture(t);
+	const { first, second } = await peers(live);
+	const db = join(live.dataDir, "server", "store.sqlite");
+	const storeCopy = join(live.root, "whole-store.sqlite");
+	const paths = Object.values(MARK_FILES).map((name) => join(live.dataDir, name));
+	const marks = await Promise.all(paths.map((path) => readFile(path)));
+	await snapshot(db, storeCopy);
+
+	const request = start();
+	assert.equal((await live.request(first, request)).ok, true);
+	const seen = await reports(live, first, (all) => all.some(({ kind }) => kind === "ended"));
+	const cursor = seen.at(-1);
+	assert.ok(cursor);
+	live.crash();
+	assert.deepEqual(await untilBoundary(live.exiting, "whole-store crash"), [null, "SIGKILL"]);
+	await replaceStore(storeCopy, db);
+	for (const [index, path] of paths.entries()) {
+		const contents = marks[index];
+		assert.ok(contents);
+		await writeFile(path, contents);
+	}
+
+	const reopened = await fixture(t, undefined, live);
+	await routeFor(reopened, second, t.signal);
+	const result = await reopened.request(first, {
+		op: "reports",
+		after: { number: cursor.number, id: cursor.id },
+		wait: 0,
+	});
+	assert.equal(!result.ok && result.code, "gone_back");
+	assert.equal((await reopened.request(second, { op: "confirm" })).ok, true);
+	assert.notDeepEqual(await Promise.all(paths.map((path) => readFile(path))), marks);
+	reopened.crash();
+	assert.deepEqual(await untilBoundary(reopened.exiting, "later snapshot crash"), [null, "SIGKILL"]);
+	await replaceStore(storeCopy, db);
+
+	const detected = await fixture(t, undefined, reopened);
+	for (const peer of [first, second]) {
+		const answer = await detected.request(peer, { op: "confirm" });
+		assert.equal(!answer.ok && answer.code, "revoked");
+	}
+});
+
+async function routeFor(server: Fixture, peer: Peer, signal: AbortSignal): Promise<void> {
+	await eventually(
+		async () => {
+			const response = await server.post(sealRequest(peer.linkKey, peer.link, { op: "confirm" }).message);
+			return response.status === 200 ? true : undefined;
+		},
+		AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
+	);
+}
+
+it("R1 T10: a replayed start is refused after restoring its caller and sends no task to the receiver", async (t) => {
+	const peer = await fixture(t);
+	const setup = await peer.call({ op: "setup" });
+	assert.ok(setup !== null && typeof setup === "object" && "links" in setup && Array.isArray(setup.links));
+	const offered: unknown = setup.links[0];
+	assert.ok(offered !== null && typeof offered === "object" && "code" in offered && typeof offered.code === "string");
+	assert.ok("thing" in offered && typeof offered.thing === "string");
+
+	const live = await fixture(t);
+	const thing = await live.call({ op: "form-outgoing", code: offered.code });
+	assert.ok(typeof thing === "string");
+	await writeFile(join(live.dataDir, "restore-replay"), "");
+	const session = await live.call({ op: "begin-replay", thing });
+	assert.ok(typeof session === "string");
+	const intent = await eventually(
+		async () => {
+			for await (const path of glob("**/start-intent", { cwd: live.dataDir })) return join(live.dataDir, path);
+		},
+		AbortSignal.any([t.signal, AbortSignal.timeout(18_000)]),
+	);
+
+	const directory = dirname(intent);
+	const serverDb = join(live.dataDir, "server", "store.sqlite");
+	const workerDb = join(directory, "store.sqlite");
+	const serverCopy = join(live.root, "replay-server.sqlite");
+	const workerCopy = join(live.root, "replay-worker.sqlite");
+	await Promise.all([snapshot(serverDb, serverCopy), snapshot(workerDb, workerCopy)]);
+	live.crash();
+	assert.deepEqual(await untilBoundary(live.exiting, "replay snapshot crash"), [null, "SIGKILL"]);
+	await Promise.all([
+		replaceStore(serverCopy, serverDb),
+		replaceStore(workerCopy, workerDb),
+		rm(join(live.dataDir, MARK_FILES.outgoing)),
+		writeFile(join(directory, "restore-reopen"), ""),
+	]);
+
+	const restored = await fixture(t, undefined, live, true);
+	await restored.untilCut();
+	await restored.call({ op: "resume-session", session });
+	const signal = AbortSignal.any([t.signal, AbortSignal.timeout(35_000)]);
+	await eventually(
+		async () => ((await readFile(intent, "utf8")).split("attempt").length >= 3 ? true : undefined),
+		signal,
+	);
+	restored.resume();
+	await eventually(async () => {
+		const attempts = await readFile(intent, "utf8");
+		const transcript = await restored.call({ op: "replay-answer", session });
+		return attempts.split("attempt").length >= 3 && JSON.stringify(transcript).includes("This link is not in use.")
+			? true
+			: undefined;
+	}, signal);
+	assert.deepEqual(await peer.call({ op: "closed-tasks", thing: offered.thing }), []);
 });

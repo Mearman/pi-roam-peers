@@ -56,7 +56,9 @@ import {
 	step,
 } from "../core/caller-task.ts";
 import { readAnswer, TermsSchema, VERSIONS, type Terms as WireTerms } from "../core/wire.ts";
+import { askAboutOlderRecords, OlderRecordsNotice } from "../notices.ts";
 import { peersPlugin } from "../plugin.ts";
+import { markTransactions, restoreMembers } from "../receiver/mark.ts";
 import { IncomingStore } from "../receiver/store.ts";
 import { toolTaskMethods, toolTaskReads } from "../tools/task-views.ts";
 import { Actor, recordAsk } from "./act.ts";
@@ -108,7 +110,7 @@ const progress = union([
 	obj({ step: lit("failed"), terms: Terms, failure: ContactFailure }),
 	obj({ step: lit("closing"), ...linked, key, forgetAt: opt(Time), why: opt(OutgoingEnd) }),
 	obj({ step: lit("closed"), ...linked, confirmed: bool(), forgetAt: opt(Time), why: opt(OutgoingEnd) }),
-	obj({ step: lit("abandoned"), terms: Terms }),
+	obj({ step: lit("abandoned"), terms: Terms, why: opt(OutgoingEnd) }),
 ]);
 
 /** A link's durable progress. A pending confirmation may have reached the receiver. */
@@ -157,6 +159,7 @@ export const OutgoingStore = peersPlugin.local("outgoing-store", {
 	params: {},
 	members: {
 		...toolTaskMethods,
+		...restoreMembers,
 		view: queries(View, { at: AtThing }),
 		taskViews: queries(OutgoingTask, { at: AtThing }),
 		inventory: queries(OutgoingInventoryEntry, { all: obj({}) }),
@@ -204,7 +207,14 @@ function viewOf(progress: Progress, badPage?: boolean): OutgoingLink {
 			return { state: "failed", ...progress.terms, reason: "unanswered", reachability: progress.failure };
 		case "abandoned": {
 			const { claimedName, addresses, limits } = progress.terms;
-			return { state: "closed", why: "administrator", claimedName, addresses, limits, confirmed: false };
+			return {
+				state: "closed",
+				why: progress.why ?? "administrator",
+				claimedName,
+				addresses,
+				limits,
+				confirmed: false,
+			};
 		}
 		default: {
 			const { claimedName, addresses, lifeDays } = progress.terms;
@@ -306,9 +316,11 @@ export function serveOutgoingStore(
 	host: FacetHost<PiRoamPrincipal>,
 	resume: (args: Run, ctx: Ctx<PiRoamPrincipal>) => Promise<void>,
 	recover: (ctx: Ctx<PiRoamPrincipal>) => Promise<void>,
+	ready: Promise<void>,
 ): void {
 	host.serve(OutgoingStore, (_params, self) => {
 		const table = self.table(Links);
+		const mark = markTransactions(self, "outgoing", ready);
 		const tasks = taskTables(self);
 		const scan = chainTranscripts(self);
 		const children = chainChildren(self, tasks);
@@ -322,7 +334,7 @@ export function serveOutgoingStore(
 			let result: Permission = { crossed: 1 };
 			let refusal: PluginError | undefined;
 			let reached: ReachedSession[] = [];
-			await self.tx(async (tx) => {
+			await mark.read(async (tx) => {
 				tx.check((read) => {
 					refusal = undefined;
 					reached = observedReaches(evidence, receiverFacts(read, receiver), Date.now());
@@ -347,6 +359,13 @@ export function serveOutgoingStore(
 			};
 		}
 
+		const notice = self.job(OlderRecordsNotice, {
+			run: async (args, ctx) => {
+				await mark.read((tx) => tx.get(table, { thing: args.thing }), ctx);
+				await askAboutOlderRecords(args, ctx);
+				return {};
+			},
+		});
 		const retry = self.job(Resume, {
 			run: async (args, ctx) => {
 				await resume(args, ctx);
@@ -364,6 +383,7 @@ export function serveOutgoingStore(
 			row: LinkRecord,
 			why: End,
 			applied?: ReadonlyMap<string, CallerTask>,
+			start = true,
 		): Promise<boolean> {
 			const { thing, progress } = row;
 			const retained = "forgetAt" in progress && progress.forgetAt !== undefined;
@@ -393,8 +413,11 @@ export function serveOutgoingStore(
 					) {
 						next = closing(progress, why.why);
 						if (why.why === "restored" || why.why === "gone-back") loss = why.why;
+					} else if (why.why === "restored" && progress.step === "closing" && progress.why !== "restored") {
+						next = { ...progress, why: "restored" };
+						loss = "restored";
 					} else if (progress.step === "redeeming" || progress.step === "failed") {
-						next = { step: "abandoned", terms: progress.terms };
+						next = { step: "abandoned", terms: progress.terms, why: why.why };
 					} else {
 						return false;
 					}
@@ -459,7 +482,8 @@ export function serveOutgoingStore(
 			}
 			const run = randomUUID();
 			tx.put(table, { ...row, progress: next, run });
-			tx.start(retry, { thing, run }, { key: run });
+			if (loss === "gone-back") tx.start(notice, { thing, place: row.place }, { key: thing });
+			if (start) tx.start(retry, { thing, run }, { key: run });
 			return true;
 		}
 
@@ -477,9 +501,27 @@ export function serveOutgoingStore(
 			await endLink(tx, row, end, applied);
 		}
 
-		self.onLive(recover);
+		self.onLive(async (ctx) => {
+			await mark.checked(ctx);
+			await recover(ctx);
+		});
 		return {
-			...toolTaskReads(self, tasks),
+			...toolTaskReads({ tx: mark.read }, tasks),
+			checkRestore: ({ dataDir }, ctx) => mark.check(dataDir, ctx),
+			recordRestore: ({ id }, ctx) =>
+				mark.record(
+					id,
+					async (tx) => {
+						const ended: ThingId[] = [];
+						for await (const row of tx.rows(table, query(Links))) {
+							if (await endLink(tx, row, { kind: "close", why: "restored" }, undefined, false))
+								ended.push(row.thing);
+						}
+						return ended;
+					},
+					ctx,
+				),
+			flushRestore: (ctx) => mark.flush(ctx),
 			view: self.queries(
 				table,
 				{
@@ -504,10 +546,10 @@ export function serveOutgoingStore(
 				},
 				{ all: (_args: Record<never, never>) => query(Links) },
 			),
-			taskDetails: ({ thing, ...request }, ctx) => self.tx((tx) => tasks.details(tx, thing, request), ctx),
-			read: (key, ctx) => self.tx(async (tx) => (await tx.get(table, key)) ?? null, ctx),
+			taskDetails: ({ thing, ...request }, ctx) => mark.read((tx) => tasks.details(tx, thing, request), ctx),
+			read: (key, ctx) => mark.read(async (tx) => (await tx.get(table, key)) ?? null, ctx),
 			write: ({ row, start }, ctx) =>
-				self.tx((tx) => {
+				mark.write((tx) => {
 					tx.put(table, row);
 					if (start && row.run !== undefined)
 						tx.start(retry, { thing: row.thing, run: row.run }, { key: row.run });
@@ -519,7 +561,7 @@ export function serveOutgoingStore(
 					try {
 						const place = placement.workspace?.value;
 						if (!place) return false;
-						const written = await self.tx(async (tx) => {
+						const written = await mark.write(async (tx) => {
 							const current = await tx.get(table, { thing: row.thing });
 							if (current?.run !== row.run || current?.progress.step !== "key-stored") return false;
 							tx.check(() => {
@@ -538,14 +580,14 @@ export function serveOutgoingStore(
 				}
 			},
 			endLink: ({ thing, end, expectedRun }, ctx) =>
-				self.tx(async (tx) => {
+				mark.write(async (tx) => {
 					const row = await tx.get(table, { thing });
 					if (row === undefined || (expectedRun !== undefined && row.run !== expectedRun)) return false;
 					return endLink(tx, row, end);
 				}, ctx),
 			ask: async ({ thing, request, actor }, ctx) => {
 				const record = (scope: Ctx, check: (tx: Tx) => Permission | undefined) =>
-					self.tx(async (tx) => {
+					mark.write(async (tx) => {
 						const row = await tx.get(table, { thing });
 						if (row?.progress.step !== "formed" || row.run === undefined) {
 							throw invalid("args", "This link is not in use.");
@@ -574,14 +616,14 @@ export function serveOutgoingStore(
 					return result;
 				}, ctx);
 			},
-			onwardChildren: (session, ctx) => self.tx((tx) => children.read(tx, session), ctx),
+			onwardChildren: (session, ctx) => mark.read((tx) => children.read(tx, session), ctx),
 			onwardHelpers: (session, ctx) =>
 				runtime.value.host.root(async (root) => {
 					const receiver = await root.get(IncomingStore, {});
 					const sessions = await sessionsWithTranscripts(root);
 					const evidence = await scan([session, ...sessions], root);
 					let helpers: SessionId[] = [];
-					await self.tx(async (tx) => {
+					await mark.read(async (tx) => {
 						tx.check((read) => {
 							const facts = receiverFacts(read, receiver);
 							const now = Date.now();
@@ -593,7 +635,7 @@ export function serveOutgoingStore(
 					return helpers;
 				}, ctx),
 			work: (key, ctx) =>
-				self.tx(async (tx) => {
+				mark.read(async (tx) => {
 					const link = await formed(tx, key);
 					if (link === undefined) return null;
 					const rows = await tasks.all(tx, key.thing);
@@ -606,7 +648,7 @@ export function serveOutgoingStore(
 					return { send, follow, lastAnswerAt: link.progress.lastAnswerAt };
 				}, ctx),
 			prepareTask: (key, ctx) =>
-				self.tx(async (tx) => {
+				mark.write(async (tx) => {
 					if ((await formed(tx, key)) === undefined) return null;
 					const row = await tasks.read(tx, key.thing, key.task);
 					if (row === undefined) return null;
@@ -618,7 +660,7 @@ export function serveOutgoingStore(
 					return request;
 				}, ctx),
 			taskReply: ({ thing, run, request, reply }, ctx) =>
-				self.tx(async (tx) => {
+				mark.write(async (tx) => {
 					const link = await formed(tx, { thing, run });
 					if (link === undefined) return false;
 					const row = await tasks.read(tx, thing, request.task);
@@ -643,7 +685,7 @@ export function serveOutgoingStore(
 					return next !== undefined && requestKey(next) === requestKey(request);
 				}, ctx),
 			reportReply: ({ thing, run, reply }, ctx) =>
-				self.tx(async (tx) => {
+				mark.write(async (tx) => {
 					const link = await formed(tx, { thing, run });
 					if (link === undefined) return false;
 					const now = Date.now();
@@ -686,17 +728,17 @@ export function serveOutgoingStore(
 					return !answer.ok;
 				}, ctx),
 			all: (_args, ctx) =>
-				self.tx(async (tx) => {
+				mark.read(async (tx) => {
 					const rows: LinkRecord[] = [];
 					const ordered = query(Links).orderBy((row) => row.thing, "asc");
 					for await (const row of tx.rows(table, ordered)) rows.push(row);
 					return rows;
 				}, ctx),
-			nextNotice: (ctx) => self.tx(tasks.nextNotice, ctx),
-			markNotice: (progress, ctx) => self.tx((tx) => tasks.markNotice(tx, progress), ctx),
-			noticeResult: (key, ctx) => self.tx((tx) => tasks.noticeResult(tx, key), ctx),
+			nextNotice: (ctx) => mark.read(tasks.nextNotice, ctx),
+			markNotice: (progress, ctx) => mark.write((tx) => tasks.markNotice(tx, progress), ctx),
+			noticeResult: (key, ctx) => mark.read((tx) => tasks.noticeResult(tx, key), ctx),
 			noticeDelivery: (key, ctx) =>
-				self.tx(async (tx) => noticeDelivery((await tasks.noticeResult(tx, key)) ?? undefined), ctx),
+				mark.read(async (tx) => noticeDelivery((await tasks.noticeResult(tx, key)) ?? undefined), ctx),
 		};
 	});
 }

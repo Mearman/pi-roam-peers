@@ -18,12 +18,16 @@ import { CallerLinks, readCode } from "./redeem.ts";
 import { newRecord, OutgoingStore, serveOutgoingStore } from "./store.ts";
 
 /** Registers the outgoing link kind on `host`. */
-export function serveOutgoingKind(host: FacetHost<PiRoamPrincipal>): (server: Host<PiRoamPrincipal>) => OnwardWork {
+export function serveOutgoingKind(
+	host: FacetHost<PiRoamPrincipal>,
+	ready: Promise<void>,
+): (server: Host<PiRoamPrincipal>) => OnwardWork {
 	const links = new CallerLinks();
 	serveOutgoingStore(
 		host,
 		(args, ctx) => links.resume(args, ctx),
 		(ctx) => links.recover(ctx),
+		ready,
 	);
 	thingServer(host, OutgoingKind, {
 		making: async ({ thing, workspace }, ctx) => {
