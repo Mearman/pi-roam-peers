@@ -15,9 +15,9 @@ pi-roam plugin install git:github.com/Mearman/pi-roam-peers
 1. Give the receiving Pi an HTTPS address the caller can reach. Use a [tailnet](docs/tailnet.md) where possible, or a [local network with TLS](docs/local-network.md).
 2. On the receiving Pi, add a **Link from a peer** in the project where tasks should run. Name it, choose the limits, then open its **Settings** and select **Make offer**. Select **Copy code** and share the code privately with the calling project's administrator. The code is shown once and lasts ten minutes.
 3. On the calling Pi, add a **Linked Pi** in the project that will use it. Open its **Settings**, enter the code in **Paste offer code**, and select **Read offer code**. Check the receiver's name, addresses, limits and lifetime, then select **Form link**. Wait for **In use**.
-4. To hand work in the other direction, make a second link starting from the other Pi.
+4. On the calling link, open **Tasks**. Enter the **Task text** and select **Hand over**. The task row shows progress and the **Last answer**.
 
-[W19](docs/work.md#w19-the-agents-tools) adds the agent tools `links`, `start`, `send`, `stop` and `tasks`. [W25](docs/work.md#w25-the-list-of-a-links-tasks) adds the task list and its actions. [W30](docs/work.md#w30-sources-the-search-and-the-greeting) adds discovery.
+Work in both directions takes two links. [Agent tools](docs/using.md#agent-tools) are `links`, `start`, `send`, `stop` and `tasks`, each with the prefix `mearman__peers__tools__`.
 
 See [Using Linked Pis](docs/using.md) to change or end a link, [Radius](docs/radius.md) for its relay limits, and [Link limits and recovery](docs/limits.md) before restoring a Pi.
 
