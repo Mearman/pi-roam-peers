@@ -5,7 +5,6 @@ import {
 	arr,
 	bool,
 	type IdOf,
-	int,
 	lit,
 	method,
 	obj,
@@ -22,6 +21,7 @@ import {
 	type Limits as CoreLimits,
 	DEFAULT_LIFE_DAYS,
 	DEFAULT_LIMITS,
+	IdSchema,
 	LifeDaysSchema,
 	LimitsSchema,
 	MAX_ADDRESS_LENGTH,
@@ -29,6 +29,8 @@ import {
 	MAX_CODE_LENGTH,
 	MAX_LIFE_DAYS,
 	NameSchema,
+	TEXT_MAX_BYTES,
+	TimeSchema,
 } from "./core/limits.ts";
 import { messages } from "./messages.ts";
 import { peersPlugin } from "./plugin.ts";
@@ -50,16 +52,16 @@ export const Address = str({ min: 1, max: MAX_ADDRESS_LENGTH });
 export const Addresses = arr(Address, { min: 1, max: MAX_ADDRESSES });
 
 /** A moment, in milliseconds since 1970. */
-export const Time = int({ min: 0 });
+export const Time = TimeSchema;
 
 /** An offer code as a person pasted it. It is a secret (V5). */
 export const Code = str({ min: 1, max: MAX_CODE_LENGTH });
 
 /** An id its caller chose for a task or an input. */
-export const Id = str({ pattern: "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$" });
+export const Id = IdSchema;
 
 /** A text for a task's agent. The protocol's limit is on its bytes, which are never fewer than its characters (Q7). */
-export const Text = str({ min: 1, max: 128 * 1024 });
+export const Text = str({ min: 1, max: TEXT_MAX_BYTES });
 
 /** What both sides of a formed link know of it. */
 const formed = { limits: Limits, expiresAt: Time } as const;
