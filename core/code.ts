@@ -1,10 +1,20 @@
 // The offer code: `pirp1.` and base64url of the offer as JSON. It holds the secret, so nothing here repeats it.
 
-import { arr, compile, int, obj, str } from "@earendil-works/pi-schema";
+import { arr, compile, obj, str } from "@earendil-works/pi-schema";
 import { type Address, parseAddress } from "./address.ts";
 import { fromBase64url, toBase64url } from "./bytes.ts";
 import { CoreError } from "./error.ts";
-import { LifeDaysSchema, type Limits, LimitsSchema, MAX_ADDRESSES, MAX_CODE_LENGTH, NameSchema } from "./limits.ts";
+import {
+	isHighestFirst,
+	LifeDaysSchema,
+	type Limits,
+	LimitsSchema,
+	MAX_ADDRESSES,
+	MAX_CODE_LENGTH,
+	NameSchema,
+	TimeSchema,
+	VersionsSchema,
+} from "./limits.ts";
 
 /** The receiver's one-time invitation to form a link. */
 export interface Offer {
@@ -36,8 +46,8 @@ const Payload = compile(
 		n: NameSchema,
 		l: LimitsSchema,
 		d: LifeDaysSchema,
-		v: arr(int({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }), { minItems: 1, maxItems: 20 }),
-		c: int({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }),
+		v: VersionsSchema,
+		c: TimeSchema,
 	}),
 );
 
@@ -70,7 +80,7 @@ export function decodeCode(text: string): Offer {
 	try {
 		const bytes = fromBase64url(code.slice(PREFIX.length));
 		const payload: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes));
-		if (!Payload.check(payload) || !payload.v.every((version, at) => at === 0 || version < payload.v[at - 1])) {
+		if (!Payload.check(payload) || !isHighestFirst(payload.v)) {
 			throw new CoreError("bad-code");
 		}
 		return {

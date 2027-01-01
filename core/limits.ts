@@ -1,6 +1,6 @@
-// What a link allows, how long it lasts and what its servers may be called. The codes, the messages and `contract.ts` all take them from here.
+// What a link allows, how long it lasts, what its servers may be called and the shapes and sizes both sides agree on. The codes, the messages and `contract.ts` all take them from here.
 
-import { bool, int, obj, type Static, str } from "@earendil-works/pi-schema";
+import { arr, bool, int, obj, type Static, str } from "@earendil-works/pi-schema";
 
 /** What an offer allows its caller (design L4). */
 export const LimitsSchema = obj({
@@ -45,3 +45,20 @@ export const NameSchema = str({
 	maxLength: 80,
 	pattern: "^[^\\p{Cc}\\p{Cs}\\p{Zl}\\p{Zp}\\u061C\\u200E\\u200F\\u202A-\\u202E\\u2066-\\u2069]*$",
 });
+
+/** A moment, in milliseconds since 1970. */
+export const TimeSchema = int({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER });
+
+/** An id of a task, an input or a report: a UUID in lower case, as its maker wrote it. */
+export const IdSchema = str({ pattern: "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$" });
+
+/** The most UTF-8 bytes of a text for a task's agent (Q7). */
+export const TEXT_MAX_BYTES = 128 * 1024;
+
+/** The protocol versions a server names: 1 to 20. Their order, which the schema cannot say, is `isHighestFirst`. */
+export const VersionsSchema = arr(int({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }), { minItems: 1, maxItems: 20 });
+
+/** Whether `versions` are listed highest first, each once. */
+export function isHighestFirst(versions: readonly number[]): boolean {
+	return versions.every((version, at) => at === 0 || version < versions[at - 1]);
+}

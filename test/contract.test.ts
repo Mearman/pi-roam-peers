@@ -3,7 +3,17 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { compile } from "@earendil-works/pi-schema";
-import { DEFAULT_LIFE_DAYS, DEFAULT_LIMITS, LifeDays, Limits, MAX_LIFE_DAYS, Name } from "../contract.ts";
+import {
+	DEFAULT_LIFE_DAYS,
+	DEFAULT_LIMITS,
+	Id,
+	LifeDays,
+	Limits,
+	MAX_LIFE_DAYS,
+	Name,
+	Text,
+	Time,
+} from "../contract.ts";
 import * as core from "../core/limits.ts";
 
 describe("the kinds and core/ share one definition", () => {
@@ -22,5 +32,20 @@ describe("the kinds and core/ share one definition", () => {
 		assert.equal(name.check("Workstation"), true);
 		assert.equal(name.check("a\u202eb"), false);
 		assert.equal(name.check(""), false);
+	});
+	it("T9 takes the id of a task or an input from core/", () => {
+		assert.equal(Id, core.IdSchema);
+		const id = compile(Id);
+		assert.equal(id.check("0190b6a2-7c1e-4d3a-9f10-2b7c5e8a1d44"), true);
+		assert.equal(id.check("0190B6A2-7C1E-4D3A-9F10-2B7C5E8A1D44"), false);
+	});
+	it("Q7 takes the size of a text from core/", () => {
+		const text = compile(Text);
+		assert.equal(text.check("a".repeat(core.TEXT_MAX_BYTES)), true);
+		assert.equal(text.check("a".repeat(core.TEXT_MAX_BYTES + 1)), false);
+		assert.equal(text.check(""), false);
+	});
+	it("L6 takes a moment from core/", () => {
+		assert.equal(Time, core.TimeSchema);
 	});
 });
