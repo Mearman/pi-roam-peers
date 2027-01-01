@@ -1,4 +1,45 @@
 {
 	"root": true,
-	"extends": ["@earendil-works/pi-roam/biome.plugin.json"]
+	"extends": ["@earendil-works/pi-roam/biome.plugin.json"],
+	"overrides": [
+		{
+			"includes": ["core/**"],
+			"linter": {
+				"rules": {
+					"style": {
+						"noRestrictedImports": {
+							"level": "error",
+							"options": {
+								"patterns": [
+									{
+										"group": [
+											"@earendil-works/pi-roam",
+											"@earendil-works/pi-roam/**",
+											"node:http",
+											"http",
+											"node:https",
+											"https",
+											"node:net",
+											"net",
+											"node:fs",
+											"node:fs/**",
+											"fs",
+											"fs/**",
+											"node:child_process",
+											"child_process"
+										],
+										"message": "core/ holds the protocol and the state machines: no Pi Roam, no I/O."
+									},
+									{
+										"group": ["..", "../**", "**/..", "**/../**"],
+										"message": "core/ imports nothing from outside core/."
+									}
+								]
+							}
+						}
+					}
+				}
+			}
+		}
+	]
 }
