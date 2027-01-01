@@ -100,6 +100,10 @@ The worker checks the restore state before a tool records its execution intent. 
 
 An agent reading a marked block needs a literal less-than sign to see an opening or closing marker. Escaping only apparent tags lets remote text imitate a marker after the reader removes Unicode format characters or applies NFKC normalisation. The formatter replaces every ASCII, fullwidth and small less-than sign in the block's untrusted text with `&lt;`. This means `a < b` reaches the agent as `a &lt; b`, which is indistinguishable from `a &lt; b` in the original text.
 
+### Local discovery advertises the public HTTPS endpoint
+
+Q9 accepts HTTPS origins and reserves plain HTTP for loopback. The LAN service uses Pi's first configured HTTPS public address in its TXT record and the same host and port in its SRV record, with port 443 when the address omits it. It stays silent without that address and follows changes to it while announcing is enabled. Reopen if Pi serves HTTPS directly and exposes a separate LAN address.
+
 ### Built against published Pi Roam 1.12
 
 The source repository is ahead of the release, and a few helpers in its docs are not in the release. Only what `@earendil-works/pi-roam` 1.12.0 exports is used.

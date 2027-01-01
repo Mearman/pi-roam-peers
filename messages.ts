@@ -90,6 +90,7 @@ export const messages = peersPlugin.messages({
 		announceOn: "On",
 		announceOff: "Off",
 		announcementName: "Public name for this Pi",
+		lanNeedsHttps: "This Pi needs an HTTPS address to be found on the local network.",
 		saveAnnouncementName: "Save public name",
 		findPeers: "Find Pis",
 		closeSearch: "Close search",
