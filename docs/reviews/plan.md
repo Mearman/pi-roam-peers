@@ -99,3 +99,11 @@ Not upheld by the second reader:
 - The receiver’s redemption sequence can publish a successful answer before the link key is durable. (4.3 now names the order)
 - The plan records the confirmation boundary without using it to decide what happens when the caller’s place is removed during formation. (6 now says what a forming does when its place goes)
 - The receiver plan leaves out the durable fact that an expiry has already been reached. (5 now says that an expiry is recorded as met)
+
+## Where it stopped
+
+| Round | 1 | 2 | 3 |
+| --- | --- | --- | --- |
+| Confirmed major findings | 5 | 6 | 4 |
+
+The number stopped falling, so the review ended here, at a plateau. Every confirmed finding is fixed, and each fix was read by a second model that had not written it. What further rounds would look for is now looked for by building: every work item is reviewed against the design, tested with crashes between its steps, and the simulation runs new orders of events every week.
