@@ -167,7 +167,7 @@ verify: `npm run e2e` with `kill -9` of either server in the middle of a task, a
 depends: W13
 implements: F1 F7 L4 L6 L7 C4 V2
 care: routine
-verify: page tests: make an offer, see the code once, change limits, revoke
+verify: page tests: make an offer, see the code once, change limits, revoke, and the line that says whether the place lets a task's agent write to other sessions
 `page/incoming.tsx`.
 
 ### W24 Settings of a link to another server

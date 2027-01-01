@@ -89,7 +89,7 @@ The same redemption (same offer, same `pub`) gets the kept answer again until th
 | Request | Fields | Answer |
 | --- | --- | --- |
 | `confirm` | caller's name | limits, expiry, receiver's name |
-| `start` | task, links crossed, who asked, text | recorded, or refused |
+| `start` | task, links crossed, who asked, text, whether it was sent before | recorded, or refused |
 | `input` | task, input, text | recorded, or refused |
 | `stop` | task | recorded |
 | `reports` | the last report's number and id, how long to wait (at most 25 s) | reports after it, limits and expiry, or "read again from the start" |
@@ -115,7 +115,7 @@ Each report carries its number in the link's list and a random id. `reports` nam
 
 **Ends**: revoke, close, a removed place or thing, and the person losing the place go through one function, so each stops the tasks the same way. A revoked link's record keeps its key until the link's expiry for the one answer it still gives. A removed thing takes its record and key with it, so its caller meets a stranger.
 
-**Restored store**: the store holds a random mark, and a file beside it in the server's data folder holds the same one. Pi's backup carries stores and not that file. When the two differ at a start, every incoming link waits for an administrator's confirmation before it answers anything but `unavailable`, and every outgoing link reads its reports from the start.
+**Restored store**: the store holds a random mark, and a file beside it in the server's data folder holds the same one. Pi's backup carries stores and not that file. When the two differ at a start, every incoming link waits for an administrator's confirmation before it answers anything but `unavailable`, every offer is withdrawn, and every outgoing link reads its reports from the start. A link that went through this remembers it, and refuses an unknown `start` marked as sent before (T11).
 
 ## 6. Caller
 

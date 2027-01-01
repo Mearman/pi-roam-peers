@@ -53,7 +53,7 @@ Out of scope, each with the reason:
 - **L5 Only its own tasks.** A caller can name only tasks it started over the same link. It cannot list, read or affect any other session, place, person or link of the receiver, and a request that tries is answered as if the thing named did not exist.
 - **L6 Expiry.** After its expiry a link accepts no new task and no follow-up. Reading reports and stopping still work, so work already handed over can be followed and ended. An administrator of the receiver may set a later expiry, and may tighten or loosen the limits in L4; the change applies from the next request. Tightening does not end tasks already running.
 - **L7 Ended by the receiver.** An administrator of the receiver can revoke a link at any time, whether or not the caller is reachable. From that moment every request over it, including reading and stopping, gets one answer, that the link was revoked, and its unfinished tasks are stopped. The receiver keeps the key for that answer alone until the link's expiry, then destroys it. A revoked link never works again.
-- **L8 Ended by the caller.** An administrator of the caller can remove a link. The caller first asks the receiver to close it, which does on the receiver what revoking does. If the receiver cannot be reached, the caller keeps asking until it is answered or the link's expiry passes, shows that the closing is not confirmed, and uses the link for nothing else meanwhile.
+- **L8 Ended by the caller.** An administrator of the caller can remove a link. The caller first asks the receiver to close it, which does on the receiver what revoking does. If the receiver cannot be reached, the caller keeps asking, shows that the closing is not confirmed and that tasks may still run there, and uses the link for nothing else meanwhile. Only an administrator ends the asking before it is answered.
 - **L9 Who may use it on the caller.** A link belongs to a place on the caller. Agents and people there may use it only as that place's administrators allow, and agents may be refused it altogether.
 
 ## 4. Forming a link
@@ -73,7 +73,7 @@ Out of scope, each with the reason:
 - **Q3 Safe to repeat.** Every request is either a read or carries an id chosen by the caller that makes a repeat have no further effect. No request undoes another. So a request delayed, repeated or replayed by anyone, at any time, changes nothing that its first delivery did not change.
 - **Q4 Same id, same content.** A repeat of an id with different content is refused and changes nothing.
 - **Q5 Refusals are uniform to strangers.** Somebody without a valid key gets the same answer whether or not the link, task or offer they name exists. Somebody with a valid key is told why in words.
-- **Q6 Only the receiver's word ends anything.** The caller records an end of a task or a link only on an answer it has authenticated, or when its own administrator gives the link up. It gives a link up by itself only when the expiry it was last told has passed by more than a day and no authenticated answer has come since. Its unfinished tasks are then Lost. An answer that is not authenticated, such as a stranger's refusal or an error from a carrier, counts as no answer: the caller shows that the receiver cannot be reached and keeps trying (T9).
+- **Q6 Only the receiver's word ends anything.** The caller records an end of a task or a link only on an answer it has authenticated, or when its own administrator gives the link up, which makes its unfinished tasks Lost. It never gives a link up by itself. An answer that is not authenticated, such as a stranger's refusal or an error from a carrier, counts as no answer: the caller shows that the receiver cannot be reached and keeps trying (T9).
 - **Q7 Bounded.** Each side limits the size of what it accepts from the other before reading it. The work the receiver does for a message it has not authenticated does not grow with the number of its links or tasks.
 - **Q8 Versions.** Each message names its protocol version. A server answers a version it does not support by naming those it does. That answer cannot be authenticated, so the caller shows it as a hint to whoever looks at the link and changes nothing else. There is no fallback to weaker protection.
 - **Q9 No wandering.** The caller sends requests only to the addresses its administrator accepted, does not follow redirections, and refuses an address whose connection is not itself encrypted and checked against the address's name, whatever network it runs over, unless it is the same machine.
@@ -111,11 +111,11 @@ A task has one state on each side. The receiver's is the truth; the caller's say
 - **T6 Written before sent.** The caller records every start, follow-up and stop, with its id, before the first attempt to send it. After a restart it goes on from the record.
 - **T7 Written before done.** The receiver records the id and content of every start, follow-up and stop before it acts on it, also of one it refuses for good, and answers a repeat from the record. So a request once refused is not accepted later because a limit was loosened. It remembers ids for as long as the link exists.
 - **T8 At most once.** An input is placed in front of an agent at most once, whatever crashes, repeats, restarts or losses happen on either side or between. When the receiver does not know after a crash whether an input was placed, it finds out from the session before it acts again. If the session cannot tell, the task ends as Failed with that reason.
-- **T9 Until it is known.** The caller keeps trying to deliver a start, follow-up or stop until the receiver confirms it or refuses it for good, or the link ends. Attempts grow further apart, up to one minute. A start or follow-up is also given up when its task is stopped; the stop itself is still delivered. What is not confirmed is never shown as done.
+- **T9 Until it is known.** The caller keeps trying to deliver a start, follow-up or stop until the receiver confirms it or refuses it for good, or the link ends. Attempts grow further apart, up to one minute, and up to one hour once the receiver has given no authenticated answer for a day. A start or follow-up is also given up when its task is stopped; the stop itself is still delivered. What is not confirmed is never shown as done.
 - **T10 A repeated ask is one task.** An agent's request to hand work over that is run again after a restart of the caller gives the same task, not another one.
-- **T11 Not sent again after confirmation.** The caller never sends the start of a task the receiver once confirmed. If the receiver does not know such a task (restored from an older backup), the caller marks it Lost and tells whoever asked.
+- **T11 Not sent again after confirmation.** The caller never sends the start of a task the receiver once confirmed. If the receiver does not know such a task (restored from an older backup), the caller marks it Lost and tells whoever asked. A start also says whether it was sent before. A receiver that was restored during the link's life and does not know a start that was sent before refuses it for good, because it may have run, and the caller marks it Lost.
 
-The session's own recovery is the receiver's: after a crash a server may ask its model again for the step it was in, as it does for its own sessions. That is one input, worked on once to its end.
+How a session recovers from a crash in the middle of a step is the receiver's own affair, the same for a task as for its other sessions. It may ask its model again, and a step whose outcome was not recorded may run again under that server's rules. The link adds no repetition to that and cannot remove it (section 11).
 
 ### 6.3 Reports
 
@@ -138,8 +138,8 @@ The session's own recovery is the receiver's: after a crash a server may ask its
 
 - **C1 Off by default.** A session that runs a task cannot use the receiver's own links, and neither can a session made by the agents of such a session, at any remove.
 - **C2 Decided by the server that would pass the work on.** That server checks it from its own records, never from what a message claims.
-- **C3 When allowed.** An offer can allow onward delegation. Every task then carries how many links it has crossed, the server that passes it on adds one, and a receiver refuses a task that has crossed more than three.
-- **C4 What this does not cover.** If a place lets the task's agent write to another session that has links of its own, that other session's agent decides for itself what to do with the text. People who need a hard border give links a place with no such connection. The offer's form says so.
+- **C3 When allowed.** An offer can allow onward delegation. Every task then carries how many links it has crossed, the server that passes it on adds one, and a receiver refuses a task that has crossed more than three. Each server takes the count from the caller it has a link with, so the limit ends loops between honest servers and is no defence against a dishonest one.
+- **C4 What this does not cover.** If a place lets the task's agent write to another session that has links of its own, that other session's agent decides for itself what to do with the text. People who need a hard border give links a place with no such connection. The offer's form says so, and says whether the place has one now.
 
 ## 8. What each side sees
 
@@ -147,7 +147,7 @@ The session's own recovery is the receiver's: after a crash a server may ask its
 | --- | --- | --- |
 | About the other server | The name it gives itself, its addresses, the link's limits and expiry, when it last answered | The name the caller gives itself and the name the receiver's administrator gave the link, when it last asked |
 | About a task | State, its own inputs, answers to them, the reason of a failure, who stopped it (caller, receiver or link) | The whole session, as any session there, and who asked as the caller states it |
-| Never | Other sessions, places or people, the transcript, tool calls, folders, models used, secrets | Anything on the caller but what its requests carry |
+| Never from the link itself | Other sessions, places or people, the transcript, tool calls, folders, models used, secrets. An answer is the agent's own words, and can quote anything that agent can see | Anything on the caller but what its requests carry |
 
 - **V1 Named origin.** The receiver's people can always tell a task's session from their own, and which link it came through.
 - **V2 Claims marked.** A name or origin that another server states about itself is shown as its claim.
@@ -177,14 +177,15 @@ The session's own recovery is the receiver's: after a crash a server may ask its
 | The link is revoked while tasks run | They are stopped, and the caller's next request is told that the link was revoked. The caller shows that and marks every task Lost whose end it does not know (L7, Q6) |
 | The link expires while tasks run | They run on, and can be followed and stopped (L6) |
 | The receiver is restored from an older backup | Confirmed tasks it no longer knows become Lost on the caller and are not sent again (T11) |
-| The caller is restored from an older backup | Tasks it sends again carry the same ids and change nothing; reports it lost are read again (T7, T13) |
+| The caller is restored from an older backup | Tasks it sends again carry the same ids and change nothing. Reports it lost are read again and delivered again, to sessions that went back to the same moment (T7, T13, T15) |
 | Something else answers at the receiver's address, or a carrier answers with an error | It cannot authenticate its answer, so nothing changes on the caller but what it shows about reachability (Q6) |
-| The receiver is restored from a backup older than a revocation | The link is back as the backup held it. A restored server lists its links as needing a look, and none of them accepts a request until an administrator confirms it |
-| Clocks differ between the servers | The receiver's clock alone decides an offer's life and a link's expiry. The caller's is used only to give up on a receiver that has been silent past the expiry, with a day's margin (Q6) |
+| The receiver is restored from a backup older than a revocation | The link is back as the backup held it. A restored server lists its links as needing a look, and none of them accepts a request until an administrator confirms it. Offers are withdrawn |
+| Clocks differ between the servers | The receiver's clock alone decides an offer's life and a link's expiry. No outcome depends on the caller's |
 
 ## 11. Accepted limits
 
-- Somebody who takes a server's stored key can act as that server on that link, and can read traffic of the link they recorded, until the link is revoked. The key is kept as the server keeps its other secrets.
+- Somebody who takes a server's stored key can act as that server on that link until the link is revoked, and can read all traffic of the link that they recorded, also after that. The key is kept as the server keeps its other secrets.
+- A crash in the middle of a step can make the receiver's agent repeat an effect of that step, such as a command, if the server's own recovery runs the step again. This is the same risk as for every session there.
 - A carrier can delay or drop messages. It can keep a stop from arriving. That is why an unconfirmed stop is shown as such and why the receiver's people can stop a task themselves.
 - The receiver's operator sees everything a task does. Handing work to a server means trusting whoever runs it with that work.
 - The caller's text can try to talk the receiver's agent into something. The place bounds what that agent can do, which is why the link is bound to a place and why the offer's form recommends one made for the purpose.
