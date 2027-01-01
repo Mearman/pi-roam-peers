@@ -20,12 +20,12 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { Id, Name, type OutgoingTask, Text, Time } from "../contract.ts";
 import { type CallerTask, type LinkEnd, type Notice, step } from "../core/caller-task.ts";
-import type { Report } from "../core/wire.ts";
+import { RECORDED, type Report, ReportSchema, TaskRequestSchema } from "../core/wire.ts";
 import { peersPlugin } from "../plugin.ts";
 
 const Start = obj({ op: lit("start"), task: Id, crossed: int(), asker: Name, name: opt(Name), text: Text });
 const FollowUp = obj({ op: lit("input"), task: Id, input: Id, text: Text });
-export const TaskRequest = union([Start, FollowUp, obj({ op: lit("stop"), task: Id })]);
+export const TaskRequest = TaskRequestSchema;
 export type TaskRequest = Static<typeof TaskRequest>;
 
 const cursor = { number: int(), id: Id };
@@ -33,18 +33,7 @@ export const ReportCursor = obj(cursor);
 export const ReportRequest = obj({ op: lit("reports"), after: opt(ReportCursor), wait: int() });
 export type ReportRequest = Static<typeof ReportRequest>;
 
-const permanentCodes = oneOf(
-	"expired",
-	"not_allowed",
-	"ended",
-	"too_many_links",
-	"invalid",
-	"full",
-	"conflict",
-	"unknown_task",
-	"revoked",
-	"gone_back",
-);
+const permanentCodes = oneOf(...RECORDED, "full", "conflict", "unknown_task", "revoked", "gone_back");
 const refusal = obj({ kind: lit("refused"), code: permanentCodes, text: opt(str()) });
 const failure = oneOf("no-session", "no-model", "error", "unclear");
 const linkEnd = oneOf("closed", "revoked", "given-up", "restored", "gone-back");
@@ -116,7 +105,7 @@ const Inputs = peersPlugin.table("outgoing-inputs", {
 });
 const Reports = peersPlugin.table("outgoing-reports", {
 	version: 1,
-	columns: { thing: ThingId, number: int(), id: str(), delivered: bool(), record: json(unknown(), { version: 1 }) },
+	columns: { thing: ThingId, number: int(), id: str(), delivered: bool(), record: json(ReportSchema, { version: 1 }) },
 	key: ["thing", "number"],
 });
 const Notices = peersPlugin.table("outgoing-notices", {

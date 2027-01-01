@@ -16,15 +16,24 @@ import {
 	Workspace,
 	type WorkspaceId,
 	withAbortSignal,
+	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
 import { FileVaultKind } from "@earendil-works/pi-roam/v1/secrets";
 import { makeWorkspace, OneThing, Things } from "@earendil-works/pi-roam/v1/server";
 import { Secrets } from "@earendil-works/pi-roam/v1/server/secrets";
-import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
-import { ids, owner, type TestServer, testServer, within } from "@earendil-works/pi-roam/v1/testing";
+import { SessionDefaultsKind, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import {
+	ids,
+	owner,
+	TEST_MODEL_PROVIDER,
+	type TestServer,
+	testModelProvider,
+	testServer,
+	within,
+} from "@earendil-works/pi-roam/v1/testing";
 import { newRecord, OutgoingStore } from "../caller/store.ts";
-import { OutgoingKind } from "../contract.ts";
+import { IncomingKind, OutgoingKind } from "../contract.ts";
 import { randomBytes, toBase64url } from "../core/bytes.ts";
 import { DEFAULT_LIMITS, TEXT_MAX_BYTES, WAIT_MAX_MS } from "../core/limits.ts";
 import { openRequest, sealAnswer } from "../core/seal.ts";
@@ -201,6 +210,72 @@ async function caller(t: TestContext, peer: Peer) {
 	};
 }
 
+it("T6, T13 and T20: starts, follows up on and stops work through the real receiver route", async (t) => {
+	const copy = await pluginCopy();
+	const server = await testServer({ plugins: [copy.path, TEST_MODEL_PROVIDER] }, context);
+	t.after(async () => {
+		await server.close(context);
+		await copy.remove();
+	});
+	const principal = await owner(server, context);
+	const workspace = await server.host.root(async (ctx) => (await ctx.get(Things, {})).pi({}, ctx), context);
+	const provider = await testModelProvider(
+		server,
+		{ workspace, by: principal, script: ["First answer", "Follow-up answer"] },
+		context,
+	);
+	await asOwner(server, async (ctx) => {
+		const defaults = await ctx.get(OneThing, { kind: SessionDefaultsKind.name });
+		const setting = await until(defaults.thing, (thing) => thing !== "", within("session defaults", ctx));
+		const editor = withTicks(await ctx.get(SessionDefaultsKind.contract, { workspace, thing: setting }), "edit");
+		assert.ok(editor);
+		await editor.setFields({ model: { provider, model: ids.model("faux-1"), thinking: "off" } }, ctx);
+		const vault = await ctx.get(OneThing, { kind: FileVaultKind.name });
+		await until(vault.thing, (thing) => thing !== "", within("the file vault", ctx));
+
+		const place = await ctx.get(Workspace, { workspace });
+		assert.ok(place.makeThing);
+		const { thing: incoming } = await place.makeThing(
+			{ kind: IncomingKind.name, name: "Receiver", input: { limits: DEFAULT_LIMITS, lifeDays: 5 } },
+			ctx,
+		);
+		const { thing } = await place.makeThing({ kind: OutgoingKind.name, name: "Caller", input: {} }, ctx);
+		const receiver = await ctx.get(IncomingKind.contract, { workspace, thing: incoming });
+		const caller = await ctx.get(OutgoingKind.contract, { workspace, thing });
+		assert.ok(
+			receiver.offer && caller.redeem && caller.link && caller.start && caller.send && caller.stop && caller.tasks,
+		);
+		const { code } = await receiver.offer({}, ctx);
+		await caller.redeem({ code }, ctx);
+		await until(caller.link, (link) => link.state === "in-use", within("the formed link", ctx));
+
+		const task = randomUUID();
+		assert.deepEqual(await caller.start({ task, text: "First input" }, ctx), { task, state: "waiting" });
+		await until(
+			caller.tasks,
+			(rows) => rows.some((row) => row.task === task && row.state === "answered"),
+			within("the first answer", ctx),
+		);
+		const store = await ctx.get(OutgoingStore, {});
+		const afterStart = (await store.read({ thing }, ctx))?.after;
+		assert.ok(afterStart);
+
+		await caller.send({ task, input: randomUUID(), text: "Follow-up input" }, ctx);
+		const afterFollowUp = await untilFound(async () => {
+			const after = (await store.read({ thing }, ctx))?.after;
+			return after !== undefined && after.number > afterStart.number ? after : undefined;
+		});
+		assert.equal(afterFollowUp.number, afterStart.number + 1);
+		assert.deepEqual(await caller.stop({ task }, ctx), { task, state: "stopping" });
+		await until(
+			caller.tasks,
+			(rows) => rows.some((row) => row.task === task && row.state === "stopped"),
+			within("the confirmed stop", ctx),
+		);
+		assert.deepEqual(server.errors, []);
+	});
+});
+
 type Details<R> = R extends Report ? Omit<R, "task" | "number" | "id" | "at"> : never;
 
 function report<Kind extends Report["kind"]>(
@@ -210,6 +285,20 @@ function report<Kind extends Report["kind"]>(
 ) {
 	return { ...details, task, number, id: randomUUID(), at: Date.now() };
 }
+
+it("T11: a recorded no_room refusal survives restart without another start", async (t) => {
+	const peer = await scriptedReceiver(t);
+	const live = await caller(t, peer);
+	const task = randomUUID();
+	await live.start(task);
+	const start = await peer.take("start");
+	start.answer({ ok: false, forNow: false, code: "no_room", text: "No task slot is available." });
+	await live.state(task, "refused");
+	await live.restart();
+	await live.state(task, "refused");
+	assert.equal(peer.seen.filter((request) => request.op === "start").length, 1);
+	assert.deepEqual(live.errors, []);
+});
 
 it("T6, T11, T13, T14, Q6 and Q7: retries a lost start, commits each page with its cursor, and resumes an answered task", async (t) => {
 	const peer = await scriptedReceiver(t);
