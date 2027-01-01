@@ -1,7 +1,7 @@
 import type { FacetSelf } from "@earendil-works/pi-roam/v1";
 import { Sources } from "../discovery/sources.ts";
 
-/** Feeds the page harness's real server one suggestion and one independent source failure. */
+/** Gives the page harness address, directory and failure results from independent sources. */
 export function registerScriptedSources(self: FacetSelf): void {
 	self.contribute(Sources, [
 		{
@@ -9,6 +9,13 @@ export function registerScriptedSources(self: FacetSelf): void {
 			title: "Scripted source",
 			async *search() {
 				yield { source: "example", name: "Scripted Pi", address: "http://127.0.0.1:1" };
+			},
+		},
+		{
+			name: "directory",
+			title: "Directory source",
+			async *search() {
+				yield { source: "directory", name: "Listed Pi", id: "listed" };
 			},
 		},
 		{

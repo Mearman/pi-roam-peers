@@ -189,6 +189,9 @@ it("D1 D3 D4 D5: search starts on request and selecting a result only fills the 
 	await page.user.click(find);
 	await page.screen.findByText("Failing source: search failed");
 	await page.screen.findByText(/No greeting. Unverified./);
+	await page.screen.findByText("Listed Pi");
+	await page.screen.findByText(/Use a direct address to link/);
+	assert.equal(page.screen.queryByRole("button", { name: "Listed Pi" }), null);
 	await page.user.click(await page.screen.findByRole("button", { name: "Scripted Pi" }));
 	const field = page.screen.getByRole<HTMLInputElement>("textbox", { name: "Additional receiver address" });
 	assert.equal(field.value, "http://127.0.0.1:1");

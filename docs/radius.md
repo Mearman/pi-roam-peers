@@ -1,5 +1,5 @@
 # Radius and peer links
 
-Radius remote access can carry signed-in browser traffic and invitation traffic. Use a [tailnet](tailnet.md) or [local HTTPS address](local-network.md) for a peer link.
+Find Pis can show names from the caller's Radius account. These are unverified directory entries. The Radius operator can read traffic carried by Radius and impersonate hosts. Ask the receiver's administrator for an offer code and a reachable direct address, such as a [tailnet](tailnet.md) or [local HTTPS address](local-network.md).
 
-A link request uses the plugin's public HTTP route without a Radius sign-in. In Pi Roam 1.12, Radius's host link accepts anonymous invitation traffic only under the invitation path, so an unsigned-in link request cannot reach the plugin route through the relay. If an offer also shows a Radius address, check that it includes a reachable HTTPS host address for the receiver. [Pi Roam's Radius host link](https://github.com/earendil-works/pi/blob/v1.12.0/apps/roam/plugins/radius/remote-link.ts#L508-L520)
+Pi Roam 1.12.0 requires a Radius principal for the Pi page channel outside the invitation path. A public port forward allows visitors to other ports, but a forward to Pi's own port answers HTTP 404 before it reaches the plugin. See [Pi Roam's Radius host link](https://github.com/earendil-works/pi/blob/v1.12.0/apps/roam/plugins/radius/remote-link.ts#L371-L381) and [forward routing](https://github.com/earendil-works/pi/blob/v1.12.0/apps/roam/plugins/radius/remote-forward.ts#L69-L80).

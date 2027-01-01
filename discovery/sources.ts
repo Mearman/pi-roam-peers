@@ -1,8 +1,18 @@
 import { type FacetHost, keyedEntries, type PiRoamPrincipal, type TableItem } from "@earendil-works/pi-roam/v1";
 import { peersPlugin } from "../plugin.ts";
 
-/** A source's unverified suggestion. The address must be a bare origin. */
-export type Candidate = { readonly source: string; readonly name: string; readonly address: string };
+/** A source's unverified suggestion. An address is a bare origin, and a directory entry has only a source-local id. */
+export type Candidate = { readonly source: string; readonly name: string } & (
+	| { readonly address: string }
+	| { readonly id: string }
+);
+
+/** A source that could not list its entries, with a safe reason for the search page. */
+export class SourceUnavailable extends Error {
+	constructor(readonly reason: "signed-out" | "not-offered" | "unreachable") {
+		super(reason);
+	}
+}
 
 /** A server-side source. Its iterator stops its work when the search's signal aborts. */
 export type Source = {

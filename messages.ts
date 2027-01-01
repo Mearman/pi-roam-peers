@@ -97,8 +97,13 @@ export const messages = peersPlugin.messages({
 		noPeers: "No Pis found",
 		sourceFailed: (source: string) => `${source}: search failed`,
 		sourceTimedOut: (source: string) => `${source}: search timed out`,
+		sourceSignedOut: (source: string) => `${source}: signed out`,
+		sourceNotOffered: (source: string) => `${source}: Pi listing not offered`,
+		sourceUnreachable: (source: string) => `${source}: could not read the Pi listing`,
 		greeted: "Greeting answered. Unverified.",
 		notGreeted: "No greeting. Unverified.",
+		unnamedPeer: "Unnamed Pi",
+		directAddressNeeded: "Unverified. Use a direct address to link.",
 		additionalAddress: "Additional receiver address",
 		badAdditionalAddress: "Enter an HTTPS origin, or an HTTP origin on this machine.",
 		addressesFull: (address: string) =>

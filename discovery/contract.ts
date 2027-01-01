@@ -8,6 +8,13 @@ const text = str({ max: MAX_NAME_LENGTH });
 const suggestion = obj({ source: text, title: text, name: text, address: text, greeted: bool() });
 export const SearchResults = obj({
 	candidates: arr(suggestion),
-	failures: arr(obj({ source: text, title: text, reason: oneOf("failed", "timed-out") })),
+	listed: arr(obj({ source: text, title: text, name: text, id: text })),
+	failures: arr(
+		obj({
+			source: text,
+			title: text,
+			reason: oneOf("failed", "timed-out", "signed-out", "not-offered", "unreachable"),
+		}),
+	),
 });
 export type SearchResults = Static<typeof SearchResults>;

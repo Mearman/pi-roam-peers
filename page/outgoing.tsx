@@ -177,6 +177,14 @@ function DeadlineNote({ at, text }: { readonly at: number; readonly text: string
 	return usePastDeadline(at) ? <RowNote>{text}</RowNote> : null;
 }
 
+const SOURCE_FAILURE_KEYS = {
+	failed: "sourceFailed",
+	"timed-out": "sourceTimedOut",
+	"signed-out": "sourceSignedOut",
+	"not-offered": "sourceNotOffered",
+	unreachable: "sourceUnreachable",
+} as const;
+
 function PeerSearch({
 	manage,
 	choose,
@@ -217,10 +225,12 @@ function PeerSearch({
 			<Button onClick={close}>{t("closeSearch")}</Button>
 			{results === undefined && error === undefined && <RowNote>{t("searchingPeers")}</RowNote>}
 			{results?.failures.map(({ source, title, reason }) => (
-				<ErrorLine key={source} text={t(reason === "timed-out" ? "sourceTimedOut" : "sourceFailed", title)} />
+				<ErrorLine key={source} text={t(SOURCE_FAILURE_KEYS[reason], title)} />
 			))}
-			{results?.candidates.length === 0 && <RowNote>{t("noPeers")}</RowNote>}
-			{results && results.candidates.length > 0 && (
+			{results && results.candidates.length === 0 && results.listed.length === 0 && (
+				<RowNote>{t("noPeers")}</RowNote>
+			)}
+			{results && (results.candidates.length > 0 || results.listed.length > 0) && (
 				<ul style={{ overflowWrap: "anywhere" }}>
 					{results.candidates.map(({ source, title, address, name, greeted }) => (
 						<li key={JSON.stringify([source, address])}>
@@ -235,6 +245,14 @@ function PeerSearch({
 							</Button>
 							<RowNote>
 								<bdi>{address}</bdi> · <bdi>{title}</bdi> · {t(greeted ? "greeted" : "notGreeted")}
+							</RowNote>
+						</li>
+					))}
+					{results.listed.map(({ source, title, name, id }) => (
+						<li key={JSON.stringify([source, id])}>
+							<bdi>{name || t("unnamedPeer")}</bdi>
+							<RowNote>
+								<bdi>{title}</bdi> · {t("directAddressNeeded")}
 							</RowNote>
 						</li>
 					))}

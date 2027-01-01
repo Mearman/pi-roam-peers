@@ -4,7 +4,7 @@ import { parseAddress } from "../core/address.ts";
 import { CoreError } from "../core/error.ts";
 import { MAX_NAME_LENGTH, VersionsSchema } from "../core/limits.ts";
 import { HELLO_PATH, type SearchResults } from "./contract.ts";
-import type { Source } from "./sources.ts";
+import { type Source, SourceUnavailable } from "./sources.ts";
 
 const SEARCH_MS = 15_000;
 const GREETING_MS = 2_000;
@@ -74,10 +74,16 @@ export async function searchPeers(sources: readonly Source[], visit?: AbortSigna
 			const nameOfSource = text(source.name);
 			const title = text(source.title);
 			const candidates: SearchResults["candidates"] = [];
+			const listed = new Map<string, SearchResults["listed"][number]>();
 			const seen = new Set<string>();
 			const scan = async () => {
 				for await (const candidate of source.search({ signal })) {
 					signal.throwIfAborted();
+					if ("id" in candidate) {
+						const id = text(candidate.id);
+						if (!listed.has(id)) listed.set(id, { source: nameOfSource, title, name: text(candidate.name), id });
+						continue;
+					}
 					const address = originOf(candidate.address);
 					if (address === undefined || seen.has(address)) continue;
 					seen.add(address);
@@ -99,12 +105,13 @@ export async function searchPeers(sources: readonly Source[], visit?: AbortSigna
 			};
 			try {
 				await awaitWithContext(scan(), context);
-				return { candidates, failures: [] };
-			} catch {
+				return { candidates, listed: [...listed.values()], failures: [] };
+			} catch (error) {
 				visit?.throwIfAborted();
-				const reason = timeout.aborted ? "timed-out" : "failed";
+				const reason = timeout.aborted ? "timed-out" : error instanceof SourceUnavailable ? error.reason : "failed";
 				return {
 					candidates: [...candidates],
+					listed: [...listed.values()],
 					failures: [{ source: nameOfSource, title, reason }],
 				} satisfies SearchResults;
 			}
@@ -112,6 +119,7 @@ export async function searchPeers(sources: readonly Source[], visit?: AbortSigna
 	);
 	return {
 		candidates: results.flatMap(({ candidates }) => candidates).sort((a, b) => Number(b.greeted) - Number(a.greeted)),
+		listed: results.flatMap(({ listed }) => listed),
 		failures: results.flatMap(({ failures }) => failures),
 	};
 }
