@@ -18,6 +18,6 @@ Restoring a whole-machine snapshot can roll back the link records and their mark
 
 1. Keep the restored Pi stopped. Run `pi-roam paths` to find its data directory, using the same `--pi` or `--dir` as for the restored Pi if you set one. Remove `incoming.mark` and `outgoing.mark` from that directory.
 2. Start Pi. The missing marks tell Linked Pis that the records were restored. It withdraws unused offers, revokes incoming links and stops their unfinished work. It records outgoing links as closing and marks their unfinished tasks **Lost**. A task marked **Lost** may still be running on the other Pi.
-3. If any links ended on the restored Pi, open **Inbox** and acknowledge the **Linked Pis records** request listing them.
+3. If any links ended on the restored Pi, open **Inbox** and review the restore notice listing them.
 
 After any restore, use **Peer links on this Pi** in the other Pi's **Settings** to check for links made after the backup, which the restored server cannot know about. End those on the Pi that still holds them. Review any work that might still be running on the receiver before making fresh offers. See [Using Linked Pis](using.md#if-one-side-went-back-to-older-records).
