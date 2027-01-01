@@ -1,9 +1,10 @@
-// Pi 1.12's component harness refuses Pi's own files when npm places them inside the plugin's folder.
+// Pi's files stay outside the plugin for its component harness; the plugin's production dependencies stay inside for its build.
 import { spawn } from "node:child_process";
 import { cp, mkdtemp, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { dependencies } from "./plugin-dependencies.ts";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const temporary = await mkdtemp(join(tmpdir(), "peers-page-"));
@@ -13,6 +14,9 @@ try {
 		recursive: true,
 		filter: (path) => !["node_modules", ".git", "e2e"].includes(basename(path)),
 	});
+	for (const dependency of await dependencies(root)) {
+		await cp(join(root, dependency), join(plugin, dependency), { recursive: true });
+	}
 	await symlink(join(root, "node_modules"), join(temporary, "node_modules"), "dir");
 	const child = spawn(
 		process.execPath,
