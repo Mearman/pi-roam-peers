@@ -20,6 +20,7 @@ import { serveOutgoingKind } from "./caller/outgoing-kind.ts";
 import { OutgoingStore } from "./caller/store.ts";
 import { RestoreGate } from "./contract.ts";
 import { serveDiscovery } from "./discovery/index.ts";
+import { multicastSocket, type OpenMulticast } from "./discovery/mdns.ts";
 import { askOwners, RecordsNotice, restoreNoticeKey } from "./notices.ts";
 import { serveLinkInventory } from "./page/inventory.server.ts";
 import { peersPlugin } from "./plugin.ts";
@@ -30,20 +31,17 @@ import { serveReceiverRoute } from "./receiver/route.ts";
 import { IncomingStore, serveIncomingStore } from "./receiver/store.ts";
 import { serveToolsKind } from "./tools/kind.ts";
 
-export default defineFacet((host, self) => {
-	servePeers(host, self, (restore) => {
-		const runtime = restore.registry(ServerRuntime);
-		return () => runtime.value.dataDir;
-	});
-});
-
 /** Serves the peer kinds and checks the marks in the host's data directory before doing any peer work. */
 export function servePeers(
 	host: FacetHost<PiRoamPrincipal>,
 	self: FacetSelf,
-	dataDirectory: (restore: StoreSelf<PiRoamPrincipal>) => () => string,
+	dataDirectory: (restore: StoreSelf<PiRoamPrincipal>) => () => string = (restore) => {
+		const runtime = restore.registry(ServerRuntime);
+		return () => runtime.value.dataDir;
+	},
+	multicast: OpenMulticast = multicastSocket(),
 ): void {
-	serveDiscovery(host);
+	serveDiscovery(host, multicast);
 	serveRequestTypes(self, [RecordsNotice]);
 	const ready = Promise.withResolvers<void>();
 	const onward = serveOutgoingKind(host, ready.promise);
@@ -106,3 +104,5 @@ function restoreText(count: number): string {
 	const subject = count === 1 ? "1 Linked Pis link ended" : `${count} Linked Pis links ended`;
 	return `${subject} because this server's records were put back from a copy.`;
 }
+
+export default defineFacet(servePeers);

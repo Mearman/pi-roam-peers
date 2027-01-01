@@ -341,7 +341,11 @@ export async function announceLan(config: Announcement, signal: AbortSignal, ope
 }
 
 /** Replaces an announcement when its opt-in, public name or HTTPS endpoint changes. */
-export async function followLanAnnouncement(config: Watchable<Config>, context: Context): Promise<void> {
+export async function followLanAnnouncement(
+	config: Watchable<Config>,
+	context: Context,
+	open: OpenMulticast,
+): Promise<void> {
 	const watch = await config.watch(context);
 	let controller: AbortController | undefined;
 	let running: Promise<void> | undefined;
@@ -360,7 +364,7 @@ export async function followLanAnnouncement(config: Watchable<Config>, context: 
 		await running;
 		if (!next?.enabled || !next.origin || context.abortSignal?.aborted) return;
 		controller = new AbortController();
-		running = announceLan(next, controller.signal).catch((error: unknown) =>
+		running = announceLan(next, controller.signal, open).catch((error: unknown) =>
 			reportError("peers: LAN announcement", error, context),
 		);
 	};
@@ -378,8 +382,8 @@ export async function followLanAnnouncement(config: Watchable<Config>, context: 
 }
 
 /** Adds LAN browsing to the discovery registry without opening a socket. */
-export function serveLanSource(host: FacetHost<PiRoamPrincipal>): void {
+export function serveLanSource(host: FacetHost<PiRoamPrincipal>, open: OpenMulticast): void {
 	contribute(host, peersPlugin.id("lan-discovery"), (self) => {
-		self.contribute(Sources, [lanSource()]);
+		self.contribute(Sources, [lanSource(open)]);
 	});
 }
