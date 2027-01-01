@@ -1,8 +1,8 @@
 // The public v1 route: the envelope is only for routing; an open is the admission.
 
 import {
-	callerKeyOf,
 	type Ctx,
+	callerKeyOf,
 	contribute,
 	type FacetHost,
 	type PiRoamPrincipal,
