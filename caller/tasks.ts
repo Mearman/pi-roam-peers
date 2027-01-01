@@ -387,7 +387,7 @@ export function taskTables(self: Pick<StoreSelf<PiRoamPrincipal>, "table">) {
 				inputs,
 				query(Inputs).where((row) => eq(row.thing, thing)),
 			)) {
-				positions.set(`input:${row.task}:${row.record.id}`, row.position);
+				positions.set(inputNoticeId(row.task, row.record.id), row.position);
 			}
 			const ranked = rows.map((row) => {
 				const { record } = row;
