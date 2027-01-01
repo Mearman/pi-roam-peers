@@ -17,7 +17,7 @@ export function serveOutgoingKind(host: FacetHost<PiRoamPrincipal>): void {
 	serveOutgoingStore(
 		host,
 		(args, ctx) => links.resume(args, ctx),
-		(ctx) => links.clean(ctx),
+		(ctx) => links.recover(ctx),
 	);
 	thingServer(host, OutgoingKind, {
 		deleted: (thing, ctx) => links.remove(thing, ctx),

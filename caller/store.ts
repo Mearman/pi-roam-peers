@@ -73,7 +73,6 @@ const Resume = peersPlugin.job("outgoing-resume", {
 	version: 1,
 	args: Run,
 	result: obj({}),
-	persist: { resume: "rerun" },
 });
 
 /** Access to outgoing records on the local server. Only the view is projected onto the outgoing kind. */
@@ -144,7 +143,7 @@ export function newRecord(thing: ThingId, place: WorkspaceId): LinkRecord {
 export function serveOutgoingStore(
 	host: FacetHost<PiRoamPrincipal>,
 	resume: (args: Run, ctx: Ctx<PiRoamPrincipal>) => Promise<void>,
-	clean: (ctx: Ctx<PiRoamPrincipal>) => Promise<void>,
+	recover: (ctx: Ctx<PiRoamPrincipal>) => Promise<void>,
 ): void {
 	host.serve(OutgoingStore, (_params, self) => {
 		const table = self.table(Links);
@@ -154,7 +153,7 @@ export function serveOutgoingStore(
 				return {};
 			},
 		});
-		self.onLive(clean);
+		self.onLive(recover);
 		return {
 			view: self.queries(
 				table,
@@ -184,10 +183,10 @@ export function serveOutgoingStore(
 							});
 							tx.put(table, { ...row, place });
 						}, ctx);
+						return placement.workspace?.value === place;
 					} finally {
 						placement.release();
 					}
-					return true;
 				} catch (error) {
 					if (error instanceof PlaceGone || isChordError(error, "forbidden")) return false;
 					throw error;

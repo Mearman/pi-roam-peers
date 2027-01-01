@@ -161,13 +161,18 @@ export class CallerLinks {
 		await secrets.keepOnly({ thing: row.thing, tokens: tokensOf(row.progress) }, ctx);
 	}
 
-	/** On start, remove tokens orphaned by a crash between a vault put and its row commit. */
-	async clean(ctx: CtxHere): Promise<void> {
+	/** Rebuilds retry work from the rows and removes tokens orphaned between the vault write and the row commit. */
+	async recover(ctx: CtxHere): Promise<void> {
 		const store = await ctx.get(OutgoingStore, {});
 		for (const { thing } of await store.all({}, ctx)) {
 			await this.#serial(thing, async () => {
 				const current = await store.read({ thing }, ctx);
-				if (current !== null && current.run !== undefined) await this.#clean(current, ctx);
+				if (current?.run === undefined) return;
+				await this.#clean(current, ctx);
+				const { step } = current.progress;
+				if (step === "redeeming" || step === "key-stored" || step === "confirm-pending" || step === "closing") {
+					await this.#write(current, ctx, true);
+				}
 			});
 		}
 	}
@@ -462,7 +467,7 @@ export class CallerLinks {
 		}
 	}
 
-	/** Resumes one durable job until answered, ended, superseded, or locally out of time. */
+	/** Runs one link’s retry work until answered, ended, superseded, or locally out of time. */
 	async resume({ thing, run }: { thing: ThingId; run: string }, ctx: CtxHere): Promise<void> {
 		let attempt = 0;
 		while (!ctx.abortSignal?.aborted) {
