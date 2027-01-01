@@ -189,6 +189,31 @@ describe("receiver task transitions", () => {
 		}
 	});
 
+	it("T7 Q7 answers each repeated stop without changing the task, reports or pending work", () => {
+		const running = [start, making, made, placing, placed];
+		const full = { ...link, idCount: LINK_MAX_INPUTS };
+		const cases = [
+			tick(undefined, stop),
+			tick(through(start), stop),
+			tick(through(start, making, made), stop),
+			tick(through(...running), stop),
+			tick(through(...running, rest), stop),
+			tick(through(...running, failed), stop),
+			tick(through(...running, failed, stopDone), stop),
+			tick(through(...running, stop, stopDone), stop),
+			tick(through(...running, handedOn, written), stop),
+			tick(tick(undefined, start, link, link.terms.expiresAt).task, stop),
+			tick(undefined, stop, full),
+		];
+		for (const first of cases) {
+			const repeat = tick(first.task, stop, full);
+			assert.strictEqual(repeat.task, first.task);
+			assert.deepEqual(repeat.answer, first.answer);
+			assert.deepEqual(repeat.reports, []);
+			assert.deepEqual(repeat.next, first.next);
+		}
+	});
+
 	it("L3, L4, L6, L7 and C3 check live terms while preserving recorded requests on active links", () => {
 		const blocked = { ...link, terms: { ...link.terms, limits: { ...link.terms.limits, followUps: false } } };
 		const denied = tick(through(start), input, blocked);

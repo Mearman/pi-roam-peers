@@ -12,6 +12,8 @@ const mutants = {
 	"deliver-without-id": "T15",
 	"forget-refusal": "T7",
 	"settle-on-stop-ask": "T22",
+	"skip-recorded-stop": "T9",
+	"settle-overtaken-start": "T18",
 } satisfies Record<Mutation, string>;
 
 for (const mutation in mutants) {
