@@ -37,7 +37,7 @@ import {
 import { FileVaultKind } from "@earendil-works/pi-roam/v1/secrets";
 import { OneThing, Things } from "@earendil-works/pi-roam/v1/server";
 import { Sealed as SealedKey, Secrets, withSecret } from "@earendil-works/pi-roam/v1/server/secrets";
-import { IncomingEnd, IncomingLink, LifeDays, Limits } from "../contract.ts";
+import { IncomingEnd, IncomingInventoryEntry, IncomingLink, LifeDays, Limits } from "../contract.ts";
 import { fromBase64url, randomBytes, toBase64url } from "../core/bytes.ts";
 import { CoreError } from "../core/error.ts";
 import { answerRedemption, readRedemption, sameRedemption } from "../core/pairing.ts";
@@ -124,6 +124,7 @@ export const IncomingStore = peersPlugin.local("incoming-store", {
 	params: {},
 	members: {
 		links: queries(IncomingLink, { ofThing: Thing }),
+		inventory: queries(IncomingInventoryEntry, { all: obj({}) }),
 		create: method(obj({ ...ThingField, place: WorkspaceId, ...Settings })),
 		remove: method(Thing),
 		endLink: method(obj({ ...ThingField, why: IncomingEnd })),
@@ -274,6 +275,17 @@ export function serveIncomingStore(
 				{
 					ofThing: ({ thing }) => query(Links).where((row) => eq(row.thing, thing)),
 				},
+			),
+			inventory: self.queries(
+				links,
+				{
+					map: (row) => {
+						const link = shown(row);
+						return { thing: row.thing, state: link.state, why: link.state === "ended" ? link.why : undefined };
+					},
+					reads: ["thing", "offer", "link"],
+				},
+				{ all: () => query(Links) },
 			),
 			create: (row, ctx) =>
 				self.tx(async (tx) => {

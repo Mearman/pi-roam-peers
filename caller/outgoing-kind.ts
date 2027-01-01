@@ -6,7 +6,7 @@ import { OutgoingKind } from "../contract.ts";
 import { LINK_MAX_INPUTS } from "../core/limits.ts";
 import { actor, claimedAsker } from "./act.ts";
 import { CallerLinks, readCode } from "./redeem.ts";
-import { OutgoingStore, serveOutgoingStore } from "./store.ts";
+import { newRecord, OutgoingStore, serveOutgoingStore } from "./store.ts";
 
 /** Registers the outgoing link kind on `host`. */
 export function serveOutgoingKind(host: FacetHost<PiRoamPrincipal>): void {
@@ -17,6 +17,9 @@ export function serveOutgoingKind(host: FacetHost<PiRoamPrincipal>): void {
 		(ctx) => links.recover(ctx),
 	);
 	thingServer(host, OutgoingKind, {
+		making: async ({ thing, workspace }, ctx) => {
+			await (await ctx.get(OutgoingStore, {})).write({ row: newRecord(thing, workspace), start: false }, ctx);
+		},
 		deleted: (thing, ctx) => links.remove(thing, ctx),
 		implement: ({ thing, workspace, self, caller, granted }) => {
 			const store = self.get(OutgoingStore, {});

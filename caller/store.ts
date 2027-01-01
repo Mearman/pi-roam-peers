@@ -28,7 +28,17 @@ import {
 	WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import { Sealed } from "@earendil-works/pi-roam/v1/server/secrets";
-import { Asked, ContactFailure, Id, OutgoingEnd, OutgoingLink, OutgoingTask, Terms, Time } from "../contract.ts";
+import {
+	Asked,
+	ContactFailure,
+	Id,
+	OutgoingEnd,
+	OutgoingInventoryEntry,
+	OutgoingLink,
+	OutgoingTask,
+	Terms,
+	Time,
+} from "../contract.ts";
 import {
 	applyReports,
 	type CallerEvent,
@@ -113,6 +123,7 @@ export const OutgoingStore = peersPlugin.local("outgoing-store", {
 	members: {
 		view: queries(View, { at: AtThing }),
 		taskViews: queries(OutgoingTask, { at: AtThing }),
+		inventory: queries(OutgoingInventoryEntry, { all: obj({}) }),
 		read: method(AtThing, union([RecordSchema, nul()])),
 		write: method(obj({ row: RecordSchema, start: bool() })),
 		markConfirmPending: method(RecordSchema, bool()),
@@ -388,6 +399,17 @@ export function serveOutgoingStore(
 				tasks.tasks,
 				{ map: viewTask, reads: ["task", "askedAt", "endedAt", "record"] },
 				{ at: ({ thing }) => query(Tasks).where((row) => eq(row.thing, thing)) },
+			),
+			inventory: self.queries(
+				table,
+				{
+					map: ({ thing, progress, badPage }) => {
+						const link = viewOf(progress, badPage);
+						return { thing, state: link.state, why: "why" in link ? link.why : undefined };
+					},
+					reads: ["thing", "progress", "badPage"],
+				},
+				{ all: () => query(Links) },
 			),
 			read: (key, ctx) => self.tx(async (tx) => (await tx.get(table, key)) ?? null, ctx),
 			write: ({ row, start }, ctx) =>
