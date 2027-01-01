@@ -38,7 +38,7 @@ e2e/                                    two real servers, a scripted model, a pr
 | `mearman.peers.outgoing` | One link to another server, living in the place that may use it | Read (Viewer). Use: hand over, follow up, stop (people at Participant; agents at Participant). Manage: enter a code, change addresses, close (Admin, people only) |
 | `mearman.peers.tools` | The agents' tools with a switch each (`toolSwitches`), seeded in Pi | As every tool set |
 
-Both link kinds are configuration, made by people at Admin only (`make: { atLeast: admin, for: "people" }`), and are not `override` kinds. A link's agents' Use can be refused per place through Pi's own Share, which is L9.
+Both link kinds are configuration, made by people at Admin only (`make: { atLeast: admin, for: "people" }`), and are not `override` kinds. Use is taken from a person, a group or one session's agents through Pi's own Share. Pi has no row for all of a place's agents, so an outgoing link has a switch of its own for them, on for a new link, which the server checks at every ask (L9).
 
 A code never travels in a make's input, because Pi keeps inputs to the kind's schema and its docs rule secrets out. The thing is made first, then `incoming.offer()` answers the code once and `outgoing.redeem({ code })` takes it.
 
