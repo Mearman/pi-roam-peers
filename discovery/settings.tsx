@@ -48,6 +48,7 @@ export function AnnouncingSettings({
 			<label htmlFor={nameId}>
 				{t("announcementName")}
 				<Input
+					id={nameId}
 					value={draft ?? name}
 					disabled={action.pending}
 					onChange={(event) => setDraft(event.currentTarget.value)}
