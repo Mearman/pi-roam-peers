@@ -40,7 +40,7 @@ function head(number: number, task = TASK): Pick<Report, "number" | "id" | "task
 
 const accepted: Report = { kind: "accepted", ...head(1) };
 const answered: Report = { kind: "ended", ...head(2), input: TASK, answer: "an answer", cut: false };
-const stopped: Report = { kind: "stopped", ...head(3), by: "caller", cutShort: [], dropped: [], handedOn: 0 };
+const stopped: Report = { kind: "stopped", ...head(3), by: "receiver", cutShort: [], dropped: [], handedOn: 0 };
 const failed: Report = { kind: "failed", ...head(3), reason: "error", cutShort: [], dropped: [], handedOn: 0 };
 
 function waiting(): CallerTask {
@@ -147,6 +147,15 @@ describe("recording and choosing what to send", () => {
 });
 
 describe("stopping", () => {
+	it("R2 recognises a caller stop missing from this store", () => {
+		for (const event of [
+			{ kind: "refused", request: start, code: "ended", forNow: false, text: "Already stopped" },
+			report({ ...stopped, by: "caller" }),
+		] satisfies CallerEvent[]) {
+			const task = waiting();
+			assert.deepEqual(step(task, event, localTime), { task, tell: [], linkEnd: "gone-back" });
+		}
+	});
 	it("T4 T9 T20 T22 suppresses inputs immediately and records an ordered end, including a late answer", () => {
 		const task = advance(withFollowUps(), stopAsked);
 		assert.equal(task.state, "stopping");
@@ -161,7 +170,7 @@ describe("stopping", () => {
 		const result = applyReports(
 			new Map([[TASK, recorded]]),
 			undefined,
-			[accepted, answered, { ...stopped, cutShort: [FIRST] }],
+			[accepted, answered, { ...stopped, by: "caller", cutShort: [FIRST] }],
 			localTime,
 		);
 		const ended = result.tasks.get(TASK);
@@ -189,7 +198,7 @@ describe("stopping", () => {
 		const refused = advance(task, refusal);
 		assert.equal(refused.state, "stopping");
 		assert.deepEqual(nextToSend(refused), stop);
-		const result = step(refused, report({ ...stopped, ...head(1) }), localTime);
+		const result = step(refused, report({ ...stopped, ...head(1), by: "caller" }), localTime);
 		assert.equal(result.task.state, "stopped");
 		assert.deepEqual(
 			result.task.inputs.map((input) => input.phase === "ended" && input.outcome.kind),
