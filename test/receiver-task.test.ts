@@ -252,7 +252,7 @@ describe("receiver task transitions", () => {
 		const before = structuredClone(through(start, input, making, made, placing));
 		assert.deepEqual(nextWork(before), {
 			kind: "place",
-			input: { id: taskId, text: "first", digest: "first", phase: "placing", answeredAt: 80 },
+			input: { id: taskId, digest: "first", phase: "placing", answeredAt: 80 },
 		});
 		assert.strictEqual(tick(before, { ...placing, answeredAt: 90 }).task, before);
 		const result = tick(before, unknown);

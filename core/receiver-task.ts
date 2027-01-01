@@ -46,7 +46,7 @@ export type ReceiverEvent =
 	/** A snapshot across all inputs, keyed by the link and id of each direct task. An outcome with a left count is the direct task's final settlement. */
 	| { op: "handed-on"; tasks: Readonly<Record<string, HandedOnOutcome>> };
 
-type Input = { readonly id: string; readonly text: string; readonly digest: string };
+type Input = { readonly id: string; readonly digest: string };
 
 /** An accepted input's durable place in the lane, including the answer marker saved before sending it. */
 export type ReceiverInput = Input &
@@ -54,7 +54,7 @@ export type ReceiverInput = Input &
 		| { phase: "held" }
 		| { phase: "placing"; answeredAt?: number }
 		| { phase: "placed"; answeredAt?: number }
-		| { phase: "answered"; outcome: Reply }
+		| { phase: "answered" }
 		| { phase: "cut-short" | "dropped" }
 	);
 
@@ -146,7 +146,7 @@ function start(
 	event: Extract<ReceiverEvent, { op: "start" }>,
 	now: number,
 ): Change {
-	const { task: id, digest, crossed, asker, name, text } = event;
+	const { task: id, digest, crossed, asker, name } = event;
 	if (event.idHeldElsewhere) return { task, answer: refuse(link, "conflict") };
 	if (task?.kind === "task")
 		return { task, answer: task.startDigest === digest ? recorded(link) : refuse(link, "conflict") };
@@ -182,7 +182,7 @@ function start(
 			name,
 			startDigest: digest,
 			session: { phase: "none" },
-			inputs: [{ id, text, digest, phase: "held" }],
+			inputs: [{ id, digest, phase: "held" }],
 			refusedInputs: {},
 			stopRecorded: false,
 			handedOn: { pending: 0, left: [] },
@@ -212,7 +212,7 @@ function input(
 ): Change {
 	const full = link.idCount >= LINK_MAX_INPUTS;
 	if (!task) return { task, answer: refuse(link, "unknown_task") };
-	const { input: id, digest, text } = event;
+	const { input: id, digest } = event;
 	if (event.idHeldElsewhere || id === task.id) return { task, answer: refuse(link, "conflict") };
 	const refused = task.refusedInputs[id];
 	if (refused) return { task, answer: refuse(link, refused.digest === digest ? refused.reason : "conflict") };
@@ -234,7 +234,7 @@ function input(
 		task: {
 			...task,
 			state: task.state === "answered" ? "working" : task.state,
-			inputs: [...task.inputs, { id, text, digest, phase: "held" }],
+			inputs: [...task.inputs, { id, digest, phase: "held" }],
 		},
 		answer: recorded(link),
 	};
@@ -328,7 +328,7 @@ function cameToRest(
 	} else {
 		reply = { silent: true };
 	}
-	const updated = replaceInput(task, { ...item, phase: "answered", outcome: reply });
+	const updated = replaceInput(task, { id: item.id, digest: item.digest, phase: "answered" });
 	return {
 		task: { ...updated, state: nextInput(updated) ? "working" : "answered" },
 		reports: [{ kind: "ended", input: item.id, ...reply }],

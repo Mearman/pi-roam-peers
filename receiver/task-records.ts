@@ -17,15 +17,27 @@ import { RECORDED } from "../core/wire.ts";
 const Failure = oneOf("no-session", "no-model", "error", "unclear");
 const Stopper = oneOf("caller", "receiver");
 const End = union([obj({ kind: lit("stopped"), by: Stopper }), obj({ kind: lit("failed"), reason: Failure })]);
-const Input = { id: str(), text: str(), digest: str() };
+const Input = { id: str(), digest: str() };
 const AnswerMarker = { answeredAt: opt(int()) };
-const Reply = union([obj({ answer: str(), cut: bool() }), obj({ silent: lit(true) })]);
+/** The body of an answered input, including a run that wrote no reply. */
+export const InputReply = union([obj({ answer: str(), cut: bool() }), obj({ silent: lit(true) })]);
 
-export const HeldInput = union([
+const LegacyInputFields = { id: str(), text: str(), digest: str() };
+/** The combined input row kept in stores written before input bodies moved. */
+export const LegacyInput = union([
+	obj({ ...LegacyInputFields, phase: lit("held") }),
+	obj({ ...LegacyInputFields, phase: lit("placing"), ...AnswerMarker }),
+	obj({ ...LegacyInputFields, phase: lit("placed"), ...AnswerMarker }),
+	obj({ ...LegacyInputFields, phase: lit("answered"), outcome: InputReply }),
+	obj({ ...LegacyInputFields, phase: oneOf("cut-short", "dropped") }),
+]);
+
+/** The durable phase and replay fingerprint, with the answer marker for an in-flight input. */
+export const InputState = union([
 	obj({ ...Input, phase: lit("held") }),
 	obj({ ...Input, phase: lit("placing"), ...AnswerMarker }),
 	obj({ ...Input, phase: lit("placed"), ...AnswerMarker }),
-	obj({ ...Input, phase: lit("answered"), outcome: Reply }),
+	obj({ ...Input, phase: lit("answered") }),
 	obj({ ...Input, phase: oneOf("cut-short", "dropped") }),
 ]);
 
@@ -87,10 +99,12 @@ export const DeliveryState = obj({ generation: int(), held: arr(obj({ delivery: 
 
 export const LaneRow = obj({
 	metadata: TaskMetadata,
-	inputs: arr(HeldInput),
+	inputs: arr(InputState),
 	place: WorkspaceId,
 	person: PersonId,
-	link: str(),
 	ended: bool(),
 	delivery: DeliveryState,
 });
+
+/** The selected input body and its origin, supplied only while the placement intent is current. */
+export const Placement = obj({ text: str(), link: str() });

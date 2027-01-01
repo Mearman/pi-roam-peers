@@ -1,10 +1,15 @@
 import assert from "node:assert/strict";
-import { readdir, readFile } from "node:fs/promises";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { channel } from "node:diagnostics_channel";
+import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { after, before, it } from "node:test";
+import { after, before, it, type TestContext } from "node:test";
 import {
 	type Ctx,
 	BACKGROUND_CONTEXT as context,
+	contribute,
+	defineFacet,
+	method,
 	type PiRoamPrincipal,
 	sleep,
 	until,
@@ -13,6 +18,7 @@ import {
 import { Project } from "@earendil-works/pi-roam/v1/coding";
 import { FileVaultKind } from "@earendil-works/pi-roam/v1/secrets";
 import {
+	Http,
 	makeThing,
 	makeWorkspace,
 	OneThing,
@@ -25,7 +31,7 @@ import { ids, owner, type TestServer, testServer, thingsStore, within } from "@e
 import { IncomingKind } from "../contract.ts";
 import { randomBytes, toBase64url } from "../core/bytes.ts";
 import { decodeCode } from "../core/code.ts";
-import { MAX_CODE_LENGTH, MESSAGE_MAX_BYTES } from "../core/limits.ts";
+import { MAX_CODE_LENGTH, MESSAGE_MAX_BYTES, TEXT_MAX_BYTES } from "../core/limits.ts";
 import { beginRedemption, finishRedemption, readRedemption } from "../core/pairing.ts";
 import { openAnswer, sealRedemption, sealRequest } from "../core/seal.ts";
 import { type Request, readAnswer } from "../core/wire.ts";
@@ -94,8 +100,8 @@ function withdraw(link: ManagedLink) {
 	});
 }
 
-function post(body: unknown) {
-	return fetch(`http://127.0.0.1:${server.port}${RECEIVER_PATH}`, {
+function post(body: unknown, target = server) {
+	return fetch(`http://127.0.0.1:${target.port}${RECEIVER_PATH}`, {
 		method: "POST",
 		headers: { "content-type": "application/json" },
 		body: JSON.stringify(body),
@@ -106,6 +112,37 @@ async function stranger(body: unknown): Promise<void> {
 	const response = await post(body);
 	assert.equal(response.status, 404);
 	assert.equal(await response.text(), "{}");
+}
+
+async function observeReads(
+	t: TestContext,
+	target: TestServer,
+	observe: (sql: string, rows: readonly object[]) => void,
+) {
+	const { store } = (await target.host.registry(ServerRuntime, context)).value;
+	type Read<T> = Parameters<typeof store.read<T>>;
+	type Executor = Parameters<Read<unknown>[0]>[0];
+	const read = store.read.bind(store);
+	return t.mock.method(store, "read", <T>(query: Read<T>[0], call: Read<T>[1]) =>
+		read((executor) => {
+			const observed: Executor = {
+				exec: executor.exec.bind(executor),
+				run: executor.run.bind(executor),
+				runCounted: executor.runCounted.bind(executor),
+				async get<R extends object>(...args: Parameters<Executor["get"]>) {
+					const row = await executor.get<R>(...args);
+					observe(args[0], row === undefined ? [] : [row]);
+					return row;
+				},
+				async all<R extends object>(...args: Parameters<Executor["all"]>) {
+					const rows = await executor.all<R>(...args);
+					observe(args[0], rows);
+					return rows;
+				},
+			};
+			return query(observed);
+		}, call),
+	);
 }
 
 async function redeem(link: ManagedLink) {
@@ -293,6 +330,248 @@ it("F5: reconciles a vault write before commit and returns the same committed an
 	const sealed: unknown = JSON.parse(bytes);
 	const link = finishRedemption(caller.state, sealed);
 	assert.ok((await inspectLink(link.link))?.link?.pending);
+});
+
+it("Q7: lane reads and task events stay small with maximum-size follow-ups queued", async (t) => {
+	const local = await makeLink();
+	const remote = await redeem(local);
+	await request(remote, { op: "confirm" });
+	const thing = local.thing;
+	const id = toBase64url(remote.link);
+	const text = "x".repeat(TEXT_MAX_BYTES - 2);
+	const taskId = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+	let bytes = 0;
+	const read = await observeReads(t, server, (sql, rows) => {
+		if (sql.includes("incoming-input")) bytes += Buffer.byteLength(JSON.stringify(rows));
+	});
+	try {
+		await onServer(async (ctx) => {
+			const incoming = await ctx.get(IncomingStore, {});
+			await incoming.setLimits({ thing, limits: { ...LIMITS, followUps: true } }, ctx);
+			const task = taskId(1);
+			const key = { thing, task };
+			const accept = async (request: Extract<Request, { op: "start" | "input" }>) => {
+				const answer = await incoming.taskRequest({ thing, id, request, access: "allowed" }, ctx);
+				assert.equal(readAnswer(request.op, answer).ok, true);
+			};
+			await accept({ op: "start", task, text: "First", crossed: 1, asker: "Ada" });
+			assert.equal(await incoming.taskEvent({ ...key, event: { op: "making-session" } }, ctx), true);
+			assert.equal(
+				await incoming.taskEvent(
+					{
+						...key,
+						event: { op: "session-made", session: ids.session("bounded-queue"), conversation: "main" },
+					},
+					ctx,
+				),
+				true,
+			);
+			assert.equal(await incoming.taskEvent({ ...key, event: { op: "placing", input: task } }, ctx), true);
+			const measure = async () => {
+				bytes = 0;
+				assert.ok(await incoming.laneRow(key, ctx));
+				const lane = bytes;
+				bytes = 0;
+				assert.equal(await incoming.taskEvent({ ...key, event: { op: "placing", input: task } }, ctx), false);
+				return { lane, event: bytes };
+			};
+			await accept({ op: "input", task, input: taskId(2), text });
+			const small = await measure();
+			for (let n = 3; n <= 10; n++) await accept({ op: "input", task, input: taskId(n), text });
+			const large = await measure();
+			assert.deepEqual(large, small);
+			assert.ok(large.lane + large.event < TEXT_MAX_BYTES);
+			assert.equal((await incoming.placement({ ...key, input: task }, ctx))?.text, "First");
+			assert.equal(await incoming.taskEvent({ ...key, event: { op: "placed", input: task } }, ctx), true);
+			assert.equal(
+				await incoming.taskEvent(
+					{
+						...key,
+						generation: 0,
+						event: { op: "came-to-rest", input: task, outcome: { kind: "answer", text: "First reply" } },
+					},
+					ctx,
+				),
+				true,
+			);
+			const details = await incoming.taskDetails(key, ctx);
+			assert.deepEqual(details?.lastAnswer, {
+				id: task,
+				state: "answered",
+				text: "First",
+				answer: "First reply",
+				cut: false,
+			});
+			const followUp = details?.followUps[0];
+			assert.ok(followUp && "text" in followUp);
+			assert.equal(followUp.text, text);
+			assert.equal(await incoming.taskEvent({ ...key, event: { op: "placing", input: followUp.id } }, ctx), true);
+			assert.equal((await incoming.placement({ ...key, input: followUp.id }, ctx))?.text, text);
+		});
+	} finally {
+		read.mock.restore();
+	}
+});
+
+it("Q5 Q7: the receiver route never scans tasks when vault recovery fails", async (t) => {
+	const fixture = await pluginCopy();
+	const sourceFile = join(fixture.path, "receiver", "store.ts");
+	const source = await readFile(sourceFile, "utf8");
+	const keep = "await secrets.keepOnly({ thing: row.thing, tokens }, ctx);";
+	assert.ok(source.includes(keep));
+	await writeFile(
+		sourceFile,
+		`import { channel } from "node:diagnostics_channel";\n${source.replace(
+			keep,
+			`
+			const failure = channel("peers-test-vault-recovery");
+			if (failure.hasSubscribers) {
+				failure.publish(null);
+				throw new Error("Test vault recovery failed");
+			}
+			${keep}
+		`,
+		)}`,
+	);
+	const inRoute = new AsyncLocalStorage<boolean>();
+	let target = await testServer(
+		{
+			plugins: [fixture.path],
+			facets: [
+				{
+					name: "test.receiver-reads",
+					facet: defineFacet((host) =>
+						contribute(host, "test.receiver-reads", (self) =>
+							self.contribute(Http, {
+								wraps: [
+									{
+										name: "receiver read scope",
+										phase: "observe",
+										scope: "all",
+										route: `POST ${RECEIVER_PATH}`,
+										wrap: (request, next) => inRoute.run(true, () => next(request)),
+									},
+								],
+							}),
+						),
+					),
+				},
+			],
+		},
+		context,
+	);
+	const fault = channel("peers-test-vault-recovery");
+	const failed = Promise.withResolvers<void>();
+	const onFault = () => failed.resolve();
+	t.after(async () => {
+		fault.unsubscribe(onFault);
+		await target.close(context);
+		await fixture.remove();
+	});
+	await target.host.root(async (ctx) => {
+		const incoming = await ctx.get(IncomingStore, {});
+		await incoming.recover(ctx);
+		const things = await ctx.get(Things, {});
+		await incoming.create(
+			{
+				thing: ids.thing("recovery-test"),
+				place: await things.pi({}, ctx),
+				limits: LIMITS,
+				lifeDays: LIFE_DAYS,
+			},
+			ctx,
+		);
+	}, context);
+	fault.subscribe(onFault);
+	target = await target.restart(context);
+	await failed.promise;
+	let scans = 0;
+	await observeReads(t, target, (sql) => {
+		if (inRoute.getStore() && sql.includes("incoming-tasks")) scans++;
+	});
+	const message = sealRequest(randomBytes(32), randomBytes(16), { op: "confirm" }).message;
+	const responses = [];
+	for (let attempt = 0; attempt < 3; attempt++) {
+		const response = await post(message, target);
+		responses.push({ status: response.status, body: await response.text() });
+	}
+	assert.equal(scans, 0);
+	assert.deepEqual(
+		responses,
+		Array.from({ length: 3 }, () => ({ status: 404, body: "{}" })),
+	);
+});
+
+it("T4 T7 V4: startup moves old input bodies and keeps their order, answers and refusals", async (t) => {
+	const fixture = await pluginCopy();
+	t.after(() => fixture.remove());
+	const entry = join(fixture.path, "server.ts");
+	const production = await readFile(entry, "utf8");
+	const definitions = join(fixture.path, "receiver", "tasks.ts");
+	await writeFile(definitions, `${await readFile(definitions, "utf8")}\nexport { InputsV2, Tasks };\n`);
+	const key = { thing: ids.thing("old-inputs"), task: "00000000-0000-4000-8000-000000000001" };
+	const followUp = "00000000-0000-4000-8000-000000000002";
+	const refused = "00000000-0000-4000-8000-000000000003";
+	const legacyDeclaration =
+		'const LegacyStore = peersPlugin.local("incoming-store", { version: 1, params: {}, members: { seed: method() } });';
+	const LegacyStore = peersPlugin.local("incoming-store", { version: 1, params: {}, members: { seed: method() } });
+	await writeFile(
+		entry,
+		`
+import { defineFacet, method } from "@earendil-works/pi-roam/v1";
+import { peersPlugin } from "./plugin.ts";
+import { InputsV2, Tasks } from "./receiver/tasks.ts";
+${legacyDeclaration}
+export default defineFacet((host) => {
+	host.serve(LegacyStore, (_params, self) => {
+		const inputs = self.table(InputsV2);
+		const tasks = self.table(Tasks);
+		return { seed: (ctx) => self.tx(async (tx) => {
+			const key = ${JSON.stringify(key)};
+			const followUp = ${JSON.stringify(followUp)};
+			const refused = ${JSON.stringify(refused)};
+			tx.put(tasks, {
+				...key, recorded: true, askedAt: 1,
+				metadata: {
+					kind: "task", id: key.task, state: "working", crossed: 1, asker: "Ada", startDigest: "first",
+					session: { phase: "made", id: "old-session", conversation: "1" },
+					stopRecorded: false, handedOn: { pending: 0, left: [] }, awaitingSettlement: false,
+				},
+				delivery: { generation: 0, held: [] },
+			});
+			tx.put(inputs, {
+				...key, position: 0, id: key.task, answered: true,
+				input: { id: key.task, phase: "answered", digest: "first", text: "Old first input", outcome: { answer: "Old reply", cut: false } },
+			});
+			tx.put(inputs, {
+				...key, position: 1, id: followUp,
+				input: { id: followUp, phase: "placing", digest: "second", text: "Old follow-up", answeredAt: 3 },
+			});
+			tx.put(inputs, { ...key, position: -1, id: refused, refusal: { digest: "third", reason: "not_allowed" } });
+			return null;
+		}, ctx) };
+	});
+});
+`,
+	);
+	let target = await testServer({ plugins: [fixture.path] }, context);
+	t.after(() => target.close(context));
+	await target.host.root(async (ctx) => (await ctx.get(LegacyStore, {})).seed(ctx), context);
+	await writeFile(entry, production);
+	target = await target.restart(context);
+	await target.host.root(async (ctx) => {
+		const incoming = await ctx.get(IncomingStore, {});
+		await incoming.recover(ctx);
+		const answered = { id: key.task, text: "Old first input", state: "answered", answer: "Old reply", cut: false };
+		assert.deepEqual(await incoming.taskDetails(key, ctx), {
+			first: answered,
+			lastAnswer: answered,
+			followUps: [
+				{ id: refused, state: "refused", refusal: "not_allowed" },
+				{ id: followUp, text: "Old follow-up", state: "accepted" },
+			],
+		});
+	}, context);
 });
 
 it("F2 F5: only one of two concurrent redemptions can create a link, in twenty races", async () => {

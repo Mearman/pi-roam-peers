@@ -60,7 +60,7 @@ import { peersPlugin } from "../plugin.ts";
 import { markTransactions, restoreMembers } from "./mark.ts";
 import { CONFIRM_LIFETIME_MS, makeOffer, redemptionOffer } from "./offer.ts";
 import { taskSessions } from "./session.ts";
-import { LaneEvent, LaneRow, TaskKey, TaskKeyFields } from "./task-records.ts";
+import { LaneEvent, LaneRow, Placement, TaskKey, TaskKeyFields } from "./task-records.ts";
 import { Access, DeliveryKey, LaneIndex, ReportCursor, ReportPage, taskRecords } from "./tasks.ts";
 
 const SealedFields = { v: lit(VERSION), salt: str(), box: str() };
@@ -136,7 +136,7 @@ const nullable = <S extends Schema>(schema: S) => union([schema, nul()]);
 
 /** The receiver's local store and the only writer of incoming link records. */
 export const IncomingStore = peersPlugin.local("incoming-store", {
-	version: 1,
+	version: 2,
 	params: {},
 	members: {
 		...restoreMembers,
@@ -167,6 +167,8 @@ export const IncomingStore = peersPlugin.local("incoming-store", {
 		taskEvent: method(obj({ ...TaskKeyFields, event: LaneEvent, generation: opt(int()) }), bool()),
 		receivedTaskOf: method(obj({ session: SessionId }), union([TaskKey, lit("blocked"), nul()])),
 		laneRow: method(TaskKey, nullable(LaneRow)),
+		placement: method(obj({ ...TaskKeyFields, input: str() }), nullable(Placement)),
+		deliveryGeneration: method(TaskKey, nullable(int())),
 		laneIndex: method(undefined, LaneIndex),
 		reportPage: method(obj({ ...ThingField, id: str(), after: opt(ReportCursor) }), nullable(ReportPage)),
 		take: method(DeliveryKey, bool()),
@@ -284,6 +286,7 @@ export function serveIncomingStore(
 
 		const recover = async (ctx: Ctx): Promise<null> => {
 			recovered ??= (async () => {
+				await tasks.moveInputBodies(ctx);
 				await tasks.recoverOrigins(ctx);
 				let after: Row["thing"] | undefined;
 				for (;;) {
@@ -552,7 +555,6 @@ export function serveIncomingStore(
 									: null;
 							}, ctx);
 						}
-						await recover(ctx);
 						const formed = await withReceiverKey(ctx, { thing, token: offer.privateKey }, (privateKey) =>
 							answerRedemption(
 								{

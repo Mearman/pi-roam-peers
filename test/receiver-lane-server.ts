@@ -148,6 +148,8 @@ async function formOutgoing(code: string) {
 	}, context);
 	return server.host.root(
 		async (ctx) => {
+			const vault = await ctx.get(OneThing, { kind: FileVaultKind.name });
+			await until(vault.thing, (value) => value !== "", within("the file vault", ctx));
 			const outgoing = withTicks(await ctx.get(OutgoingKind.contract, { thing, workspace: place }), "manage");
 			assert.ok(outgoing);
 			await outgoing.redeem({ code }, ctx);
