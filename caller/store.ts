@@ -7,6 +7,7 @@ import {
 	evolveTable,
 	type FacetHost,
 	int,
+	invalid,
 	isChordError,
 	json,
 	lit,

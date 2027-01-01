@@ -571,7 +571,7 @@ it("T6, T9, T11, T13 and T20: hard kills preserve asks, confirmations and report
 	stop.answer({ ok: true, recorded: true });
 	await stopping.killed();
 
-	const settled = await boot("none");
+	const settled = await boot("page");
 	const after = await peer.take("reports");
 	assert.deepEqual(after.request, resumedPage.request);
 	await settled.reply("stopping", "stopping");
@@ -586,10 +586,13 @@ it("T6, T9, T11, T13 and T20: hard kills preserve asks, confirmations and report
 		dropped: [],
 	});
 	after.answer({ ok: true, reports: [stopped] });
-	await settled.reply("stopped", "stopped");
+	await settled.killed();
+
+	const recovered = await boot("none");
+	await recovered.reply("stopped", "stopped");
 	assert.equal(peer.seen.filter((request) => request.op === "start").length, 2);
 	assert.equal(peer.seen.filter((request) => request.op === "input").length, 2);
-	await settled.close();
+	await recovered.close();
 });
 
 it("T6 and T9: after a stop and a crash, a start that never went on the wire stays unsent", async (t) => {
