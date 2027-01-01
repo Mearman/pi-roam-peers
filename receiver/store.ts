@@ -5,6 +5,8 @@ import {
 	bool,
 	type Context,
 	type Ctx,
+	cached,
+	cachedFacts,
 	eq,
 	type FacetHost,
 	gt,
@@ -38,6 +40,7 @@ import {
 import { FileVaultKind } from "@earendil-works/pi-roam/v1/secrets";
 import { OneThing, Things } from "@earendil-works/pi-roam/v1/server";
 import { Sealed as SealedKey, Secrets, withSecret } from "@earendil-works/pi-roam/v1/server/secrets";
+import { FirstTask, OnwardLink, ReachedSession, TaskOrigin } from "../caller/chain.ts";
 import {
 	Id,
 	IncomingEnd,
@@ -161,7 +164,15 @@ export const IncomingStore = peersPlugin.local("incoming-store", {
 		reportPage: method(obj({ ...ThingField, id: str(), after: opt(ReportCursor) }), nullable(ReportPage)),
 		take: method(DeliveryKey, bool()),
 		releaseDelivery: method(DeliveryKey),
+		rememberReaches: method(arr(ReachedSession)),
 		firstTaskAt: method(undefined, nullable(int())),
+		chainFacts: cached(
+			cachedFacts({
+				origins: { row: TaskOrigin, key: ["session"] },
+				history: { row: FirstTask, key: ["key"] },
+				links: { row: OnwardLink, key: ["thing"] },
+			}),
+		),
 		recover: method(),
 		sweep: method(),
 	},
@@ -215,6 +226,15 @@ export function serveIncomingStore(
 	host.serve(IncomingStore, (_params, self) => {
 		const links = self.table(Links);
 		const tasks = taskRecords(self, links, Links, linkEnded, endLink);
+		const chainLinks = self.cache(links, {
+			columns: ["thing", "limits", "link"],
+			schema: OnwardLink,
+			map: ({ thing, limits, link }) => ({
+				thing,
+				onward: limits.onward,
+				until: link === undefined || link.expired || link.ended !== undefined ? 0 : link.expiresAt,
+			}),
+		});
 		let recovered: Promise<void> | undefined;
 
 		async function endLink(
@@ -245,6 +265,7 @@ export function serveIncomingStore(
 
 		const recover = async (ctx: Ctx): Promise<null> => {
 			recovered ??= (async () => {
+				await tasks.recoverOrigins(ctx);
 				let after: Row["thing"] | undefined;
 				for (;;) {
 					const cursor = after;
@@ -283,6 +304,11 @@ export function serveIncomingStore(
 
 		return {
 			...tasks.methods,
+			receivedTaskOf: async (key, ctx) => {
+				await recover(ctx);
+				return tasks.methods.receivedTaskOf(key, ctx);
+			},
+			chainFacts: { ...tasks.facts, links: chainLinks },
 			links: self.queries(
 				links,
 				{ map: shown, reads: ["offer", "link", "limits", "lifeDays"] },

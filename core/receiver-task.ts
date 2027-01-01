@@ -1,4 +1,4 @@
-import { ANSWER_MAX_BYTES, LINK_MAX_INPUTS } from "./limits.ts";
+import { ANSWER_MAX_BYTES, LINK_MAX_INPUTS, MAX_LINKS_CROSSED } from "./limits.ts";
 import { type Answer, cutText, isForNow, type RefusalCode, type Report, type Request, type Terms } from "./wire.ts";
 
 type TaskRequest = Extract<Request, { op: "start" | "input" | "stop" }>;
@@ -116,8 +116,6 @@ const REFUSAL_TEXT: Record<RefusalCode, string> = {
 	revoked: "The link was revoked.",
 	gone_back: "The link's records went back.",
 };
-
-const MAX_LINKS_CROSSED = 3;
 
 function transient(code: RefusalCode): code is TransientCode {
 	return isForNow(code);

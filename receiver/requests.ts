@@ -3,6 +3,7 @@ import {
 	type Ctx,
 	contribute,
 	type FacetHost,
+	type Host,
 	isChordError,
 	type PiRoamPrincipal,
 	type ThingId,
@@ -34,7 +35,7 @@ export function serveReceiverRequests(
 	host: FacetHost<PiRoamPrincipal>,
 	route: ReturnType<typeof serveReceiverRoute>,
 	hook?: LaneHook,
-	onward?: OnwardWork,
+	onward?: (server: Host<PiRoamPrincipal>) => OnwardWork,
 ) {
 	const polls = new Map<ThingId, Poll>();
 	const ready = Promise.withResolvers<ReturnType<typeof receiverLane>>();
@@ -44,7 +45,7 @@ export function serveReceiverRequests(
 		const runtime = self.registry(ServerRuntime);
 		self.onLive(async (ctx) => {
 			const server = runtime.value.host;
-			const lane = receiverLane(server, ctx, notifyReports, hook, onward);
+			const lane = receiverLane(server, ctx, notifyReports, hook, onward?.(server));
 			await (await ctx.get(IncomingStore, {})).recover(ctx);
 			await lane.recover();
 			live = lane;

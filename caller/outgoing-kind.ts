@@ -1,14 +1,22 @@
 // Links to other servers on the server facet. Formation and closing are backed by the caller store.
 
-import type { FacetHost, PiRoamPrincipal } from "@earendil-works/pi-roam/v1";
+import {
+	type Ctx,
+	type FacetHost,
+	type Host,
+	isChordError,
+	type PiRoamPrincipal,
+	type SessionId,
+} from "@earendil-works/pi-roam/v1";
 import { ServerRuntime, thingServer } from "@earendil-works/pi-roam/v1/server";
 import { OutgoingKind, TASK_PAGE_SIZE } from "../contract.ts";
+import type { OnwardWork } from "../receiver/lane.ts";
 import { actor, claimedAsker } from "./act.ts";
 import { CallerLinks, readCode } from "./redeem.ts";
 import { newRecord, OutgoingStore, serveOutgoingStore } from "./store.ts";
 
 /** Registers the outgoing link kind on `host`. */
-export function serveOutgoingKind(host: FacetHost<PiRoamPrincipal>): void {
+export function serveOutgoingKind(host: FacetHost<PiRoamPrincipal>): (server: Host<PiRoamPrincipal>) => OnwardWork {
 	const links = new CallerLinks();
 	serveOutgoingStore(
 		host,
@@ -44,5 +52,41 @@ export function serveOutgoingKind(host: FacetHost<PiRoamPrincipal>): void {
 				stop: (args, ctx) => links.ask(thing, { ...args, op: "stop" }, asker, ctx),
 			};
 		},
+	});
+	const children = async (session: SessionId, ctx: Ctx) =>
+		(await ctx.get(OutgoingStore, {})).onwardChildren(session, ctx);
+	return (server) => ({
+		helpers: (session, ctx) =>
+			server.root(async (call) => (await call.get(OutgoingStore, {})).onwardHelpers(session, call), ctx),
+		open: (session, ctx) =>
+			server.root(async (call) => (await children(session, call)).filter((child) => child.open).length, ctx),
+		outcomes: (session, ctx) =>
+			server.root(
+				async (call) =>
+					(await children(session, call)).map(({ thing, task, outcome }) => ({
+						id: JSON.stringify([thing, task]),
+						outcome: outcome === "ended" ? { left: 0 } : outcome,
+					})),
+				ctx,
+			),
+		stop: (session, ctx) =>
+			server.root(async (call) => {
+				for (const { thing, task, active } of await children(session, call)) {
+					if (!active) continue;
+					try {
+						await links.ask(
+							thing,
+							{ op: "stop", task },
+							{ key: "server", agent: false, use: false, manage: true },
+							call,
+						);
+					} catch (error) {
+						if (!isChordError(error, "invalid")) throw error;
+						// Closing already requests the receiver to stop all work on the link.
+						const store = await call.get(OutgoingStore, {});
+						if ((await store.read({ thing }, call))?.progress.step === "formed") throw error;
+					}
+				}
+			}, ctx),
 	});
 }

@@ -36,11 +36,11 @@ before(async () => {
 	plugin = await pluginCopy();
 	const entry = join(plugin.path, "server.ts");
 	const source = await readFile(entry, "utf8");
-	const call = "serveReceiverRequests(host, serveReceiverRoute(host))";
+	const call = "serveReceiverRequests(host, serveReceiverRoute(host), undefined, onward)";
 	assert.ok(source.includes(call));
 	await writeFile(
 		entry,
-		`import { testBoundary } from "./test-boundary.ts";\n${source.replace(call, `${call.slice(0, -1)}, testBoundary)`)}`,
+		`import { testBoundary } from "./test-boundary.ts";\n${source.replace(call, call.replace("undefined", "testBoundary"))}`,
 	);
 	await writeFile(
 		join(plugin.path, "test-boundary.ts"),

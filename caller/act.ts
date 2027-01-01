@@ -5,6 +5,7 @@ import type { Asked } from "../contract.ts";
 import { startTask, step } from "../core/caller-task.ts";
 import { NameSchema, TEXT_MAX_BYTES } from "../core/limits.ts";
 import { sizeOf } from "../core/wire.ts";
+import type { Permission } from "./chain.ts";
 import type { LinkRecord } from "./store.ts";
 import type { TaskRequest, TaskTables } from "./tasks.ts";
 
@@ -37,7 +38,7 @@ export function claimedAsker(principal: Principal | undefined): string {
 	return principal?.kind === "worker" ? "Session's agents" : "Server";
 }
 
-/** Checks and records one ask in the same transaction, including the local check for a session's right to act. */
+/** Checks and records one ask. A new agent ask with no decision yet returns undefined without recording it. */
 export async function recordAsk(
 	tx: Tx,
 	tables: TaskTables,
@@ -45,7 +46,9 @@ export async function recordAsk(
 	request: TaskRequest,
 	actor: Actor,
 	now: number,
-): Promise<Asked> {
+	check: () => Permission | undefined,
+	onward: (parent: NonNullable<Permission["parent"]>) => void,
+): Promise<Asked | undefined> {
 	const found = await tables.read(tx, link.thing, request.task);
 	const ownTask = actor.agent && found?.record.asker === actor.key;
 	if (request.op === "stop") {
@@ -60,7 +63,11 @@ export async function recordAsk(
 			if (found.record.asker !== actor.key) throw forbidden("This task belongs to another asker.");
 			return { task: found.task, state: found.record.state };
 		}
-		const task = startTask(request, actor.key);
+		const permission = check();
+		if (permission === undefined) return undefined;
+		const { crossed, parent } = permission;
+		const task = startTask({ ...request, crossed }, actor.key);
+		if (parent !== undefined) onward(parent);
 		tables.save(tx, { thing: link.thing, task: task.id, askedAt: now, attempts: 0 }, task, now);
 		return { task: task.id, state: task.state };
 	}
@@ -71,6 +78,7 @@ export async function recordAsk(
 		if (previous.stop !== undefined || found.endedAt !== undefined) {
 			throw invalid("args", "A task that is ending cannot take a new input.");
 		}
+		if (check() === undefined) return undefined;
 	}
 	const change = step(
 		previous,

@@ -20,6 +20,9 @@ export const DEFAULT_LIMITS: Readonly<Limits> = { followUps: true, tasksAtOnce: 
 /** How many days after the redemption of its offer a link nobody changed stops accepting new work (L4). */
 export const DEFAULT_LIFE_DAYS = 30;
 
+/** The most links an onward task may cross (C3). */
+export const MAX_LINKS_CROSSED = 3;
+
 /** The furthest ahead an expiry is ever set, in days (L6). */
 export const MAX_LIFE_DAYS = 365;
 
