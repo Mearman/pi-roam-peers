@@ -47,18 +47,22 @@ export function makeOffer({ receiver, origins, limits, lifeDays, now }: OfferDet
 		const addresses: Address[] = [];
 		const omittedAddresses: string[] = [];
 		let code: string | undefined;
-		for (const origin of origins) {
+		for (const [index, origin] of origins.entries()) {
 			if (addresses.length >= MAX_ADDRESSES) {
-				omittedAddresses.push(origin);
-				continue;
+				omittedAddresses.push(...origins.slice(index));
+				break;
 			}
 			try {
 				const address = parseAddress(origin);
 				code = encodeCode({ ...offer, addresses: [...addresses, address] });
 				addresses.push(address);
 			} catch (error) {
-				if (!(error instanceof CoreError && (error.code === "bad-code" || error.code === "bad-address")))
-					throw error;
+				if (!(error instanceof CoreError)) throw error;
+				if (error.code === "bad-code") {
+					omittedAddresses.push(...origins.slice(index));
+					break;
+				}
+				if (error.code !== "bad-address") throw error;
 				omittedAddresses.push(origin);
 			}
 		}

@@ -28,8 +28,11 @@ import {
 	str,
 	ThingId,
 	union,
+	until,
 	WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
+import { FileVaultKind } from "@earendil-works/pi-roam/v1/secrets";
+import { OneThing } from "@earendil-works/pi-roam/v1/server";
 import { Secrets, valueUnavailable, withSecret } from "@earendil-works/pi-roam/v1/server/secrets";
 import { IncomingEnd, IncomingLink, LifeDays, Limits } from "../contract.ts";
 import { fromBase64url, randomBytes, toBase64url } from "../core/bytes.ts";
@@ -168,7 +171,7 @@ export function serveIncomingStore(host: FacetHost<PiRoamPrincipal>): void {
 		let recovered: Promise<void> | undefined;
 
 		const recover = async (ctx: Ctx): Promise<null> => {
-			recovered ??= (async () => {
+			const work = (recovered ??= (async () => {
 				let after: Row["thing"] | undefined;
 				for (;;) {
 					const cursor = after;
@@ -186,11 +189,11 @@ export function serveIncomingStore(host: FacetHost<PiRoamPrincipal>): void {
 					}
 					if (page.items.length < BATCH_SIZE) return;
 				}
-			})();
+			})());
 			try {
-				await recovered;
+				await work;
 			} catch (error) {
-				recovered = undefined;
+				if (recovered === work) recovered = undefined;
 				throw error;
 			}
 			return null;
@@ -222,6 +225,9 @@ export function serveIncomingStore(host: FacetHost<PiRoamPrincipal>): void {
 				if (current === undefined || current.link !== undefined)
 					throw invalid("args", "This link cannot be offered");
 				await recover(ctx);
+				// Secrets.put requires the built-in vault's seed to have completed, even after a vault migration.
+				const vault = await ctx.get(OneThing, { kind: FileVaultKind.name });
+				await until(vault.thing, (id) => id !== "", ctx);
 				const secrets = await ctx.get(Secrets, {});
 				const { offer, privateKey, code, omittedAddresses } = makeOffer({
 					...current,
