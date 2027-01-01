@@ -43,7 +43,7 @@ type Props = ThingSettingsProps<typeof OutgoingKind, typeof OUTGOING_READ>;
 type Manage = Access<typeof OutgoingKind.contract, "manage">;
 
 /** Shows the caller's view of the link and the controls a manager can use. */
-export function OutgoingSettings({ held, readOnly }: Props) {
+export function OutgoingSettings({ held, readOnly, thing }: Props) {
 	const { t } = useMessages(messages);
 	const { link, agentsMayUse } = held.data;
 	const manage = readOnly ? undefined : held.can.manage;
@@ -61,10 +61,12 @@ export function OutgoingSettings({ held, readOnly }: Props) {
 					/>
 				</RowList>
 			)}
-			{manage && (link.state === "new" || link.state === "failed") && <CodeEntry key={link.state} manage={manage} />}
+			{manage && (link.state === "new" || link.state === "failed") && (
+				<CodeEntry key={`${thing}-${link.state}`} manage={manage} />
+			)}
 			{manage && (link.state === "in-use" || link.state === "expired") && (
 				<>
-					<AddressEdit addresses={link.addresses} manage={manage} />
+					<AddressEdit key={thing} addresses={link.addresses} manage={manage} />
 					<ConfirmPopover
 						trigger={
 							<Button semantic="negative" disabled={action.pending}>
@@ -286,6 +288,7 @@ function CodeEntry({ manage }: { readonly manage: Manage }) {
 			/>
 			<Input
 				aria-label={t("additionalAddress")}
+				placeholder={t("additionalAddress")}
 				autoComplete="off"
 				spellCheck={false}
 				value={addressText}
