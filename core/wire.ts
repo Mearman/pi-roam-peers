@@ -98,6 +98,8 @@ const RequestSchema = union([
 		crossed: ordinal(),
 		/** Who asked, as the caller states it (V2). */
 		asker: NameSchema,
+		/** The task's name, as the caller gave it. */
+		name: opt(NameSchema),
 		text: TextSchema,
 	}),
 	obj({ op: lit("input"), task: IdSchema, input: IdSchema, text: TextSchema }),
