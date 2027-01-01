@@ -12,8 +12,8 @@ Link limits control which work a receiving Pi accepts. Choose the receiving proj
 
 Restoring a snapshot of a whole machine can restore both the link records and the separate marks that say how far those records had progressed. Work performed since the snapshot can run again, be refused or be dropped. A revoked link can come back and an agent can ask again for work it already requested. Ending links on the machine before restoring it leaves those ends outside the snapshot.
 
-[W27](work.md#w27-a-server-restored-from-a-backup) adds the restore marks and automatic recovery. With W27 installed, keep Pi stopped after restoring the machine and remove the peer-link mark files for both stores before starting it. Pi then knows the records were restored. It withdraws unused offers, revokes incoming links and stops their unfinished work. It records outgoing links as closing and marks their unfinished tasks **Lost**. A task marked **Lost** may still be running on the other Pi.
-
-Until W27 ships, end the affected links on the other Pi before bringing a restored server back online. If the restored Pi was the receiver, use **Close link** and **Give up** if the close cannot be confirmed. If it was the caller, use **Revoke link** on the receiving Pi.
+1. Keep the restored Pi stopped. In that Pi's data directory, remove `incoming.mark` and `outgoing.mark`. If the Pi was started with `--dir`, that is its data directory.
+2. Start Pi. The missing marks tell Linked Pis that the records were restored. It withdraws unused offers, revokes incoming links and stops their unfinished work. It records outgoing links as closing and marks their unfinished tasks **Lost**. A task marked **Lost** may still be running on the other Pi.
+3. If any links ended on the restored Pi, open **Inbox** and acknowledge the **Linked Pis records** request listing them.
 
 After any restore, use **Peer links on this Pi** in the other Pi's **Settings** to check for links made after the backup, which the restored server cannot know about. End those on the Pi that still holds them. Review any work that might still be running on the receiver before making fresh offers. See [Using Linked Pis](using.md#if-one-side-went-back-to-older-records).
