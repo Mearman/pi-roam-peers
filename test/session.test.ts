@@ -1,7 +1,15 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, it } from "node:test";
-import { BACKGROUND_CONTEXT as context, type SessionId, until, Workspace, withTicks } from "@earendil-works/pi-roam/v1";
+import {
+	BACKGROUND_CONTEXT as background,
+	type Context,
+	type SessionId,
+	until,
+	Workspace,
+	withAbortSignal,
+	withTicks,
+} from "@earendil-works/pi-roam/v1";
 import { type ConversationKey, drawnInput } from "@earendil-works/pi-roam/v1/harness";
 import { OneThing, Things } from "@earendil-works/pi-roam/v1/server";
 import { AgentConversation, SessionControl, SessionDefaultsKind } from "@earendil-works/pi-roam/v1/sessions";
@@ -9,6 +17,7 @@ import {
 	ids,
 	owner,
 	TEST_MODEL_PROVIDER,
+	type TestHarness,
 	type TestServer,
 	testHarness,
 	testModelProvider,
@@ -18,14 +27,22 @@ import { fauxAssistantMessage } from "@earendil-works/pi-roam/v1/worker";
 import { taskSessions } from "../receiver/session.ts";
 
 let server: TestServer;
+let context: Context;
+let harness: TestHarness | undefined;
 const LINK = { link: "the-link", name: "The workshop", task: randomUUID() };
 
-beforeEach(async () => {
+beforeEach(async (t) => {
+	context = withAbortSignal(background, t.signal);
+	harness = undefined;
 	server = await testServer({ plugins: [TEST_MODEL_PROVIDER] }, context);
 });
 
 afterEach(async () => {
-	await server.close(context);
+	try {
+		await harness?.close(background);
+	} finally {
+		await server.close(background);
+	}
 });
 
 async function world(open = () => 0, script?: readonly string[]) {
@@ -152,9 +169,9 @@ it("T5: waits for onward work after the model has answered", async () => {
 	assert.deepEqual(await resting, { kind: "answer", text: "Answer after onward work" });
 });
 
-it("T5: reports a model error without its diagnostic text", async (t) => {
+it("T5: reports a model error without its diagnostic text", async () => {
 	const h = await testHarness(server, { plugins: [], settings: "agent thing" }, context);
-	t.after(() => h.close(context));
+	harness = h;
 	const { session } = h;
 	const { sessions } = await world();
 	const conversation = await sessions.conversation(session);
@@ -164,9 +181,9 @@ it("T5: reports a model error without its diagnostic text", async (t) => {
 	assert.deepEqual(await sessions.rest({ session, conversation, since }, context), { kind: "error", reason: "error" });
 });
 
-it("T19 T21: distinguishes a person's Stop from the lane's Stop", async (t) => {
+it("T19 T21: distinguishes a person's Stop from the lane's Stop", async () => {
 	const h = await testHarness(server, { plugins: [], settings: "agent thing" }, context);
-	t.after(() => h.close(context));
+	harness = h;
 	const { session } = h;
 	const { sessions, person } = await world();
 	const conversation = await sessions.conversation(session);
@@ -175,13 +192,13 @@ it("T19 T21: distinguishes a person's Stop from the lane's Stop", async (t) => {
 		const started = Promise.withResolvers<void>();
 		h.respond([
 			async (_request, options) => {
+				started.resolve();
 				const signal = options?.signal;
 				assert.ok(signal);
 				const aborted = new Promise<void>((resolve) => {
 					if (signal.aborted) resolve();
 					else signal.addEventListener("abort", () => resolve(), { once: true });
 				});
-				started.resolve();
 				await aborted;
 				return fauxAssistantMessage("", { stopReason: "aborted" });
 			},
