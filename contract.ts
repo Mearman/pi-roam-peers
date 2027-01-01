@@ -171,8 +171,16 @@ export const Terms = obj({ ...receiver, lifeDays: LifeDays });
 /** The terms a code states (see `Terms`). */
 export type Terms = Static<typeof Terms>;
 
+/** An offer preview, including the code's own deadline by the receiver's clock. */
+export const OfferPreview = obj({ ...receiver, lifeDays: LifeDays, codeExpiresAt: Time });
+export type OfferPreview = Static<typeof OfferPreview>;
+
 /** A task's state at the receiver (design 6.1). */
 export const IncomingTaskState = oneOf("accepted", "working", "answered", "failed", "stopped");
+
+/** An offer preview, including the code's own deadline by the receiver's clock. */
+export const OfferPreview = obj({ ...receiver, lifeDays: LifeDays, codeExpiresAt: Time });
+export type OfferPreview = Static<typeof OfferPreview>;
 
 /** A task's state at the receiver (see `IncomingTaskState`). */
 export type IncomingTaskState = Static<typeof IncomingTaskState>;
@@ -265,7 +273,7 @@ export const OutgoingKind = peersPlugin.thing("outgoing", {
 	},
 	methods: {
 		/** The terms a code states, with nothing sent (F7). */
-		readCode: method(obj({ code: Code }), Terms),
+		readCode: method(obj({ code: Code }), OfferPreview),
 		/** Redeems a code's offer. */
 		redeem: method(obj({ code: Code })),
 		setAddresses: method(obj({ addresses: Addresses })),
