@@ -537,12 +537,12 @@ export function serveIncomingStore(host: FacetHost<PiRoamPrincipal>): void {
 							link: { ...ended.link, callerTold: true, firstToldAt: link.firstToldAt ?? now, lastAskedAt: now },
 						};
 						tx.put(links, next);
+						// Before closedByCaller was recorded, gone-back could only come from a close request.
+						const closed =
+							next.link.ended === "closed" ||
+							(next.link.ended === "gone-back" && next.link.closedByCaller !== false);
 						const decision =
-							op === "close" && (next.link.ended === "closed" || next.link.closedByCaller)
-								? "closed"
-								: next.link.ended === "gone-back"
-									? "gone_back"
-									: "revoked";
+							op === "close" && closed ? "closed" : next.link.ended === "gone-back" ? "gone_back" : "revoked";
 						return { decision, row: next, retire: link.ended === undefined ? row : undefined } as const;
 					}
 					if (op === "invalid") return { decision: "invalid", row } as const;
