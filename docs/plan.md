@@ -127,7 +127,7 @@ Each report carries its number in the link's list and a random id. `reports` nam
 
 **Delivery** (`caller/deliver.ts`): a report for a session goes in with `SessionControl.send`, its id as `requestId`, as the plugin's own entry kind, so the transcript draws it with its origin and the agent reads it inside a marked block.
 
-**No chaining**: the server keeps a table of the sessions that work on, or were reached by, a received task: the task's own session, every session its agents made (Pi records who made a session), and every session that got a message from one of these (a part of the plugin in each session's worker reports an input whose author is another session). Before recording a task the caller's server looks the asking session up there. Found: refused unless every link on the way allows it, and the count of links crossed goes up by one.
+**No chaining**: the server keeps a table of the sessions that work on, or were reached by, a received task: the task's own session, every session its agents made (Pi records who made a session), and every session of another origin that got a message from one of these, at any remove (a part of the plugin in each session's worker reports an input whose author is another session). Before recording a task the caller's server looks the asking session up there. A session that was only written to is always refused. The task's session and its helpers are refused unless the task's link allows onward delegation, and send the task's count plus one (C1, C3).
 
 ## 7. Agents and people
 
