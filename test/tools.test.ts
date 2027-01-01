@@ -6,8 +6,8 @@ import { join } from "node:path";
 import { it, type TestContext } from "node:test";
 import {
 	agentTool,
-	BACKGROUND_CONTEXT as context,
 	type Ctx,
+	BACKGROUND_CONTEXT as context,
 	type PiRoamPrincipal,
 	sleep,
 	until,

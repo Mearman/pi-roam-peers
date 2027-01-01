@@ -14,7 +14,7 @@ import {
 	ThingId,
 	union,
 } from "@earendil-works/pi-roam/v1";
-import { type TaskTables, Tasks } from "../caller/tasks.ts";
+import { Tasks, type TaskTables } from "../caller/tasks.ts";
 import { Id } from "../contract.ts";
 import type { CallerTask } from "../core/caller-task.ts";
 import { ANSWER_PREVIEW_LENGTH, TASK_CARD_LIMIT, TaskCards } from "./cards.ts";
