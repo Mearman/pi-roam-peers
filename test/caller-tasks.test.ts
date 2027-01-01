@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { it, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
+import { inspect } from "node:util";
 import {
 	type Ctx,
 	BACKGROUND_CONTEXT as context,
@@ -11,10 +12,10 @@ import {
 	sessionOf,
 	sleep,
 	type ThingId,
-	withAbortSignal,
 	until,
 	Workspace,
 	type WorkspaceId,
+	withAbortSignal,
 } from "@earendil-works/pi-roam/v1";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
 import { FileVaultKind } from "@earendil-works/pi-roam/v1/secrets";
@@ -186,7 +187,7 @@ async function caller(t: TestContext, peer: Peer) {
 					return row?.progress.step;
 				}, context);
 				throw new Error(
-					`Task did not reach ${state}; link state ${status}; server errors ${JSON.stringify(server.errors)}`,
+					`Task did not reach ${state}; link state ${status}; server errors ${inspect(server.errors, { depth: 5 })}`,
 					{ cause: error },
 				);
 			}
@@ -409,7 +410,7 @@ async function childCaller(t: TestContext, peer: Peer, task: string) {
 		await initial.close(context);
 		await copy.remove();
 	});
-	return async (cut: "ask" | "page" | "before-wire" | "none") => {
+	return async (cut: "ask" | "page" | "reply" | "before-wire" | "none") => {
 		const child = fork(
 			fileURLToPath(new URL("./caller-task-child.ts", import.meta.url)),
 			[initial.dataDir, copy.path, target.thing, target.workspace, task, cut],
@@ -433,7 +434,7 @@ async function childCaller(t: TestContext, peer: Peer, task: string) {
 		const joined = () => untilFound(() => exit);
 		assert.equal(await message(), "ready");
 		return {
-			send(command: string) {
+			send(command: string | { input: string }) {
 				child.send(command);
 			},
 			async reply(command: string, expected: unknown) {
@@ -455,7 +456,7 @@ async function childCaller(t: TestContext, peer: Peer, task: string) {
 	};
 }
 
-it("T6, T9, T11, T13 and T20: hard kills preserve an unsent ask, an unconfirmed attempt, a confirmed start and a committed page", async (t) => {
+it("T6, T9, T11, T13 and T20: hard kills preserve asks, confirmations and report pages", async (t) => {
 	const peer = await scriptedReceiver(t);
 	const task = randomUUID();
 	const boot = await childCaller(t, peer, task);
@@ -484,24 +485,57 @@ it("T6, T9, T11, T13 and T20: hard kills preserve an unsent ask, an unconfirmed 
 	poll.answer({ ok: true, reports: [accepted, ended] });
 	await recording.killed();
 
-	const stopping = await boot("none");
-	await stopping.reply("answered", "answered");
-	const after = await peer.take("reports");
-	assert.deepEqual(after.request, { op: "reports", wait: WAIT_MAX_MS, after: { number: ended.number, id: ended.id } });
+	const askingAgain = await boot("ask");
+	await askingAgain.reply("answered", "answered");
+	const resumedPage = await peer.take("reports");
+	assert.deepEqual(resumedPage.request, {
+		op: "reports",
+		wait: WAIT_MAX_MS,
+		after: { number: ended.number, id: ended.id },
+	});
+	const input = randomUUID();
+	askingAgain.send({ input });
+	await askingAgain.killed();
+
+	const followingUp = await boot("none");
+	const followUp = await peer.take("input");
+	await peer.take("reports");
+	await followingUp.kill();
+
+	const confirmingInput = await boot("reply");
+	const resentInput = await peer.take("input");
+	assert.deepEqual(resentInput.request, followUp.request);
+	await peer.take("reports");
+	resentInput.answer({ ok: true, recorded: true });
+	await confirmingInput.killed();
+
+	const stopping = await boot("reply");
+	await stopping.reply("running", "running");
+	await peer.take("reports");
 	await stopping.reply("stop", { task, state: "stopping" });
 	const stop = await peer.take("stop");
 	stop.answer({ ok: true, recorded: true });
+	await stopping.killed();
+
+	const settled = await boot("none");
+	const after = await peer.take("reports");
+	assert.deepEqual(after.request, resumedPage.request);
+	await settled.reply("stopping", "stopping");
+	const repeatedStop = await peer.take("stop");
+	assert.deepEqual(repeatedStop.request, stop.request);
+	repeatedStop.answer({ ok: true, recorded: true });
 	const stopped = report<"stopped">(task, 3, {
 		kind: "stopped",
 		by: "caller",
 		handedOn: 0,
-		cutShort: [],
+		cutShort: [input],
 		dropped: [],
 	});
 	after.answer({ ok: true, reports: [stopped] });
-	await stopping.reply("stopped", "stopped");
+	await settled.reply("stopped", "stopped");
 	assert.equal(peer.seen.filter((request) => request.op === "start").length, 2);
-	await stopping.close();
+	assert.equal(peer.seen.filter((request) => request.op === "input").length, 2);
+	await settled.close();
 });
 
 it("T6 and T9: after a stop and a crash, a start that never went on the wire stays unsent", async (t) => {
