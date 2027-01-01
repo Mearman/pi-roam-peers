@@ -27,7 +27,7 @@ export type ScriptedModel = {
 const ECHOED = 40;
 
 /**
- * Starts the model. The default answer is `DONE <the last 40 characters of the words last sent>`. A text holding `CALL:<JSON string>` is answered with a `codemode` call of that code first, and with the default answer once its result is there. A text holding `HOLD:<word>` is answered only after `release(word)`.
+ * Starts the model. The default answer is `DONE <the last 40 characters of the words last sent>`. A text holding `CALL:<JSON string>` is answered with a `codemode` call of that code first, and with the default answer once its result is there. A text holding `HOLD:<word>` is answered only after `release(word)`. `HOLD-RESULT:<word>` only holds the answer after the tool result.
  */
 export async function scriptedModel(): Promise<ScriptedModel> {
 	const requests: ModelRequest[] = [];
@@ -62,7 +62,9 @@ export async function scriptedModel(): Promise<ScriptedModel> {
 					stream(response, { content: `DONE ${asked.said.slice(-ECHOED)}` });
 				}
 			};
-			const word = /HOLD:(\w+)/.exec(asked.text)?.[1];
+			const word =
+				/HOLD:(\w+)/.exec(asked.text)?.[1] ??
+				(asked.results.length > 0 ? /HOLD-RESULT:(\w+)/.exec(asked.text)?.[1] : undefined);
 			if (word === undefined || released.has(word)) answer();
 			else waiting.set(word, [...(waiting.get(word) ?? []), answer]);
 		});

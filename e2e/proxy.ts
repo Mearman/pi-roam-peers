@@ -6,20 +6,23 @@ import { buffer } from "node:stream/consumers";
 import { pipeline } from "node:stream/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 
-type Forwarded = { method: string; path: string; status?: number; dropped?: true };
+type Forwarded = { method: string; path: string; status?: number; dropped?: true; answerHeld?: true };
+type Matches = (requestBytes: number) => boolean;
 
 export type NetworkProxy = {
 	/** Where to send what is meant for the target. */
 	readonly origin: string;
-	/** Loses the answers of the next `count` requests: each reaches the target, then its connection is cut. */
-	dropAnswers(count: number): void;
+	/** Loses the next `count` matching answers after their requests reach the target. */
+	dropAnswers(count: number, matches?: Matches): void;
 	/** Refuses every connection, and cuts those open, until `mend`. */
 	cut(): void;
 	mend(): void;
 	/** Holds every request from now on for `ms` before passing it on; 0 ends it. */
 	delay(ms: number): void;
-	/** Holds requests before forwarding; returns a function that releases them. */
-	hold(): () => void;
+	/** Holds matching requests before forwarding; returns a function that releases them. */
+	hold(matches?: Matches): () => void;
+	/** Holds complete answers in transit; returns a function that releases them. */
+	holdAnswers(): () => void;
 	/** The requests passed on to the target, oldest first. */
 	seen(): readonly Readonly<Forwarded>[];
 	close(): Promise<void>;
@@ -30,22 +33,23 @@ export async function proxy(target: string): Promise<NetworkProxy> {
 	const to = new URL(target);
 	const sockets = new Set<Socket>();
 	const passed: Forwarded[] = [];
-	let dropping = 0;
+	let dropping = { remaining: 0, matches: (_bytes: number) => true };
 	let isCut = false;
 	let delayMs = 0;
-	let held: Promise<void> | undefined;
+	let held: { gate: Promise<void>; matches: Matches } | undefined;
+	let heldAnswers: Promise<void> | undefined;
 
 	const forward = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
 		const body = await buffer(request);
-		if (held !== undefined) await held;
+		if (held?.matches(body.byteLength)) await held.gate;
 		if (delayMs > 0) await sleep(delayMs);
 		// A connection cut while the request waited takes the request with it.
 		if (request.socket.destroyed) return;
 		const { method = "GET", url = "/" } = request;
 		const entry: Forwarded = { method, path: url };
 		passed.push(entry);
-		const drop = dropping > 0;
-		if (drop) dropping -= 1;
+		const drop = dropping.remaining > 0 && dropping.matches(body.byteLength);
+		if (drop) dropping.remaining -= 1;
 		const answer = await new Promise<IncomingMessage>((resolve, reject) => {
 			httpRequest(
 				{
@@ -67,6 +71,16 @@ export async function proxy(target: string): Promise<NetworkProxy> {
 			for await (const _ of answer);
 			entry.dropped = true;
 			request.socket.destroy();
+			return;
+		}
+		if (heldAnswers !== undefined) {
+			const gate = heldAnswers;
+			const bytes = await buffer(answer);
+			entry.answerHeld = true;
+			await gate;
+			if (request.socket.destroyed) return;
+			response.writeHead(answer.statusCode ?? 502, answer.headers);
+			response.end(bytes);
 			return;
 		}
 		response.writeHead(answer.statusCode ?? 502, answer.headers);
@@ -94,8 +108,8 @@ export async function proxy(target: string): Promise<NetworkProxy> {
 
 	return {
 		origin: `http://127.0.0.1:${address.port}`,
-		dropAnswers(count) {
-			dropping = count;
+		dropAnswers(count, matches = () => true) {
+			dropping = { remaining: count, matches };
 		},
 		cut() {
 			isCut = true;
@@ -107,11 +121,19 @@ export async function proxy(target: string): Promise<NetworkProxy> {
 		delay(ms) {
 			delayMs = ms;
 		},
-		hold() {
+		hold(matches = () => true) {
 			const gate = Promise.withResolvers<void>();
-			held = gate.promise;
+			held = { gate: gate.promise, matches };
 			return () => {
 				held = undefined;
+				gate.resolve();
+			};
+		},
+		holdAnswers() {
+			const gate = Promise.withResolvers<void>();
+			heldAnswers = gate.promise;
+			return () => {
+				heldAnswers = undefined;
 				gate.resolve();
 			};
 		},
