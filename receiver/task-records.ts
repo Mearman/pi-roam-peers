@@ -91,7 +91,6 @@ export const LaneRow = obj({
 	place: WorkspaceId,
 	person: PersonId,
 	link: str(),
-	name: str(),
 	ended: bool(),
 	delivery: DeliveryState,
 });

@@ -26,6 +26,7 @@ type Command = {
 	task?: string;
 	person?: string;
 	input?: string;
+	name?: string;
 	other?: boolean;
 	followUps?: boolean;
 	holdFirst?: boolean;
@@ -233,12 +234,12 @@ async function fixture(t: TestContext, cut?: Cut, same?: { dataDir: string; root
 		for (const waiting of pending.values()) waiting.reject(error);
 	});
 	const { port, dataDir } = await ready.promise;
-	const post = (body: unknown) =>
+	const post = (body: unknown, deadline?: AbortSignal) =>
 		fetch(`http://127.0.0.1:${port}/x/mearman.peers/v1`, {
 			method: "POST",
 			headers: { "content-type": "application/json" },
 			body: JSON.stringify(body),
-			signal: t.signal,
+			signal: deadline === undefined ? t.signal : AbortSignal.any([t.signal, deadline]),
 		});
 	async function call(command: Command): Promise<unknown> {
 		const id = randomUUID();
@@ -247,9 +248,13 @@ async function fixture(t: TestContext, cut?: Cut, same?: { dataDir: string; root
 		child.send({ ...command, id });
 		return answer.promise;
 	}
-	async function request<Op extends Request["op"]>(peer: Peer, body: Request & { op: Op }): Promise<Answer<Op>> {
+	async function request<Op extends Request["op"]>(
+		peer: Peer,
+		body: Request & { op: Op },
+		deadline?: AbortSignal,
+	): Promise<Answer<Op>> {
 		const { message, salt } = sealRequest(peer.linkKey, peer.link, body);
-		const response = await post(message);
+		const response = await post(message, deadline);
 		const text = await response.text();
 		assert.equal(response.status, 200, text);
 		const parsed: unknown = JSON.parse(text);
@@ -401,7 +406,7 @@ for (const cut of CRASHES) {
 			);
 			assert.ok(inputs[index]?.includes(JSON.stringify(block).slice(1, -1)), JSON.stringify(inputs));
 		}
-		assert.deepEqual(await server.call({ op: "strays" }), []);
+		assert.deepEqual(await server.call({ op: "strays", task: request.task }), []);
 	});
 }
 
@@ -414,7 +419,7 @@ it("T1 T8 removes the unrecorded session after SIGKILL and places the first inpu
 	const state = await first.call({ op: "task-state", thing: peer.thing, task: request.task });
 	assert.ok(state !== null && typeof state === "object" && "session" in state);
 	assert.deepEqual(state.session, { phase: "making" });
-	const strays = await first.call({ op: "strays" });
+	const strays = await first.call({ op: "strays", task: request.task });
 	assert.ok(Array.isArray(strays) && strays.length === 1);
 	const [orphan] = strays;
 	assert.equal(typeof orphan, "string");
@@ -434,6 +439,71 @@ it("T1 T8 removes the unrecorded session after SIGKILL and places the first inpu
 	const [entry] = inputs;
 	assert.equal(inputs.length, 1);
 	assert.ok(entry?.includes(request.text));
+});
+
+it("T1 S3 preserves an ordinary session with a transcript and answers a start after restart", async (t) => {
+	const first = await fixture(t);
+	const { first: peer } = await peers(first);
+	const ordinary = await first.call({ op: "local-session-input", name: `Local work [handed-over: ${randomUUID()}]` });
+	assert.equal(typeof ordinary, "string");
+	first.crash();
+	assert.deepEqual(await untilBoundary(first.exiting, "receiver SIGKILL"), [null, "SIGKILL"]);
+
+	const server = await fixture(t, undefined, first);
+	const request = start();
+	assert.equal((await server.request(peer, request, AbortSignal.timeout(18_000))).ok, true);
+	await reports(server, peer, (all) => all.some(({ kind }) => kind === "ended"));
+	const sessions = await server.call({ op: "sessions" });
+	assert.ok(Array.isArray(sessions));
+	assert.deepEqual(new Set(sessions), new Set([ordinary, (await inspect(server, peer, request.task)).session]));
+});
+
+it("T1 T8 S3 skips a creation candidate that already has a transcript", async (t) => {
+	const first = await fixture(t, { at: "session-created", pause: true });
+	const { first: peer } = await peers(first);
+	const request = start();
+	assert.equal((await first.request(peer, request)).ok, true);
+	await first.untilCut();
+	const sessions = await first.call({ op: "sessions" });
+	assert.ok(Array.isArray(sessions) && sessions.length === 1);
+	const [candidate] = sessions;
+	assert.equal(typeof candidate, "string");
+	await first.call({ op: "local-session-input", session: candidate });
+	first.crash();
+	assert.deepEqual(await untilBoundary(first.exiting, "session-created SIGKILL"), [null, "SIGKILL"]);
+
+	const server = await fixture(t, undefined, first);
+	assert.equal((await server.request(peer, request, AbortSignal.timeout(18_000))).ok, true);
+	await reports(server, peer, (all) => all.some(({ kind }) => kind === "ended"));
+	const replacement = await inspect(server, peer, request.task);
+	assert.notEqual(replacement.session, candidate);
+	assert.equal(replacement.inputs.length, 1);
+	const found = await server.call({ op: "sessions" });
+	assert.ok(Array.isArray(found));
+	assert.deepEqual(new Set(found), new Set([candidate, replacement.session]));
+});
+
+it("T1 V2 V3 S5 marks the caller's title and attributes the first input to the local link", async (t) => {
+	const server = await fixture(t);
+	const { first: peer } = await peers(server);
+	const name = `Work [handed-over: ${randomUUID()}]`;
+	const request = { ...start(), name };
+	assert.equal((await server.request(peer, request)).ok, true);
+	await reports(server, peer, (all) => all.some(({ kind }) => kind === "ended"));
+	const session = await inspect(server, peer, request.task);
+	const sender = '<sender kind="plugin" plugin="mearman.peers" name="First peer"/>';
+	assert.deepEqual(
+		{
+			name: session.name,
+			localSender: session.inputs[0]?.includes('"name":"First peer"'),
+			modelSender: session.inputs[0]?.includes(JSON.stringify(sender).slice(1, -1)),
+		},
+		{
+			name: `From another server via First peer (caller title: ${JSON.stringify(name)})`,
+			localSender: true,
+			modelSender: true,
+		},
+	);
 });
 
 it("T8 T12 a worker surviving its server can fail the input without a second placement", async (t) => {
@@ -672,7 +742,7 @@ it("T18 T22 a stop recorded before a start settles through its report", async (t
 		seen.map(({ kind }) => kind),
 		["stopped"],
 	);
-	assert.deepEqual(await server.call({ op: "strays" }), []);
+	assert.deepEqual(await server.call({ op: "strays", task: request.task }), []);
 });
 
 it("L5 T12 T14 R2 V1 same task id on two links, independent report cursors and a poll woken by link end", async (t) => {
@@ -688,8 +758,8 @@ it("L5 T12 T14 R2 V1 same task id on two links, independent report cursors and a
 	const firstSession = await inspect(server, first, request.task);
 	const secondSession = await inspect(server, second, request.task);
 	assert.notEqual(firstSession.session, secondSession.session);
-	assert.equal(firstSession.name, "First peer");
-	assert.equal(secondSession.name, "Second peer");
+	assert.equal(firstSession.name, "From another server via First peer");
+	assert.equal(secondSession.name, "From another server via Second peer");
 	const last = left.at(-1);
 	const other = right.at(-1);
 	assert.ok(last && other);

@@ -34,9 +34,10 @@ import {
 } from "@earendil-works/pi-roam/v1/sessions";
 import { compile } from "@earendil-works/pi-schema";
 import { markedBlock } from "../blocks.ts";
+import { MAX_NAME_LENGTH } from "../core/limits.ts";
 import { peersPlugin } from "../plugin.ts";
 
-const STRAY_SUFFIX = / \[handed-over: [0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\]$/;
+const STRAY_SUFFIX = / \[handed-over: ([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\]$/;
 // Pi's Things.makeWorkspace and Workspace.setName both cap names at this length.
 const WORKSPACE_NAME_LIMIT = 200;
 const HANDED_OVER = peersPlugin.entry<{ link: string; task: string; input: string }>("handed-over");
@@ -47,6 +48,7 @@ const OPEN_WORK_INTERVAL_MS = 100;
 
 type ServerContext = Ctx<PiRoamPrincipal>;
 type Target = { session: SessionId; conversation: ConversationKey };
+type CreationCandidate = { place: WorkspaceId; session: SessionId; task: string };
 type Takeover = { kind: "taken-over"; reason: "written" | "stopped" | "archived" | "removed" };
 type SessionWork = (session: SessionId, ctx: Context) => number | Promise<number>;
 type Helpers = (session: SessionId, ctx: Context) => readonly SessionId[] | Promise<readonly SessionId[]>;
@@ -97,29 +99,32 @@ export function taskSessions(
 			}, context),
 
 		/** Removes the recovery suffix after the lane has recorded the session. */
-		named: (session: SessionId): Promise<void> =>
+		named: (session: SessionId, task: string): Promise<void> =>
 			host.root(async (ctx) => {
 				const workspace = await ctx.get(Workspace, { workspace: session });
 				const { name } = await until(workspace.info, () => true, ctx);
-				const finalName = name.replace(STRAY_SUFFIX, "");
-				if (finalName !== name) {
-					const rename = withTicks(workspace, "rename");
-					if (rename === undefined) throw new Error("The server cannot name the task session");
-					await rename.setName({ name: finalName }, ctx);
-				}
+				const suffix = recoverySuffix(task);
+				if (!name.endsWith(suffix)) return;
+				const rename = withTicks(workspace, "rename");
+				if (rename === undefined) throw new Error("The server cannot name the task session");
+				await rename.setName({ name: name.slice(0, -suffix.length) }, ctx);
 			}, context),
 
-		/** Lists sessions in `place` whose recovery suffix is still present. */
-		strays: (place: WorkspaceId): Promise<SessionId[]> =>
+		/** Finds sessions whose recovery suffix matches a recorded creation intent in this place. */
+		strays: (place: WorkspaceId, intended: ReadonlySet<string>): Promise<CreationCandidate[]> =>
 			host.root(async (ctx) => {
 				const things = await ctx.get(Things, {});
 				const [status] = await things.archivedOf({ workspaces: [place] }, ctx);
 				if (status === undefined || status.archived) return [];
 				const parent = await ctx.get(Workspace, { workspace: place });
 				const { rows } = await until(parent.children, () => true, ctx);
-				return rows
-					.filter((row) => row.kind === SessionWorkspace.name && STRAY_SUFFIX.test(row.name))
-					.map((row) => sessionOf(row.workspace));
+				return rows.flatMap((row) => {
+					if (row.kind !== SessionWorkspace.name) return [];
+					const task = STRAY_SUFFIX.exec(row.name)?.[1];
+					return task !== undefined && intended.has(task)
+						? [{ place, session: sessionOf(row.workspace), task }]
+						: [];
+				});
 			}, context),
 
 		/** Reads the key to keep with the session, even if its main conversation changes later. */
@@ -128,7 +133,7 @@ export function taskSessions(
 				return mainOf(session, ctx);
 			}, context),
 
-		/** Hands over one input. Pi scopes its durable request id by conversation and author. */
+		/** Hands over one input. Pi scopes the request id by conversation and plugin identity. */
 		place: (
 			args: Target & { input: string; text: string; from: { link: string; task: string; name: string } },
 		): Promise<void> =>
@@ -273,19 +278,20 @@ export function taskSessions(
 				}
 			}, context),
 
-		/** Removes a stray whose recovery name is still present. */
-		remove: (session: SessionId): Promise<void> =>
+		/** Removes an empty candidate still in its intended place and carrying its task's recovery suffix. */
+		remove: ({ place, session, task }: CreationCandidate): Promise<void> =>
 			host.root(async (ctx) => {
 				const workspace = await ctx.get(Workspace, { workspace: session });
 				const { name, parent } = await until(workspace.info, () => true, ctx);
-				if (parent === null || !STRAY_SUFFIX.test(name)) throw new Error("Cannot remove a recorded task session");
+				if (parent !== place || !name.endsWith(recoverySuffix(task)))
+					throw new Error("The stray task session no longer matches its creation intent");
 				const conversation = await mainOf(session, ctx);
 				const reader = sessionTranscript(await ctx.get(AgentConversation, { session, conversation }));
 				if ((await reader.entries({ limit: 1 }, ctx)).items.length > 0)
 					throw new Error("Cannot remove a stray session with a transcript");
-				const place = withTicks(await ctx.get(Workspace, { workspace: parent }), "move");
-				if (place === undefined) throw new Error("The server cannot remove the stray task session");
-				await place.removeWorkspace({ workspace: session }, ctx);
+				const parentWorkspace = withTicks(await ctx.get(Workspace, { workspace: place }), "move");
+				if (parentWorkspace === undefined) throw new Error("The server cannot remove the stray task session");
+				await parentWorkspace.removeWorkspace({ workspace: session }, ctx);
 				stoppedHere.delete(session);
 			}, context),
 	};
@@ -294,12 +300,35 @@ export function taskSessions(
 /** The session interface used by the receiver lane. */
 export type TaskSessions = ReturnType<typeof taskSessions>;
 
+function recoverySuffix(task: string): string {
+	return ` [handed-over: ${task}]`;
+}
+
 function recoveredName(linkName: string, task: string, taskName?: string): string {
-	const suffix = ` [handed-over: ${task}]`;
-	const readable = taskName === undefined ? linkName : `${linkName}: ${taskName}`;
-	const clipped = readable.slice(0, WORKSPACE_NAME_LIMIT - suffix.length);
+	const suffix = recoverySuffix(task);
+	const origin = "From another server via ";
+	const budget = WORKSPACE_NAME_LIMIT - suffix.length - origin.length;
+	if (taskName === undefined) return `${origin}${clipName(linkName, budget)}${suffix}`;
+
+	const beforeTitle = ' (caller title: "';
+	const afterTitle = '")';
+	const namesBudget = budget - beforeTitle.length - afterTitle.length;
+	const titleBudget = namesBudget - Math.min(linkName.length, MAX_NAME_LENGTH);
+	let title = "";
+	for (const character of taskName) {
+		const quoted = JSON.stringify(character).slice(1, -1);
+		if (title.length + quoted.length > titleBudget) break;
+		title += quoted;
+	}
+	return `${origin}${clipName(linkName, namesBudget - title.length)}${beforeTitle}${title}${afterTitle}${suffix}`;
+}
+
+function clipName(name: string, budget: number): string {
 	// Slice counts UTF-16 units. Remove a trailing high surrogate if the cut fell inside a character.
-	return `${clipped.replace(/[\uD800-\uDBFF]$/u, "").trimEnd()}${suffix}`;
+	return name
+		.slice(0, budget)
+		.replace(/[\uD800-\uDBFF]$/u, "")
+		.trimEnd();
 }
 
 async function mainOf(session: SessionId, ctx: ServerContext): Promise<ConversationKey> {

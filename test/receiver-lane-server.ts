@@ -7,6 +7,7 @@ import {
 	type Context,
 	BACKGROUND_CONTEXT as context,
 	type SessionId,
+	sessionOf,
 	ThingId,
 	until,
 	Workspace,
@@ -15,7 +16,7 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { ConversationKey, drawnInput } from "@earendil-works/pi-roam/v1/harness";
 import { FileVaultKind } from "@earendil-works/pi-roam/v1/secrets";
-import { makeThing, OneThing, ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
+import { makeThing, makeWorkspace, OneThing, ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
 import {
 	AgentConversation,
 	SessionControl,
@@ -162,13 +163,14 @@ async function beginReplay(thing: ThingId): Promise<SessionId> {
 	const args = JSON.stringify({ link: thing, text: "Work from the restored caller" });
 	const code = `return await tools.${agentTool(ToolsKind.name, "start")}(${args});`;
 	await model([callAnswer("codemode", { code }), "Done"]);
+	const task = randomUUID();
 	const session = await sessions.make({
 		place,
 		person: principal.person,
 		name: "Local session",
-		task: randomUUID(),
+		task,
 	});
-	await sessions.named(session);
+	await sessions.named(session, task);
 	const conversation = await sessions.conversation(session);
 	await server.host.root(
 		async (ctx) => {
@@ -197,7 +199,6 @@ async function command(value: unknown): Promise<unknown> {
 		Date.now = () => realTime() + advance;
 		return null;
 	}
-	if (value.op === "strays") return sessions.strays(place);
 	if (value.op === "resume-session") {
 		assert.ok("session" in value && typeof value.session === "string");
 		const session = ids.session(value.session);
@@ -205,6 +206,45 @@ async function command(value: unknown): Promise<unknown> {
 			await ctx.get(SessionStart, { session });
 			return null;
 		}, context);
+	}
+	if (value.op === "strays") {
+		assert.ok("task" in value && typeof value.task === "string");
+		return (await sessions.strays(place, new Set([value.task]))).map(({ session }) => session);
+	}
+	if (value.op === "local-session-input") {
+		const session = await server.host.root(async (ctx) => {
+			if ("session" in value && typeof value.session === "string") return ids.session(value.session);
+			assert.ok("name" in value && typeof value.name === "string");
+			const things = await ctx.get(Things, {});
+			const made = await makeWorkspace(
+				things,
+				SessionWorkspace,
+				{
+					workspace: place,
+					name: value.name,
+					input: { shared: true },
+					by: { kind: "person", person: principal.person },
+				},
+				ctx,
+			);
+			return sessionOf(made.workspace);
+		}, context);
+		const conversation = await sessions.conversation(session);
+		await server.host.root(
+			async (ctx) => {
+				const main = withTicks(await ctx.get(AgentConversation, { session, conversation }), "send");
+				assert.ok(main);
+				await main.submit({ parts: ["Local work"], whenBusy: "followUp", requestId: "local-work" }, ctx);
+			},
+			context,
+			{ principal },
+		);
+		await server.host.root(async (ctx) => {
+			const main = withTicks(await ctx.get(AgentConversation, { session, conversation }), "read");
+			assert.ok(main);
+			assert.equal((await main.entries({ limit: 1 }, ctx)).items.length, 1);
+		}, context);
+		return session;
 	}
 	if (value.op === "sessions") {
 		return server.host.root(async (ctx) => {

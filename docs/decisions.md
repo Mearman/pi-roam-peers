@@ -84,7 +84,11 @@ Pi keeps a plugin's waiting input through a Stop and runs it next, so an input q
 
 ### An empty session may be left by a crash
 
-Pi 1.12 offers no way to make a workspace under a chosen id, so a crash between making a session and recording it leaves a session with no input. It never runs anything. The plugin removes such sessions on its next start. The gap is recorded as an issue in this repository.
+Pi 1.12 offers no way to make a workspace under a chosen id or attach immutable plugin metadata when it is made. Before making a session, the receiver records the task's creation intent. After a restart it considers only unrecorded sessions whose place and exact task-id suffix match an intent. A name alone can belong to an ordinary session. When a candidate has a transcript or Pi refuses removal, the receiver logs the refusal, preserves the session and continues starting the lane. The suffix is stripped only from a recorded session and only for its own task id. Reopen when Pi supports idempotent workspace creation or immutable metadata at creation.
+
+### Handed-over titles and senders
+
+The session name starts with `From another server via <local link name>`. An optional title appears as a quoted `(caller title: "<title>")`. This keeps the origin and the caller's choice visible even when the title has to be shortened to fit Pi's name limit. The plugin sender presented to the model and in the transcript uses the receiver's local link name, and the input itself retains its origin marker (T1, V2, V3).
 
 ### A model request in flight may be repeated by Pi
 
