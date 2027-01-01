@@ -2,14 +2,11 @@
 
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { fileURLToPath } from "node:url";
 import { BACKGROUND_CONTEXT as context, PluginInfo, until } from "@earendil-works/pi-roam/v1";
 import { ids, owner, testPlugin, testServer, within } from "@earendil-works/pi-roam/v1/testing";
 import { INCOMING_END_KEYS, messages } from "../messages.ts";
 import { peersPlugin } from "../plugin.ts";
 import { pluginCopy } from "./plugin-copy.ts";
-
-const ROOT = fileURLToPath(new URL("../", import.meta.url));
 
 it("loads on a server with no reported error", async () => {
 	const copy = await pluginCopy();
@@ -34,8 +31,13 @@ it("loads on a server with no reported error", async () => {
 });
 
 it("loads its worker facet", async () => {
-	const worker = await testPlugin(ROOT, { kind: "worker", session: ids.session("session") }, context);
-	await worker.close(context);
+	const copy = await pluginCopy();
+	try {
+		const worker = await testPlugin(copy.path, { kind: "worker", session: ids.session("session") }, context);
+		await worker.close(context);
+	} finally {
+		await copy.remove();
+	}
 });
 
 it("has a text for every key, in every catalogue", () => {
