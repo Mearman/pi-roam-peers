@@ -235,13 +235,20 @@ export const OutgoingKind = peersPlugin.thing("outgoing", {
 	version: 1,
 	make: { atLeast: admin, for: "people" },
 	placeAtLeast: admin,
-	state: { link: OutgoingLink, tasks: arr(OutgoingTask) },
+	state: {
+		link: OutgoingLink,
+		tasks: arr(OutgoingTask),
+		/** Whether the agents of its place may use the link: Pi names one session's agents at a time, never all (L9). */
+		agentsMayUse: bool(),
+	},
 	methods: {
 		/** The terms a code states, with nothing sent (F7). */
 		readCode: method(obj({ code: Code }), Terms),
 		/** Redeems a code's offer. */
 		redeem: method(obj({ code: Code })),
 		setAddresses: method(obj({ addresses: Addresses })),
+		/** Lets the agents of its place use the link, or stops them all (L9). */
+		setAgentsMayUse: method(obj({ allowed: bool() })),
 		/** Asks the receiver to close the link (L8). */
 		close: method(),
 		/** Stops asking a receiver that has not confirmed the closing (L8). */
@@ -253,7 +260,11 @@ export const OutgoingKind = peersPlugin.thing("outgoing", {
 		stop: method(obj({ task: Id })),
 	},
 	ticks: {
-		read: { label: messages.message("tickOutgoingRead"), gives: ["link", "tasks"], atLeast: viewer },
+		read: {
+			label: messages.message("tickOutgoingRead"),
+			gives: ["link", "tasks", "agentsMayUse"],
+			atLeast: viewer,
+		},
 		// Starting, following up and stopping are one tick, so they are taken together (L9).
 		use: {
 			label: messages.message("tickOutgoingUse"),
@@ -263,7 +274,7 @@ export const OutgoingKind = peersPlugin.thing("outgoing", {
 		manage: {
 			label: messages.message("tickOutgoingManage"),
 			for: "people",
-			gives: ["read", "readCode", "redeem", "setAddresses", "close", "giveUp"],
+			gives: ["read", "readCode", "redeem", "setAddresses", "setAgentsMayUse", "close", "giveUp"],
 			atLeast: admin,
 		},
 	},

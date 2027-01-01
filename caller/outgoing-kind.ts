@@ -15,9 +15,11 @@ export function serveOutgoingKind(host: FacetHost<PiRoamPrincipal>): void {
 		implement: () => ({
 			link: () => constant({ state: "new" }),
 			tasks: () => constant([]),
+			agentsMayUse: () => constant(true),
 			readCode: notBuilt,
 			redeem: notBuilt,
 			setAddresses: notBuilt,
+			setAgentsMayUse: notBuilt,
 			close: notBuilt,
 			giveUp: notBuilt,
 			start: notBuilt,
