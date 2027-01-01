@@ -226,7 +226,7 @@ function remember(packet: Buffer, seen: Map<string, Seen>): void {
 	}
 }
 
-function candidate({ ptr, srv, txt }: Seen): Candidate | undefined {
+function candidate({ ptr, srv, txt }: Seen): Extract<Candidate, { readonly address: string }> | undefined {
 	if (!ptr || !srv?.ttl || !txt?.ttl) return undefined;
 	const { origin, name } = txt.details;
 	if (!origin || !name) return undefined;
