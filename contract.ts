@@ -210,6 +210,7 @@ const TaskInput = obj({
 	answer: opt(str()),
 	cut: opt(bool()),
 	silent: opt(bool()),
+	possiblyUndelivered: opt(bool()),
 	refusal: opt(str()),
 });
 export type TaskInput = Static<typeof TaskInput>;
@@ -218,6 +219,7 @@ export type TaskInput = Static<typeof TaskInput>;
 export const TaskDetails = obj({
 	name: opt(str()),
 	askedBy: opt(str()),
+	possiblyUndelivered: opt(bool()),
 	first: TaskInput,
 	lastAnswer: opt(TaskInput),
 	followUps: arr(TaskInput),

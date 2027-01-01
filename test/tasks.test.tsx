@@ -47,7 +47,7 @@ it("V4, T20 and L9: shows caller states and readable task history without Use", 
 				state,
 				...(state === "stopped" ? { handedOn: { pending: 2, at: row.askedAt } } : {}),
 			}))}
-			readDetails={async () => detail}
+			readDetails={async ({ task }) => (task === "5" ? { ...detail, possiblyUndelivered: true } : detail)}
 			moreTasks={undefined}
 		/>,
 	);
@@ -59,7 +59,10 @@ it("V4, T20 and L9: shows caller states and readable task history without Use", 
 	}
 	await page.screen.findAllByText("<img src=x onerror=alert(1)>", { selector: "h3" });
 	assert.equal(document.querySelector("img"), null);
-	assert.match(rows[5]?.textContent ?? "", /2 tasks handed on/);
+	const stopped = rows[5];
+	assert.ok(stopped);
+	assert.ok(within(stopped).getByText(/^2 tasks handed on/));
+	await within(stopped).findByText("Report possibly not delivered");
 	assert.equal(page.screen.queryByRole("button", { name: "Stop" }), null);
 	assert.equal(page.screen.queryByRole("button", { name: "Hand over" }), null);
 	assert.equal(page.screen.queryByRole("button", { name: "Send follow-up" }), null);

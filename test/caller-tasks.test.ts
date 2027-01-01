@@ -934,17 +934,46 @@ for (const expected of ["removed", "no-access"] as const) {
 		const things = await thingsStore(server.host, context);
 		if (expected === "removed") await things.removeWorkspace({ parent: place, workspace: session }, context);
 		else await things.moveWorkspace({ parent: place, workspace: session, to: pi }, context);
-		poll.answer({ ok: true, reports: [report<"ended">(task, 1, { kind: "ended", input: task, silent: true })] });
-		const id = `input:${task}:${task}`;
-		await waitForNotice(server, target.thing, id, expected);
+		const answer = "Answer retained with the task";
+		poll.answer({
+			ok: true,
+			reports: [
+				report<"ended">(task, 1, { kind: "ended", input: task, answer, cut: false }),
+				report<"stopped">(task, 2, { kind: "stopped", by: "receiver", cutShort: [], dropped: [], handedOn: 0 }),
+			],
+		});
+		const notices = [`input:${task}:${task}`, `task:${task}`];
+		for (const id of notices) await waitForNotice(server, target.thing, id, expected);
 		if (expected === "no-access") {
 			const conversation = await taskSessions(server.host, () => 0, context).conversation(session);
-			const attempt = await server.host.root(async (ctx) => {
+			await server.host.root(async (ctx) => {
 				const receipt = await ctx.get(PeerReportReceipt, { session });
-				return receipt.read({ conversation, requestId: `peer-report:${target.thing}:${id}` }, ctx);
+				for (const id of notices) {
+					const attempt = await receipt.read(
+						{ conversation, requestId: `peer-report:${target.thing}:${id}` },
+						ctx,
+					);
+					assert.equal(attempt, "missing");
+				}
 			}, context);
-			assert.equal(attempt, "missing");
 		}
+		await asOwner(server, async (ctx) => {
+			const link = await ctx.get(OutgoingKind.contract, target);
+			assert.ok(link.tasks && link.taskDetails);
+			const { rows } = await until(
+				link.tasks,
+				({ rows }) => rows.some((row) => row.task === task && row.state === "stopped"),
+				within("the retained task", ctx),
+			);
+			assert.equal(rows.find((row) => row.task === task)?.stoppedBy, "receiver");
+			const details = await link.taskDetails({ task }, ctx);
+			assert.ok(details);
+			assert.equal(details.first.state, "answered");
+			assert.equal(details.lastAnswer?.answer, answer);
+			const marker = expected === "removed" ? true : undefined;
+			assert.equal(details.possiblyUndelivered, marker);
+			assert.equal(details.lastAnswer?.possiblyUndelivered, marker);
+		});
 	});
 }
 

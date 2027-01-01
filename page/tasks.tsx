@@ -189,6 +189,7 @@ const TaskRow = memo(function TaskRow({
 					<div>{t(row.stoppedBy === "caller" ? "stoppedByCaller" : "stoppedByReceiver")}</div>
 				)}
 				{row.failure === undefined ? null : <div>{t(FAILURE_KEYS[row.failure])}</div>}
+				{details?.possiblyUndelivered ? <div>{t("possiblyUndelivered")}</div> : null}
 				{"refusal" in row && row.refusal !== undefined ? <p>{row.refusal}</p> : null}
 				{handedOn === undefined ? null : (
 					<div>
@@ -199,6 +200,9 @@ const TaskRow = memo(function TaskRow({
 				{details?.first.text === undefined ? null : (
 					<div style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{details.first.text}</div>
 				)}
+				{details?.first.possiblyUndelivered && details.lastAnswer?.id !== details.first.id ? (
+					<div>{t("possiblyUndelivered")}</div>
+				) : null}
 				{details?.lastAnswer === undefined ? null : (
 					<div>
 						{t("lastTaskAnswer")}
@@ -266,6 +270,7 @@ function Reply({ input }: { input: TaskInput }) {
 		<div style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
 			{input.silent ? t("noTaskReply") : input.answer}
 			{input.cut ? <div>{t("taskReplyCut")}</div> : null}
+			{input.possiblyUndelivered ? <div>{t("possiblyUndelivered")}</div> : null}
 		</div>
 	);
 }
@@ -278,6 +283,7 @@ function InputRow({ input }: { input: TaskInput }) {
 			<div>{t(INPUT_KEYS[input.state])}</div>
 			{input.refusal === undefined ? null : <div>{input.refusal}</div>}
 			{input.state === "answered" ? <Reply input={input} /> : null}
+			{input.state !== "answered" && input.possiblyUndelivered ? <div>{t("possiblyUndelivered")}</div> : null}
 		</li>
 	);
 }

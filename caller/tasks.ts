@@ -1,4 +1,5 @@
 import {
+	add,
 	and,
 	bool,
 	eq,
@@ -35,7 +36,7 @@ import {
 	Text,
 	Time,
 } from "../contract.ts";
-import { type CallerTask, type LinkEnd, type Notice, step } from "../core/caller-task.ts";
+import { type CallerTask, inputNoticeId, type LinkEnd, type Notice, step, taskNoticeId } from "../core/caller-task.ts";
 import { RECORDED, type Report, ReportSchema, TaskRequestSchema } from "../core/wire.ts";
 import { peersPlugin } from "../plugin.ts";
 import { TaskKeyFields } from "../receiver/task-records.ts";
@@ -271,6 +272,23 @@ export function taskTables(self: Pick<StoreSelf<PiRoamPrincipal>, "table">) {
 	const reports = self.table(Reports);
 	const notices = self.table(Notices);
 
+	async function possiblyUndelivered(tx: Tx, thing: ThingId, id: string): Promise<boolean> {
+		const notice = await tx.get(notices, { thing, id });
+		return noticeDelivery(notice?.result) === "possibly-undelivered";
+	}
+
+	async function inputForView(
+		tx: Tx,
+		thing: ThingId,
+		task: string,
+		input: CallerTask["inputs"][number],
+	): Promise<TaskInput> {
+		const shown = shownInput(input);
+		return input.phase === "ended" && (await possiblyUndelivered(tx, thing, inputNoticeId(task, input.id)))
+			? { ...shown, possiblyUndelivered: true }
+			: shown;
+	}
+
 	async function load(tx: Tx, row: TaskRow & { record: Static<typeof header> }) {
 		const { thing, task } = row;
 		const ordered = query(Inputs)
@@ -360,15 +378,25 @@ export function taskTables(self: Pick<StoreSelf<PiRoamPrincipal>, "table">) {
 			const records = query(Inputs).where((row) => and(eq(row.thing, thing), eq(row.task, task)));
 			const answer = records.where((row) => eq(row.answered, true)).orderBy((row) => row.position, "desc");
 			const newest = (await tx.page(inputs, answer, 1)).items[0]?.record;
-			const followUps = records.where((row) => gt(row.position, Math.max(0, after)));
-			const { items, next } = await tx.page(inputs, followUps, TASK_PAGE_SIZE);
+			const followUpQuery = records.where((row) => gt(row.position, Math.max(0, after)));
+			const { items, next } = await tx.page(inputs, followUpQuery, TASK_PAGE_SIZE);
 			const last = items.at(-1);
+			const firstInput = await inputForView(tx, thing, task, first);
+			const followUps = await Promise.all(items.map(({ record }) => inputForView(tx, thing, task, record)));
+			const lastAnswer =
+				newest?.id === first.id
+					? firstInput
+					: newest === undefined
+						? undefined
+						: await inputForView(tx, thing, task, newest);
+			const uncertain = await possiblyUndelivered(tx, thing, taskNoticeId(task));
 			return {
-				first: shownInput(first),
+				first: firstInput,
+				...(uncertain ? { possiblyUndelivered: true } : {}),
 				askedBy: first.request.asker,
-				followUps: items.map(({ record }) => shownInput(record)),
+				followUps,
 				...(first.request.name === undefined ? {} : { name: first.request.name }),
-				...(newest === undefined ? {} : { lastAnswer: shownInput(newest) }),
+				...(lastAnswer === undefined ? {} : { lastAnswer }),
 				...(next !== undefined && last !== undefined ? { moreAfter: last.position } : {}),
 			};
 		},
@@ -399,6 +427,14 @@ export function taskTables(self: Pick<StoreSelf<PiRoamPrincipal>, "table">) {
 			// A concurrent restart may already have recorded the conversation to check.
 			if (result === undefined && row.attempt !== undefined) return false;
 			tx.put(notices, { ...row, attempt, result, delivered: complete });
+			if (
+				noticeDelivery(result) === "possibly-undelivered" &&
+				noticeDelivery(row.result) !== "possibly-undelivered"
+			) {
+				if (!readNotice(row.record)) throw new Error("Invalid outgoing task notice");
+				// The notice and the task view's invalidation must become visible together.
+				tx.update(tasks, { thing, task: row.record.task }, (task) => ({ revision: add(task.revision, 1) }));
+			}
 			return true;
 		},
 		recordReports: (tx: Tx, thing: ThingId, page: readonly Report[]) => {
