@@ -130,6 +130,8 @@ R1 has a server end every link it holds when its records were put back. The rece
 
 Keep the definition of every existing table version and add an `evolveTable` step for each change. A changed JSON column schema also takes a new column version and a cell migration. The [definition snapshot test](../test/table-versions.test.ts) checks Pi's fingerprint for each version. Update the snapshot by adding the new version and test a restart with rows written under the previous definition. [Pi Roam's stored data guide](https://github.com/earendil-works/pi/blob/v1.12.0/apps/roam/docs/data.md)
 
+The upgrade supports the outgoing link table definition from before restore detection. Builds between restore detection and this fix wrote a different definition under the same version, and Pi accepts only one fingerprint per version. Those stores are unsupported because none of the intervening builds appeared in a tag or release. Reopen if someone reports a store created by one of those builds outside development.
+
 ## Discovery
 
 ### Tailnet suggestions use the peer's full DNS name
