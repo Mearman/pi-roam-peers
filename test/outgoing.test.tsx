@@ -126,7 +126,7 @@ it("L8 R2 V2 Q6: every state, end reason and reachability is shown in words", as
 		[
 			{ ...answered, state: "closed", why: "restored", confirmed: false },
 			"Closed",
-			"This server was restored from a backup",
+			"Ended because this server’s records were put back from a copy",
 			"The other server never confirmed the closing: tasks may still run there",
 		],
 		[

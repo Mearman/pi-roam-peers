@@ -6,7 +6,7 @@ import { promisify } from "node:util";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
 import { testServer } from "@earendil-works/pi-roam/v1/testing";
 import { UNSUPPORTED_VERSION } from "../core/wire.ts";
-import { pluginCopy } from "./plugin-copy.ts";
+import { pluginCopy, waitForReceiver } from "./plugin-copy.ts";
 
 const GUIDES = [
 	"README.md",
@@ -53,6 +53,7 @@ it("guide commands run against a real Pi or name the account or machine they nee
 	try {
 		const server = await testServer({ plugins: [copy.path] }, context);
 		try {
+			await waitForReceiver(server, context);
 			for (const { path, command } of scripts) {
 				const { stdout } = await run("sh", ["-eu", "-c", command], {
 					cwd: server.dataDir,

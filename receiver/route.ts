@@ -179,10 +179,14 @@ export function serveReceiverRoute(host: FacetHost<PiRoamPrincipal>) {
 	}
 
 	contribute(host, peersPlugin.id("receiver"), (self) => {
-		self.contribute(Http, { routes: { [`POST ${RECEIVER_PATH}`]: { public: true, handler: receive } } });
+		const routes = self.writable<{ routes: Record<string, { public: true; handler: typeof receive }> }>({
+			routes: {},
+		});
+		self.contribute(Http, routes);
 		self.onLive(async (ctx) => {
 			const store = await ctx.get(IncomingStore, {});
 			await store.recover(ctx);
+			routes.set({ routes: { [`POST ${RECEIVER_PATH}`]: { public: true, handler: receive } } });
 			while (!ctx.abortSignal?.aborted) {
 				await store.sweep(ctx);
 				await sleep(SWEEP_INTERVAL_MS, ctx);

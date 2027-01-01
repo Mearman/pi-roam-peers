@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
+import { join } from "node:path";
 import { it, type TestContext } from "node:test";
 import {
 	awaitWithContext,
@@ -8,6 +10,7 @@ import {
 	BACKGROUND_CONTEXT as context,
 	PI_WORKSPACE,
 	type PiRoamPrincipal,
+	RequestInbox,
 	sleep,
 	type ThingId,
 	until,
@@ -28,6 +31,8 @@ import { DEFAULT_LIMITS } from "../core/limits.ts";
 import { answerRedemption, beginRedemption, makePairingKey, readRedemption } from "../core/pairing.ts";
 import { openRequest, readEnvelope, sealAnswer } from "../core/seal.ts";
 import { readRequest } from "../core/wire.ts";
+import { RecordsNotice } from "../notices.ts";
+import { MARK_FILES, readMark } from "../receiver/mark.ts";
 import { makeOffer } from "../receiver/offer.ts";
 import { pluginCopy } from "./plugin-copy.ts";
 
@@ -56,11 +61,11 @@ async function asOwner<T>(server: TestServer, run: (ctx: Ctx<PiRoamPrincipal>) =
 	return server.host.root(run, context, { principal: await owner(server, context) });
 }
 
-async function makeLink(server: TestServer, workspace: WorkspaceId) {
+async function makeLink(server: TestServer, workspace: WorkspaceId, name = "Lab") {
 	return asOwner(server, async (ctx) => {
 		const place = await ctx.get(Workspace, { workspace });
 		assert.ok(place.makeThing);
-		return (await place.makeThing({ kind: OutgoingKind.name, name: "Lab", input: {} }, ctx)).thing;
+		return (await place.makeThing({ kind: OutgoingKind.name, name, input: {} }, ctx)).thing;
 	});
 }
 
@@ -135,6 +140,10 @@ async function receiver(t: TestContext) {
 				closeReasons.push(request.reason);
 				if (holdClose) res.destroy();
 				else say({ ok: true, closed: true });
+				break;
+			case "start":
+				assert.ok(holdClose, "only the unreachable-peer fixture sends a task");
+				res.destroy();
 				break;
 			default:
 				assert.fail("a forming link may only confirm or close");
@@ -508,4 +517,107 @@ it("D1 D4: formation needs a code and tries the accepted address after the code'
 		await awaitWithContext(complete.promise, within("both redemption addresses", ctx));
 	});
 	assert.deepEqual(seen.slice(0, 2), ["code", "additional"]);
+});
+
+it("R1: an ahead store catches up its mark after a crash without ending the link", async (t) => {
+	const peer = await receiver(t);
+	const live = await caller(t);
+	const workspace = await live.server.host.root(async (ctx) => (await ctx.get(Things, {})).pi({}, ctx), context);
+	const thing = await makeLink(live.server, workspace);
+	const path = join(live.server.dataDir, MARK_FILES.outgoing);
+	const previous = await readMark(path);
+	assert.ok(previous);
+	await seedKey(live.server, peer, workspace, thing, "formed");
+	const current = await readMark(path);
+	assert.ok(current !== undefined && current.name === previous.name && current.count > previous.count);
+	await live.server.stop(context);
+	await writeFile(path, JSON.stringify(previous));
+	await live.restart();
+	assert.equal((await stored(live.server, thing))?.progress.step, "formed");
+	const repaired = await readMark(path);
+	assert.ok(repaired !== undefined && repaired.name === current.name && repaired.count >= current.count);
+	assert.equal(peer.closed, 0);
+});
+
+it("R1: a missing mark makes open tasks Lost and retries the closing after two further starts", async (t) => {
+	const peer = await receiver(t);
+	const live = await caller(t);
+	const workspace = await live.server.host.root(async (ctx) => (await ctx.get(Things, {})).pi({}, ctx), context);
+	const thing = await makeLink(live.server, workspace);
+	await seedKey(live.server, peer, workspace, thing, "formed");
+	peer.setHoldClose(true);
+	const task = randomUUID();
+	await asOwner(live.server, async (ctx) => {
+		const link = await ctx.get(OutgoingKind.contract, { thing, workspace });
+		assert.ok(link.start);
+		await link.start({ task, text: "Pending work" }, ctx);
+	});
+	const path = join(live.server.dataDir, MARK_FILES.outgoing);
+	const marker = await readMark(path);
+	assert.ok(marker);
+	await live.server.stop(context);
+	await rm(path);
+	for (let boot = 0; boot < 3; boot++) {
+		const before = peer.closed;
+		await live.restart();
+		const row = await stored(live.server, thing);
+		assert.equal(row?.progress.step, "closing");
+		assert.equal(row.progress.why, "restored");
+		await asOwner(live.server, async (ctx) => {
+			const link = await ctx.get(OutgoingKind.contract, { thing, workspace });
+			assert.ok(link.tasks);
+			const tasks = await until(
+				link.tasks,
+				(items) => items.rows.some((item) => item.task === task),
+				within("task list", ctx),
+			);
+			assert.equal(tasks.rows.find((item) => item.task === task)?.state, "lost");
+		});
+		await poll(async () => (peer.closed > before ? true : undefined));
+		assert.notEqual((await readMark(path))?.name, marker.name);
+		await poll(() =>
+			asOwner(live.server, async (ctx) => {
+				const inbox = await ctx.get(RequestInbox, {});
+				const { rows } = await inbox.page({ limit: 20, closed: false }, ctx);
+				const notices = rows.filter(({ type }) => type === RecordsNotice.name);
+				if (notices.length === 0) return undefined;
+				assert.equal(notices.length, 1);
+				assert.match(notices[0]?.description ?? "", /1 Linked Pis link ended.*Lab/s);
+				return true;
+			}),
+		);
+	}
+	peer.setHoldClose(false);
+	const closed = await poll(async () => {
+		const row = await stored(live.server, thing);
+		return row?.progress.step === "closed" ? row.progress : undefined;
+	});
+	assert.equal(closed.why, "restored");
+	assert.equal(closed.confirmed, true);
+});
+
+it("R1: removing a mark a second time ends links formed since the first restore", async (t) => {
+	const oldPeer = await receiver(t);
+	const newPeer = await receiver(t);
+	const live = await caller(t);
+	const workspace = await live.server.host.root(async (ctx) => (await ctx.get(Things, {})).pi({}, ctx), context);
+	const oldLink = await makeLink(live.server, workspace);
+	await seedKey(live.server, oldPeer, workspace, oldLink, "formed");
+	await live.server.stop(context);
+	const incomingMark = join(live.server.dataDir, MARK_FILES.incoming);
+	await Promise.all([rm(incomingMark), rm(join(live.server.dataDir, MARK_FILES.outgoing))]);
+	await live.restart();
+	await poll(async () => ((await stored(live.server, oldLink))?.progress.step === "closed" ? true : undefined));
+
+	const newLink = await makeLink(live.server, workspace, "Another lab");
+	await seedKey(live.server, newPeer, workspace, newLink, "formed");
+	await live.server.stop(context);
+	await rm(incomingMark);
+	await live.restart();
+	const closed = await poll(async () => {
+		const row = await stored(live.server, newLink);
+		return row?.progress.step === "closed" ? row.progress : undefined;
+	});
+	assert.equal(closed.why, "restored");
+	assert.ok(newPeer.closed > 0);
 });
