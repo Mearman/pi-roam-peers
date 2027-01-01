@@ -8,7 +8,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 type Forwarded = { method: string; path: string; status?: number; dropped?: true };
 
-export type Proxy = {
+export type NetworkProxy = {
 	/** Where to send what is meant for the target. */
 	readonly origin: string;
 	/** Loses the answers of the next `count` requests: each reaches the target, then its connection is cut. */
@@ -26,7 +26,7 @@ export type Proxy = {
 };
 
 /** Starts a proxy to `target`, an `http:` origin. */
-export async function proxy(target: string): Promise<Proxy> {
+export async function proxy(target: string): Promise<NetworkProxy> {
 	const to = new URL(target);
 	const sockets = new Set<Socket>();
 	const passed: Forwarded[] = [];

@@ -5,15 +5,15 @@ import {
 	type ThingId,
 	ThingsList,
 	until,
-	withAbortSignal,
 	Workspace,
 	type WorkspaceId,
+	withAbortSignal,
 } from "@earendil-works/pi-roam/v1";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
 import { DEFAULT_LIMITS, IncomingKind, type IncomingLink, OutgoingKind, type OutgoingLink } from "../contract.ts";
-import { scriptedModel, type ScriptedModel } from "./model.ts";
+import { type ScriptedModel, scriptedModel } from "./model.ts";
 import { asOwner } from "./owner.ts";
-import { type Proxy, proxy } from "./proxy.ts";
+import { type NetworkProxy, proxy } from "./proxy.ts";
 import { type PiServer, startServer } from "./server.ts";
 
 // Allows for the retry intervals after two lost answers, plus the owner's round trips.
@@ -38,7 +38,7 @@ describe("links between two Pi Roam servers", () => {
 	let caller: PiServer;
 	let receivingPlace: WorkspaceId;
 	let callingPlace: WorkspaceId;
-	let between: Proxy | undefined;
+	let between: NetworkProxy | undefined;
 	const servers: PiServer[] = [];
 
 	before(async () => {
@@ -69,7 +69,7 @@ describe("links between two Pi Roam servers", () => {
 		if (failed.length > 0) throw new AggregateError(failed, "a test fixture did not stop");
 	});
 
-	function network(): Proxy {
+	function network(): NetworkProxy {
 		assert.ok(between);
 		return between;
 	}
