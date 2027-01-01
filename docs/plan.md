@@ -88,18 +88,20 @@ The same redemption (same offer, same `pub`) gets the kept answer again until th
 
 | Request | Fields | Answer |
 | --- | --- | --- |
-| `confirm` | caller's name | limits, expiry, receiver's name |
-| `start` | task, links crossed, who asked, text | recorded, or refused |
+| `confirm` | caller's name | receiver's name |
+| `start` | task, its name, links crossed, who asked, text | recorded, or refused |
 | `input` | task, input, text | recorded, or refused |
 | `stop` | task | recorded, or the outcome of a task that has no report: its refused start, or stopped on a full link (T22) |
-| `reports` | the last report's number and id, how long to wait (at most 25 s) | reports after it, or `gone-back` |
+| `reports` | the last report's number and id, how long to wait (at most 25 s) | reports after it |
 | `close` | none | closed |
 
 Every sealed answer also carries the link's limits and expiry as they are then, a number that grows with every change of them (so an older answer never replaces a newer one, L6), and the versions the receiver speaks (Q8).
 
-Ids are UUID texts made by the caller. A text is at most 128 KiB of UTF-8, an answer in a report at most 256 KiB, a page of reports at most 512 KiB. A refusal has a code. For now, and not recorded: `busy`, `unavailable`. For good, and recorded against the id of a start or an input: `expired`, `not_allowed`, `ended`, `too_many_links`, `full`, `invalid`. Besides these, `conflict` (Q4), `unknown_task`, and `revoked`, which is the only answer a revoked link gives and is sealed like any other (L7).
+Ids are UUID texts made by the caller, and the first input's id is its task's. A text is at most 128 KiB, an answer in a report at most 256 KiB, a page of reports at most 512 KiB. All three are measured as the UTF-8 bytes of their JSON, because that is what travels: so every text, answer and page within its limit fits into a sealed message of at most 1 MiB, and a page has room for any one report. A refusal has a code. For now, and not recorded: `busy`, `unavailable`, `waiting` (F6). For good, and recorded against the id of a start or an input: `expired`, `not_allowed`, `ended`, `too_many_links`, `invalid`. For good and not recorded: `full` (Q7), `conflict` (Q4), `unknown_task` (L5), and the two that are the only answer an ended link gives, sealed like any other: `revoked` (L7), and `gone_back` when one side went back to older records (R2).
 
-Each report carries its number in the link's list and a random id. `reports` names both of the last report the caller holds. When the list has another id at that number, or ends before it, one of the two went back to older records: the answer is `gone-back`, and both end the link (R2).
+Each report carries its number in the link's list and a random id. `reports` names both of the last report the caller holds. When the list has another id at that number, or ends before it, one of the two went back to older records: the answer is `gone_back`, and both end the link (R2).
+
+The kinds of report: `accepted`; `ended`, with the answer and whether it is cut, or that there was none; `failed`, with one of four reasons, and `stopped`, by whom, both with the inputs cut short and dropped and the number of tasks handed on that are still open; `handed-on-settled`, with the number that was never confirmed (T12, T19).
 
 ## 5. Receiver
 
@@ -115,7 +117,7 @@ Each report carries its number in the link's list and a random id. `reports` nam
 
 **Long poll**: `reports` waits on the store's commit for its link, or until the time asked. One per link: a newer one answers the older at once with nothing new.
 
-**Ends**: revoke, close, a removed place or thing, and the person losing the place go through one function, so each stops the tasks the same way. A revoked link's record keeps its key for the one answer it still gives, until an administrator removes the thing. A removed thing takes its record and key with it, so its caller meets a stranger.
+**Ends**: revoke, close, a removed place or thing, a link never confirmed and a restore go through one function, so each stops the tasks the same way. A person who loses the place ends nothing: new work is refused (L3). A revoked link's record keeps its key for the one answer it still gives, until an administrator removes the thing. Removing the thing of a link in use revokes it first and keeps the record with its key for 30 days more, so that the caller can still be told.
 
 **Restored store**: the store holds a random mark, and a file beside it in the server's data folder holds the same one. Pi's backup carries stores and not that file. When the two differ at a start, or the file is missing while the store holds a mark, the store was restored: before the route or any loop starts, every link is ended, incoming ones as revoked and outgoing ones as closed, every offer is withdrawn, and both marks are made new (R1).
 
@@ -123,7 +125,7 @@ Each report carries its number in the link's list and a random id. `reports` nam
 
 **Store** (`caller/store.ts`): `outgoing`, `tasks`, `inputs`, `stops`, `reports` with whether each was delivered. Pure rules in `core/caller-task.ts`.
 
-**Sender** and **follower** (`caller/link.ts`): one loop each per usable link, started when the plugin goes live. The sender delivers what is recorded and not confirmed, in order per task, with `core/backoff.ts`. The follower keeps one `reports` request open while the link has unfinished tasks, and records each page with its last report in one transaction. An answer that does not open under the link's key changes only what the link shows about being reached (Q6). Answers are read up to a limit of 1 MiB and cut off past it (Q7).
+**Sender** and **follower** (`caller/link.ts`): one loop each per usable link, started when the plugin goes live. The sender delivers what is recorded and not confirmed, in order per task, with `core/backoff.ts`. The follower keeps one `reports` request open while a task of the link has not ended or a last report about handed-on work is still to come (T14), and records each page with its last report in one transaction. An answer that does not open under the link's key changes only what the link shows about being reached (Q6). Answers are read up to a limit of 1 MiB and cut off past it (Q7).
 
 **Delivery** (`caller/deliver.ts`): a report for a session goes in with `SessionControl.send`, its id as `requestId`, as the plugin's own entry kind, so the transcript draws it with its origin and the agent reads it inside a marked block.
 
