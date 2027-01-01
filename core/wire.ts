@@ -92,6 +92,7 @@ const RequestSchema = union([
 	obj({ op: lit("confirm"), name: NameSchema }),
 	obj({
 		op: lit("start"),
+		/** Also the id of the task's first input, which is `text`. */
 		task: IdSchema,
 		/** How many links the task has crossed, counting this one (C3). */
 		crossed: ordinal(),
@@ -126,7 +127,7 @@ const left = {
 
 const ReportSchema = union([
 	obj({ kind: lit("accepted"), ...head }),
-	// Two shapes of one kind, so that an answer and silence cannot both be said.
+	// Two shapes of one kind, so that an answer and silence cannot both be said. A task's first input has the task's id.
 	union([
 		obj({
 			kind: lit("ended"),
@@ -207,9 +208,14 @@ const validators: { [Op in Request["op"]]: Validator<Answer<Op>> } = {
 };
 const unsupported = compile(obj({ versions: VersionsSchema }));
 
-/** The request `value` is. Throws `CoreError("bad-message")` for anything else, a text over 131,072 bytes of UTF-8 included. */
+/** The size of `text` as it travels and as every limit on a text counts it: the UTF-8 bytes of the text written as JSON, its quotes included. */
+export function sizeOf(text: string): number {
+	return Buffer.byteLength(JSON.stringify(text));
+}
+
+/** The request `value` is. Throws `CoreError("bad-message")` for anything else, a text over 131,072 bytes by `sizeOf` included. */
 export function readRequest(value: unknown): Request {
-	if (!requests.check(value) || ("text" in value && Buffer.byteLength(value.text) > TEXT_MAX_BYTES)) {
+	if (!requests.check(value) || ("text" in value && sizeOf(value.text) > TEXT_MAX_BYTES)) {
 		throw new CoreError("bad-message");
 	}
 	return value;
@@ -218,7 +224,7 @@ export function readRequest(value: unknown): Request {
 /** Whether `reports` are a page that may be sent: every answer within its limit, and the whole, written as JSON, within the page's. */
 function isPage(reports: readonly Report[]): boolean {
 	return (
-		reports.every((report) => !("answer" in report) || Buffer.byteLength(report.answer) <= ANSWER_MAX_BYTES) &&
+		reports.every((report) => !("answer" in report) || sizeOf(report.answer) <= ANSWER_MAX_BYTES) &&
 		Buffer.byteLength(JSON.stringify(reports)) <= PAGE_MAX_BYTES
 	);
 }
@@ -242,12 +248,20 @@ export function readUnsupportedVersion(value: unknown): { versions: number[] } {
 }
 
 /**
- * `text` cut to at most `maxBytes` bytes of UTF-8, and whether anything was cut (T17).
+ * `text` cut so that its `sizeOf` is at most `maxBytes`, and whether anything was cut (T17). `maxBytes` is at least 2, the size of an empty text.
  *
  * It cuts between characters, never inside one. A character here is a code point, so a cut may part an emoji from its joiner.
  */
 export function cutText(text: string, maxBytes: number): { text: string; cut: boolean } {
-	// `encodeInto` stops before the first character that does not fit and says how far it came.
-	const { read } = new TextEncoder().encodeInto(text, new Uint8Array(maxBytes));
-	return { text: text.slice(0, read), cut: read < text.length };
+	if (sizeOf(text) <= maxBytes) return { text, cut: false };
+	// JSON writes each code point by itself, so the sizes of the characters add up, in one pass over the text.
+	const quotes = sizeOf("");
+	let size = quotes;
+	let end = 0;
+	for (const character of text) {
+		size += sizeOf(character) - quotes;
+		if (size > maxBytes) break;
+		end += character.length;
+	}
+	return { text: text.slice(0, end), cut: true };
 }
