@@ -4,9 +4,9 @@ import { join } from "node:path";
 import { after, before, it } from "node:test";
 import { type Ctx, BACKGROUND_CONTEXT as context, type PiRoamPrincipal, until } from "@earendil-works/pi-roam/v1";
 import { FileVaultKind } from "@earendil-works/pi-roam/v1/secrets";
-import { makeThing, OneThing, ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
+import { makeThing, OneThing, ServerRuntime, ThingRecords, Things } from "@earendil-works/pi-roam/v1/server";
 import { Secrets } from "@earendil-works/pi-roam/v1/server/secrets";
-import { owner, type TestServer, testServer, within } from "@earendil-works/pi-roam/v1/testing";
+import { ids, owner, type TestServer, testServer, within } from "@earendil-works/pi-roam/v1/testing";
 import { type IncomingId, IncomingKind } from "../contract.ts";
 import { randomBytes, toBase64url } from "../core/bytes.ts";
 import { decodeCode } from "../core/code.ts";
@@ -15,13 +15,13 @@ import { beginRedemption, finishRedemption, readRedemption } from "../core/pairi
 import { openAnswer, sealRedemption, sealRequest } from "../core/seal.ts";
 import { type Request, readAnswer } from "../core/wire.ts";
 import { CONFIRM_LIFETIME_MS, makeOffer, OFFER_LIFETIME_MS } from "../receiver/offer.ts";
-import { RECEIVER_PATH } from "../receiver/route.ts";
 import { IncomingStore } from "../receiver/store.ts";
 import { pluginCopy } from "./plugin-copy.ts";
 
 const LIMITS = { followUps: false, tasksAtOnce: 2, onward: false };
 const LIFE_DAYS = 5;
 const CALLER = "Claimed laptop";
+const RECEIVER_PATH = "/x/mearman.peers/v1";
 let copy: Awaited<ReturnType<typeof pluginCopy>>;
 let server: TestServer;
 
@@ -201,19 +201,64 @@ it("F2 Q5 Q7: unsuccessful proofs and all stranger cases have the same response"
 	assert.deepEqual(await unknown.json(), { versions: [1] });
 });
 
-it("F5: reconciles a vault write before commit and returns the same committed answer after restart", async () => {
+it("F5: reconciles a vault write before commit and returns the same committed answer after restart", async (t) => {
 	const local = await makeLink();
 	const offered = decodeCode((await offer(local)).code);
 	const caller = beginRedemption(offered, randomBytes, CALLER);
-	// The durable state of an interrupted redemption after the vault write and before the row commit.
-	const orphan = await onServer(async (ctx) =>
-		(await ctx.get(Secrets, {})).put({ thing: local.thing, value: randomBytes(32) }, ctx),
-	);
-	server = await server.restart(context);
-	await onServer(async (ctx) => {
-		await (await ctx.get(IncomingStore, {})).recover(ctx);
-		await assert.rejects((await ctx.get(Secrets, {})).get({ thing: local.thing, token: orphan }, ctx));
+	const tokens = () =>
+		onServer(async (ctx) => {
+			const records = await ctx.get(ThingRecords, {});
+			const page = await records.records.ofThing.page(
+				{ owner: ids.plugin("pi.secrets"), thing: local.thing },
+				4,
+				ctx,
+			);
+			return page.items.map(({ token }) => token).sort();
+		});
+	const before = await tokens();
+	assert.equal(before.length, 2);
+	const runtime = (await server.host.registry(ServerRuntime, context)).value;
+	const commit = runtime.store.commit.bind(runtime.store);
+	let cut = false;
+	const fault = t.mock.method(runtime.store, "commit", (...args: Parameters<typeof commit>) => {
+		const [writes, fence, call] = args;
+		return commit(
+			writes.map((write) => ({
+				order: write.order,
+				async apply(step) {
+					const staged = await write.apply(step);
+					if (
+						staged.some(
+							(entry) =>
+								entry.kind === "put" &&
+								entry.table.endsWith(":incoming-links") &&
+								entry.row.thing === local.thing &&
+								typeof entry.row.linkId === "string" &&
+								entry.row.linkId !== "",
+						)
+					) {
+						cut = true;
+						throw new Error("Interrupted before the receiver row commit");
+					}
+					return staged;
+				},
+			})),
+			fence,
+			call,
+		);
 	});
+	try {
+		const interrupted = await post(caller.message);
+		assert.equal(interrupted.status, 500);
+		await interrupted.text();
+		assert.equal(cut, true);
+		assert.equal((await tokens()).length, 3);
+	} finally {
+		fault.mock.restore();
+	}
+	server = await server.restart(context);
+	await onServer(async (ctx) => (await ctx.get(IncomingStore, {})).recover(ctx));
+	assert.deepEqual(await tokens(), before);
 	const first = await post(caller.message);
 	assert.equal(first.status, 200);
 	const bytes = await first.text();
