@@ -11,14 +11,14 @@ export const AnnouncingKind = peersPlugin.thing("announcing", {
 	version: 1,
 	seed: { name: "Peer discovery", input: {} },
 	input: obj({}),
-	state: { announcement: Announcement },
+	state: { announcement: Announcement, lanAddressReady: bool() },
 	methods: { setAnnouncement: SetAnnouncement },
 	ticks: {
 		manage: {
 			label: messages.message("manageAnnouncement"),
 			atLeast: admin,
 			for: "people",
-			gives: ["announcement", "setAnnouncement"],
+			gives: ["announcement", "lanAddressReady", "setAnnouncement"],
 		},
 	},
 });

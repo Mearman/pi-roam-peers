@@ -3,6 +3,7 @@ import { checkValue } from "@earendil-works/pi-roam/v1";
 import {
 	ErrorLine,
 	RowList,
+	RowNote,
 	SwitchRow,
 	type ThingSettingsProps,
 	useAction,
@@ -14,7 +15,7 @@ import { NameSchema } from "../core/limits.ts";
 import { messages } from "../messages.ts";
 import type { AnnouncingKind } from "./announcing-kind.ts";
 
-export const ANNOUNCING_READ = ["announcement"] as const;
+export const ANNOUNCING_READ = ["announcement", "lanAddressReady"] as const;
 
 /** Sets the public name and enables or disables the greeting for this Pi. */
 export function AnnouncingSettings({
@@ -58,6 +59,7 @@ export function AnnouncingSettings({
 					disabled={action.pending || (!enabled && !valid)}
 					onChange={(on) => void save(on)}
 				/>
+				{!held.data.lanAddressReady && <RowNote>{t("lanNeedsHttps")}</RowNote>}
 			</RowList>
 			{enabled && draft !== undefined && chosen !== name && (
 				<Button disabled={!valid || action.pending} onClick={() => void save(true)}>

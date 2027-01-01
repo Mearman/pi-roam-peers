@@ -32,11 +32,13 @@
 		"@biomejs/biome": "2.3.5",
 		"@earendil-works/pi-roam": "1.12.0",
 		"@testing-library/dom": "10.4.2",
+		"@types/dns-packet": "^5.6.5",
 		"@types/node": "22.19.19",
 		"typescript": "7.1.1-rc"
 	},
 	"dependencies": {
-		"@earendil-works/pi-schema": "1.12.0"
+		"@earendil-works/pi-schema": "1.12.0",
+		"dns-packet": "^5.6.1"
 	},
 	"overrides": {
 		"ws": "8.23.4"
