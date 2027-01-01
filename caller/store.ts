@@ -38,7 +38,7 @@ import {
 	nextToSend,
 	step,
 } from "../core/caller-task.ts";
-import { readAnswer, type Terms as WireTerms, TermsSchema, VERSIONS } from "../core/wire.ts";
+import { readAnswer, TermsSchema, VERSIONS, type Terms as WireTerms } from "../core/wire.ts";
 import { peersPlugin } from "../plugin.ts";
 import { Actor, recordAsk } from "./act.ts";
 import { ReportCursor, ReportRequest, TaskRequest, Tasks, taskTables, viewTask } from "./tasks.ts";
