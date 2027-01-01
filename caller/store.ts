@@ -638,7 +638,7 @@ export function serveOutgoingStore(
 					}
 					tx.put(table, updated);
 					if (row.record !== change.task) tasks.save(tx, row, change.task, now, row.record);
-					tasks.tell(tx, thing, change.tell);
+					await tasks.tell(tx, thing, change.tell);
 					const next = nextToSend(change.task);
 					return next !== undefined && requestKey(next) === requestKey(request);
 				}, ctx),
@@ -667,7 +667,7 @@ export function serveOutgoingStore(
 						return true;
 					}
 					tasks.recordReports(tx, thing, change.reports);
-					tasks.tell(tx, thing, change.tell);
+					await tasks.tell(tx, thing, change.tell);
 					const updated = {
 						...link,
 						after: change.after,
