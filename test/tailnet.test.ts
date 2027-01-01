@@ -5,15 +5,20 @@ import { it } from "node:test";
 import { promisify } from "node:util";
 import { HELLO_PATH } from "../discovery/contract.ts";
 import { searchPeers } from "../discovery/search.ts";
-import type { Source } from "../discovery/sources.ts";
+import type { Candidate, Source } from "../discovery/sources.ts";
 import { tailnetSource } from "../discovery/tailnet.ts";
 
 const emptyStatus = JSON.stringify({ BackendState: "Running", Peer: null });
 const missing = Object.assign(new Error("Executable missing"), { code: "ENOENT" });
 const run = promisify(execFile);
 
+async function collect(source: Source): Promise<Candidate[]> {
+	const candidates: Candidate[] = [];
+	for await (const candidate of source.search({ signal: new AbortController().signal })) candidates.push(candidate);
+	return candidates;
+}
+
 it("D2: a tailnet search lists only online DNS names and passes only the status arguments to Tailscale", async () => {
-	const controller = new AbortController();
 	const status = JSON.stringify({
 		BackendState: "Running",
 		AuthURL: "https://auth.example/secret",
@@ -38,7 +43,7 @@ it("D2: a tailnet search lists only online DNS names and passes only the status 
 	});
 	assert.equal(calls, 0);
 	for (let search = 1; search <= 2; search++) {
-		assert.deepEqual(await Array.fromAsync(source.search({ signal: controller.signal })), [
+		assert.deepEqual(await collect(source), [
 			{ source: "tailnet", name: "online.tail.example", address: "https://online.tail.example" },
 		]);
 		assert.equal(calls, search);
@@ -52,7 +57,7 @@ it("D5: the macOS app is tried only when the executable on PATH is missing", asy
 		if (file === "tailscale") throw missing;
 		return { stdout: emptyStatus };
 	}, "darwin");
-	assert.deepEqual(await Array.fromAsync(source.search({ signal: new AbortController().signal })), []);
+	assert.deepEqual(await collect(source), []);
 	assert.deepEqual(files, ["tailscale", "/Applications/Tailscale.app/Contents/MacOS/Tailscale"]);
 
 	const inaccessible = tailnetSource(async (file) => {
@@ -128,7 +133,7 @@ it("D5: a child producing more than 4 MiB of status fails without returning part
 			options,
 		),
 	);
-	await assert.rejects(Array.fromAsync(source.search({ signal: new AbortController().signal })), {
+	await assert.rejects(collect(source), {
 		message: "failed",
 	});
 });
