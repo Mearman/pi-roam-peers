@@ -94,7 +94,7 @@ verify: server tests against a scripted receiver that loses, alters, delays and 
 
 ### W13 Limits, expiry and every end of a link
 depends: W11 W12
-implements: L3 L4 L5 L6 L7 L8
+implements: L3 L4 L5 L6 L7 L8 L10
 care: deep
 verify: server tests per end: revoke, close while unreachable, expiry, the person losing the place, the place or thing removed
 One function per side through which a link ends.

@@ -91,7 +91,7 @@ The same redemption (same offer, same `pub`) gets the kept answer again until th
 | `confirm` | caller's name | limits, expiry, receiver's name |
 | `start` | task, links crossed, who asked, text | recorded, or refused |
 | `input` | task, input, text | recorded, or refused |
-| `stop` | task | recorded, or how the task ended |
+| `stop` | task | recorded, or the outcome of a task that has no report: its refused start, or stopped on a full link (T22) |
 | `reports` | the last report's number and id, how long to wait (at most 25 s) | reports after it, or `gone-back` |
 | `close` | none | closed |
 
