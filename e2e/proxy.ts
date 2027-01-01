@@ -21,8 +21,8 @@ export type NetworkProxy = {
 	delay(ms: number): void;
 	/** Holds matching requests before forwarding; returns a function that releases them. */
 	hold(matches?: Matches): () => void;
-	/** Holds complete answers in transit; returns a function that releases them. */
-	holdAnswers(): () => void;
+	/** Holds one complete answer in transit, by its index in `seen()`; returns its release. */
+	holdAnswer(index: number): () => void;
 	/** The requests passed on to the target, oldest first. */
 	seen(): readonly Readonly<Forwarded>[];
 	close(): Promise<void>;
@@ -37,7 +37,7 @@ export async function proxy(target: string): Promise<NetworkProxy> {
 	let isCut = false;
 	let delayMs = 0;
 	let held: { gate: Promise<void>; matches: Matches } | undefined;
-	let heldAnswers: Promise<void> | undefined;
+	let heldAnswer: { index: number; gate: Promise<void> } | undefined;
 
 	const forward = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
 		const body = await buffer(request);
@@ -47,6 +47,7 @@ export async function proxy(target: string): Promise<NetworkProxy> {
 		if (request.socket.destroyed) return;
 		const { method = "GET", url = "/" } = request;
 		const entry: Forwarded = { method, path: url };
+		const index = passed.length;
 		passed.push(entry);
 		const drop = dropping.remaining > 0 && dropping.matches(body.byteLength);
 		if (drop) dropping.remaining -= 1;
@@ -73,8 +74,8 @@ export async function proxy(target: string): Promise<NetworkProxy> {
 			request.socket.destroy();
 			return;
 		}
-		if (heldAnswers !== undefined) {
-			const gate = heldAnswers;
+		if (heldAnswer?.index === index) {
+			const { gate } = heldAnswer;
 			const bytes = await buffer(answer);
 			entry.answerHeld = true;
 			await gate;
@@ -129,11 +130,11 @@ export async function proxy(target: string): Promise<NetworkProxy> {
 				gate.resolve();
 			};
 		},
-		holdAnswers() {
+		holdAnswer(index) {
 			const gate = Promise.withResolvers<void>();
-			heldAnswers = gate.promise;
+			heldAnswer = { index, gate: gate.promise };
 			return () => {
-				heldAnswers = undefined;
+				heldAnswer = undefined;
 				gate.resolve();
 			};
 		},
