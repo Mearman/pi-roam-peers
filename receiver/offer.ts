@@ -68,6 +68,7 @@ export function makeOffer({ receiver, origins, limits, lifeDays, now }: OfferDet
 		}
 		if (code === undefined)
 			throw invalid("args", "The server name and at least one address must fit in the offer code");
+		offer.addresses = addresses;
 		return { offer, privateKey, code, omittedAddresses };
 	} catch (error) {
 		privateKey.fill(0);

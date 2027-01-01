@@ -33,7 +33,7 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { FileVaultKind } from "@earendil-works/pi-roam/v1/secrets";
 import { OneThing } from "@earendil-works/pi-roam/v1/server";
-import { Secrets, valueUnavailable, withSecret } from "@earendil-works/pi-roam/v1/server/secrets";
+import { Secrets, withSecret } from "@earendil-works/pi-roam/v1/server/secrets";
 import { IncomingEnd, IncomingLink, LifeDays, Limits } from "../contract.ts";
 import { fromBase64url, randomBytes, toBase64url } from "../core/bytes.ts";
 import { CoreError } from "../core/error.ts";
@@ -308,104 +308,91 @@ export function serveIncomingStore(host: FacetHost<PiRoamPrincipal>): void {
 					return null;
 				}
 				const { thing } = found;
-				const secrets = await ctx.get(Secrets, {});
 				try {
-					return await withSecret(
-						secrets,
-						{ thing, token: offer.secret },
-						async (secret) => {
-							const redemption = readRedemption({ id, secret }, message);
-							if (pending !== undefined) {
-								return self.tx(async (tx) => {
-									const row = await tx.get(links, { thing });
-									const retry = row?.link?.pending;
-									return retry !== undefined &&
-										Date.now() < retry.endsAt &&
-										sameRedemption(retry.request, message)
-										? retry.answer
-										: null;
-								}, ctx);
-							}
-							await recover(ctx);
-							const formed = await withSecret(
-								secrets,
-								{ thing, token: offer.privateKey },
-								(privateKey) =>
-									answerRedemption(
-										{
-											...redemptionOffer(
-												{
-													id,
-													secret,
-													key: fromBase64url(offer.publicKey, 32),
-													receiver: offer.receiver,
-													limits: found.limits,
-													lifeDays: found.lifeDays,
-												},
-												offer.endsAt,
-											),
-											privateKey,
-										},
-										redemption,
-										randomBytes,
-										{ redeemedAt: now, revision: INITIAL_REVISION, versions: [...VERSIONS] },
-									),
-								ctx,
-							);
-							let key: string;
-							try {
-								key = await secrets.put({ thing, value: formed.linkKey }, ctx);
-							} finally {
-								formed.linkKey.fill(0);
-							}
-							const result = await self.tx(async (tx) => {
+					const answer = await withReceiverKey(ctx, { thing, token: offer.secret }, async (secret, secrets) => {
+						const redemption = readRedemption({ id, secret }, message);
+						if (pending !== undefined) {
+							return self.tx(async (tx) => {
 								const row = await tx.get(links, { thing });
-								if (row?.offerId !== message.offer) return { answer: null, kept: false };
-								const prior = row.link?.pending;
-								if (prior !== undefined)
-									return {
-										answer:
-											Date.now() < prior.endsAt && sameRedemption(prior.request, message)
-												? prior.answer
-												: null,
-										kept: false,
-									};
-								if (Date.now() >= offer.endsAt) return { answer: null, kept: false };
-								const linkId = toBase64url(formed.link);
-								const deadline = now + CONFIRM_LIFETIME_MS;
-								tx.put(links, {
-									...row,
-									linkId,
-									deadline,
-									link: {
-										id: linkId,
-										key,
-										person: offer.person,
-										claimedName: redemption.name,
-										expiresAt: now + row.lifeDays * DAY_MS,
-										revision: INITIAL_REVISION,
-										expired: false,
-										pending: {
-											request: message,
-											publicKey: toBase64url(redemption.pub),
-											answer: formed.answer,
-											endsAt: deadline,
-										},
-										callerTold: false,
-									},
-								});
-								return { answer: formed.answer, kept: true };
+								const retry = row?.link?.pending;
+								return retry !== undefined &&
+									Date.now() < retry.endsAt &&
+									sameRedemption(retry.request, message)
+									? retry.answer
+									: null;
 							}, ctx);
-							if (!result.kept) await secrets.remove({ thing, token: key }, ctx);
-							return result.answer;
-						},
-						ctx,
-					);
+						}
+						await recover(ctx);
+						const formed = await withReceiverKey(ctx, { thing, token: offer.privateKey }, (privateKey) =>
+							answerRedemption(
+								{
+									...redemptionOffer(
+										{
+											id,
+											secret,
+											key: fromBase64url(offer.publicKey, 32),
+											receiver: offer.receiver,
+											limits: found.limits,
+											lifeDays: found.lifeDays,
+										},
+										offer.endsAt,
+									),
+									privateKey,
+								},
+								redemption,
+								randomBytes,
+								{ redeemedAt: now, revision: INITIAL_REVISION, versions: [...VERSIONS] },
+							),
+						);
+						if (formed === undefined) return null;
+						let key: string;
+						try {
+							key = await secrets.put({ thing, value: formed.linkKey }, ctx);
+						} finally {
+							formed.linkKey.fill(0);
+						}
+						const result = await self.tx(async (tx) => {
+							const row = await tx.get(links, { thing });
+							if (row?.offerId !== message.offer) return { answer: null, kept: false };
+							const prior = row.link?.pending;
+							if (prior !== undefined)
+								return {
+									answer:
+										Date.now() < prior.endsAt && sameRedemption(prior.request, message) ? prior.answer : null,
+									kept: false,
+								};
+							if (Date.now() >= offer.endsAt) return { answer: null, kept: false };
+							const linkId = toBase64url(formed.link);
+							const deadline = now + CONFIRM_LIFETIME_MS;
+							tx.put(links, {
+								...row,
+								linkId,
+								deadline,
+								link: {
+									id: linkId,
+									key,
+									person: offer.person,
+									claimedName: redemption.name,
+									expiresAt: now + row.lifeDays * DAY_MS,
+									revision: INITIAL_REVISION,
+									expired: false,
+									pending: {
+										request: message,
+										publicKey: toBase64url(redemption.pub),
+										answer: formed.answer,
+										endsAt: deadline,
+									},
+									callerTold: false,
+								},
+							});
+							return { answer: formed.answer, kept: true };
+						}, ctx);
+						if (!result.kept) await secrets.remove({ thing, token: key }, ctx);
+						return result.answer;
+					});
+					if (answer === undefined) checkStranger(id, message);
+					return answer ?? null;
 				} catch (error) {
-					if (valueUnavailable(error)) {
-						checkStranger(id, message);
-						return null;
-					}
 					if (error instanceof CoreError && error.code === "not-ours") return null;
 					throw error;
 				}
@@ -438,10 +425,10 @@ export function serveIncomingStore(host: FacetHost<PiRoamPrincipal>): void {
 						const next = { ...row, link: { ...link, callerTold: true, lastAskedAt: now } };
 						tx.put(links, next);
 						const decision =
-							link.ended === "gone-back"
-								? "gone_back"
-								: op === "close" && link.ended === "closed"
-									? "closed"
+							op === "close" && (link.ended === "closed" || link.ended === "gone-back")
+								? "closed"
+								: link.ended === "gone-back"
+									? "gone_back"
 									: "revoked";
 						return { decision, row: next } as const;
 					}
@@ -512,5 +499,29 @@ function checkStranger(id: Uint8Array, message: Static<typeof Redeem>): void {
 		if (!(error instanceof CoreError && error.code === "not-ours")) throw error;
 	} finally {
 		secret.fill(0);
+	}
+}
+
+/** Provides a routing key only while its callback runs. A vault read failure has the same admission result as a missing key. */
+export async function withReceiverKey<T>(
+	ctx: Ctx,
+	reference: { thing: Row["thing"]; token: string },
+	use: (key: Uint8Array, secrets: Reference<typeof Secrets>) => T | Promise<T>,
+): Promise<T | undefined> {
+	let opened = false;
+	try {
+		const secrets = await ctx.get(Secrets, {});
+		return await withSecret(
+			secrets,
+			reference,
+			(key) => {
+				opened = true;
+				return use(key, secrets);
+			},
+			ctx,
+		);
+	} catch (error) {
+		if (opened || ctx.abortSignal?.aborted) throw error;
+		return undefined;
 	}
 }

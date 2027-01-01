@@ -2,7 +2,6 @@
 
 import { type Ctx, contribute, type FacetHost, type PiRoamPrincipal, sleep } from "@earendil-works/pi-roam/v1";
 import { Http, type HttpRequest, type HttpResponse } from "@earendil-works/pi-roam/v1/server";
-import { Secrets, valueUnavailable, withSecret } from "@earendil-works/pi-roam/v1/server/secrets";
 import { randomBytes, toBase64url } from "../core/bytes.ts";
 import { CoreError } from "../core/error.ts";
 import { MESSAGE_MAX_BYTES } from "../core/limits.ts";
@@ -18,7 +17,7 @@ import {
 	VERSIONS,
 } from "../core/wire.ts";
 import { peersPlugin } from "../plugin.ts";
-import { type IncomingRow, IncomingStore } from "./store.ts";
+import { type IncomingRow, IncomingStore, withReceiverKey } from "./store.ts";
 
 export const RECEIVER_PATH = peersPlugin.route("v1");
 const stranger: HttpResponse = { kind: "json", status: 404, value: {} };
@@ -84,82 +83,77 @@ export function serveReceiverRoute(host: FacetHost<PiRoamPrincipal>) {
 			open(randomBytes(32), message);
 			return stranger;
 		}
-		const secrets = await ctx.get(Secrets, {});
-		try {
-			return await withSecret(
-				secrets,
-				{ thing: row.thing, token: link.key },
-				async (key) => {
-					const opened = open(key, message);
-					if (opened === undefined) return stranger;
-					let request: Request;
-					try {
-						request = readRequest(opened.value);
-					} catch (error) {
-						if (!(error instanceof CoreError && error.code === "bad-message")) throw error;
-						const terms = {
-							limits: row.limits,
-							expiresAt: link.expiresAt,
-							revision: link.revision,
-							versions: [...VERSIONS],
-						};
-						const value = sealAnswer(key, envelope.link, opened.salt, {
-							ok: false,
-							forNow: false,
-							code: "invalid",
-							text: "The request is invalid",
-							terms,
-						});
-						return { kind: "json", value: { ...value } };
-					}
-					const checked = await store.check(
-						{
-							thing: row.thing,
-							id,
-							op: request.op,
-							goneBack: request.op === "close" && request.reason === "gone_back",
-						},
-						ctx,
-					);
-					if (checked?.row.link === undefined) return stranger;
-					const { decision, row: current } = checked;
+		const answer = await withReceiverKey(
+			ctx,
+			{ thing: row.thing, token: link.key },
+			async (key): Promise<HttpResponse> => {
+				const opened = open(key, message);
+				if (opened === undefined) return stranger;
+				let request: Request;
+				try {
+					request = readRequest(opened.value);
+				} catch (error) {
+					if (!(error instanceof CoreError && error.code === "bad-message")) throw error;
 					const terms = {
-						limits: current.limits,
-						expiresAt: checked.row.link.expiresAt,
-						revision: checked.row.link.revision,
+						limits: row.limits,
+						expiresAt: link.expiresAt,
+						revision: link.revision,
 						versions: [...VERSIONS],
 					};
-					let answer: Answer;
-					switch (decision) {
-						case "confirmed":
-							answer = { ok: true, terms };
-							break;
-						case "closed":
-							answer = { ok: true, closed: true, terms };
-							break;
-						case "dispatch":
-						case "expired": {
-							const handle = handlers.get(request.op);
-							// A task handler checks its recorded outcome before deciding whether expiry applies.
-							answer =
-								handle === undefined
-									? refused(decision === "expired" ? "expired" : "unavailable", terms)
-									: await handle(request, current, terms, ctx);
-							break;
-						}
-						default:
-							answer = refused(decision, terms);
-					}
-					const value = sealAnswer(key, envelope.link, opened.salt, readAnswer(request.op, answer));
+					const value = sealAnswer(key, envelope.link, opened.salt, {
+						ok: false,
+						forNow: false,
+						code: "invalid",
+						text: "The request is invalid",
+						terms,
+					});
 					return { kind: "json", value: { ...value } };
-				},
-				ctx,
-			);
-		} catch (error) {
-			if (!valueUnavailable(error)) throw error;
-			open(randomBytes(32), message);
-			return stranger;
-		}
+				}
+				const checked = await store.check(
+					{
+						thing: row.thing,
+						id,
+						op: request.op,
+						goneBack: request.op === "close" && request.reason === "gone_back",
+					},
+					ctx,
+				);
+				if (checked?.row.link === undefined) return stranger;
+				const { decision, row: current } = checked;
+				const terms = {
+					limits: current.limits,
+					expiresAt: checked.row.link.expiresAt,
+					revision: checked.row.link.revision,
+					versions: [...VERSIONS],
+				};
+				let answer: Answer;
+				switch (decision) {
+					case "confirmed":
+						answer = { ok: true, terms };
+						break;
+					case "closed":
+						answer = { ok: true, closed: true, terms };
+						break;
+					case "dispatch":
+					case "expired": {
+						const handle = handlers.get(request.op);
+						// A task handler checks its recorded outcome before deciding whether expiry applies.
+						answer =
+							handle === undefined
+								? refused(decision === "expired" ? "expired" : "unavailable", terms)
+								: await handle(request, current, terms, ctx);
+						break;
+					}
+					default:
+						answer = refused(decision, terms);
+				}
+				const value = sealAnswer(key, envelope.link, opened.salt, readAnswer(request.op, answer));
+				return { kind: "json", value: { ...value } };
+			},
+		);
+		if (answer !== undefined) return answer;
+		open(randomBytes(32), message);
+		return stranger;
 	}
 
 	contribute(host, peersPlugin.id("receiver"), (self) => {
