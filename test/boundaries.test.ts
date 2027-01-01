@@ -1,4 +1,4 @@
-// What `core/` may import, as Biome enforces it with this repository's `biome.json`.
+// What `core/` may import, an allow list that Biome enforces with this repository's `biome.json`.
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -28,6 +28,14 @@ const REFUSED = [
 	"fs/promises",
 	"node:child_process",
 	"child_process",
+	"node:tls",
+	"node:dgram",
+	"node:dns",
+	"node:http2",
+	"crypto",
+	"typebox",
+	"@earendil-works/pi-ai",
+	"@earendil-works/pi-schema/formats",
 	"..",
 	"../plugin.ts",
 	"./../plugin.ts",
@@ -46,12 +54,17 @@ before(async () => {
 });
 after(() => rm(folder, { recursive: true, force: true }));
 
-/** Whether Biome refuses the import of `specifier` in the file at `path`. */
-async function refused(path: string, specifier: string): Promise<boolean> {
-	await writeFile(
-		join(folder, path),
-		`import * as imported from ${JSON.stringify(specifier)};\n\nexport { imported };\n`,
-	);
+/** The ways a file names another module, each as the text of a file that names `from`. */
+const FORMS = {
+	import: (from: string) => `import * as imported from ${from};\n\nexport { imported };\n`,
+	"type import": (from: string) => `import type * as imported from ${from};\n\nexport type { imported };\n`,
+	"re-export": (from: string) => `export * from ${from};\n`,
+	"dynamic import": (from: string) => `export const imported = await import(${from});\n`,
+};
+
+/** Whether Biome refuses the file at `path` naming `specifier` in the given form. */
+async function refused(path: string, specifier: string, form: keyof typeof FORMS = "import"): Promise<boolean> {
+	await writeFile(join(folder, path), FORMS[form](JSON.stringify(specifier)));
 	const run = spawnSync(BIOME, ["lint", "--reporter=json", path], { cwd: folder, encoding: "utf8" });
 	const report: unknown = JSON.parse(run.stdout);
 	assert.ok(typeof report === "object" && report !== null && "diagnostics" in report, run.stderr);
@@ -77,6 +90,14 @@ describe("the lint rule for core/", () => {
 	for (const specifier of ALLOWED) {
 		it(`allows ${specifier}`, async () => {
 			assert.equal(await refused("core/fixture.ts", specifier), false);
+		});
+	}
+	for (const form of ["type import", "re-export", "dynamic import"] as const) {
+		it(`refuses a ${form} of another module`, async () => {
+			assert.equal(await refused("core/fixture.ts", "node:tls", form), true);
+		});
+		it(`allows a ${form} of a file in core/`, async () => {
+			assert.equal(await refused("core/fixture.ts", "./sibling.ts", form), false);
 		});
 	}
 	it("applies to core/ alone", async () => {
