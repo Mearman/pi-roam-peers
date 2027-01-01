@@ -58,6 +58,9 @@ export const IdSchema = str({ pattern: "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{1
 /** The most UTF-8 bytes of a text for a task's agent (Q7). */
 export const TEXT_MAX_BYTES = 128 * 1024;
 
+/** A text for a task's agent. A character is at least one byte, so this refuses nothing the byte limit would take; whoever reads one checks the bytes. */
+export const TextSchema = str({ minLength: 1, maxLength: TEXT_MAX_BYTES });
+
 /** The protocol versions a server names: 1 to 20. Their order, which the schema cannot say, is `isHighestFirst`. */
 export const VersionsSchema = arr(int({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }), { minItems: 1, maxItems: 20 });
 

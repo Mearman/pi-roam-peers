@@ -29,7 +29,7 @@ import {
 	MAX_CODE_LENGTH,
 	MAX_LIFE_DAYS,
 	NameSchema,
-	TEXT_MAX_BYTES,
+	TextSchema,
 	TimeSchema,
 } from "./core/limits.ts";
 import { messages } from "./messages.ts";
@@ -61,7 +61,7 @@ export const Code = str({ min: 1, max: MAX_CODE_LENGTH });
 export const Id = IdSchema;
 
 /** A text for a task's agent. The protocol's limit is on its bytes, which are never fewer than its characters (Q7). */
-export const Text = str({ min: 1, max: TEXT_MAX_BYTES });
+export const Text = TextSchema;
 
 /** What both sides of a formed link know of it. */
 const formed = { limits: Limits, expiresAt: Time } as const;
