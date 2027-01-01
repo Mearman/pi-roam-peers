@@ -1,9 +1,11 @@
-// Links to other servers on the server facet. Nothing is stored: every link is new and every change is refused.
+// Links to other servers on the server facet. Formation and closing are backed by the caller store.
 
 import { constant, type FacetHost, invalid, type PiRoamPrincipal } from "@earendil-works/pi-roam/v1";
 import { thingServer } from "@earendil-works/pi-roam/v1/server";
 import { OutgoingKind } from "../contract.ts";
 import { NOT_BUILT } from "../messages.ts";
+import { CallerLinks, readCode } from "./redeem.ts";
+import { OutgoingStore, serveOutgoingStore } from "./store.ts";
 
 const notBuilt = (): never => {
 	throw invalid("args", NOT_BUILT);
@@ -11,20 +13,31 @@ const notBuilt = (): never => {
 
 /** Registers the outgoing link kind on `host`. */
 export function serveOutgoingKind(host: FacetHost<PiRoamPrincipal>): void {
+	const links = new CallerLinks();
+	serveOutgoingStore(
+		host,
+		(args, ctx) => links.resume(args, ctx),
+		(ctx) => links.clean(ctx),
+	);
 	thingServer(host, OutgoingKind, {
-		implement: () => ({
-			link: () => constant({ state: "new" }),
-			tasks: () => constant([]),
-			agentsMayUse: () => constant(true),
-			readCode: notBuilt,
-			redeem: notBuilt,
-			setAddresses: notBuilt,
-			setAgentsMayUse: notBuilt,
-			close: notBuilt,
-			giveUp: notBuilt,
-			start: notBuilt,
-			send: notBuilt,
-			stop: notBuilt,
-		}),
+		deleted: (thing, ctx) => links.remove(thing, ctx),
+		implement: ({ thing, workspace, self }) => {
+			const store = self.get(OutgoingStore, {});
+			const view = self.liveQuery(store.view.at, { thing }, { first: 1 });
+			return {
+				link: () => self.derive([view], ([{ rows }]) => rows[0]?.link ?? { state: "new" }),
+				tasks: () => constant([]),
+				agentsMayUse: () => self.derive([view], ([{ rows }]) => rows[0]?.agentsMayUse ?? true),
+				readCode: ({ code }) => readCode(code),
+				redeem: ({ code }, ctx) => links.redeem(thing, workspace, code, ctx),
+				setAddresses: ({ addresses }, ctx) => links.setAddresses(thing, addresses, ctx),
+				setAgentsMayUse: ({ allowed }, ctx) => links.setAgentsMayUse(thing, workspace, allowed, ctx),
+				close: (ctx) => links.close(thing, ctx),
+				giveUp: (ctx) => links.giveUp(thing, ctx),
+				start: notBuilt,
+				send: notBuilt,
+				stop: notBuilt,
+			};
+		},
 	});
 }
