@@ -37,7 +37,16 @@ import {
 import { FileVaultKind } from "@earendil-works/pi-roam/v1/secrets";
 import { OneThing, Things } from "@earendil-works/pi-roam/v1/server";
 import { Sealed as SealedKey, Secrets, withSecret } from "@earendil-works/pi-roam/v1/server/secrets";
-import { IncomingEnd, IncomingInventoryEntry, IncomingLink, LifeDays, Limits } from "../contract.ts";
+import {
+	Id,
+	IncomingEnd,
+	IncomingInventoryEntry,
+	IncomingLink,
+	IncomingTask,
+	LifeDays,
+	Limits,
+	TaskDetailsResult,
+} from "../contract.ts";
 import { fromBase64url, randomBytes, toBase64url } from "../core/bytes.ts";
 import { CoreError } from "../core/error.ts";
 import { answerRedemption, readRedemption, sameRedemption } from "../core/pairing.ts";
@@ -125,6 +134,8 @@ export const IncomingStore = peersPlugin.local("incoming-store", {
 	members: {
 		links: queries(IncomingLink, { ofThing: Thing }),
 		inventory: queries(IncomingInventoryEntry, { all: obj({}) }),
+		taskViews: queries(IncomingTask, { at: Thing }),
+		taskDetails: method(obj({ ...ThingField, task: Id, after: opt(int()) }), TaskDetailsResult),
 		create: method(obj({ ...ThingField, place: WorkspaceId, ...Settings })),
 		remove: method(Thing),
 		endLink: method(obj({ ...ThingField, why: IncomingEnd })),
@@ -201,7 +212,7 @@ export function serveIncomingStore(
 ): void {
 	host.serve(IncomingStore, (_params, self) => {
 		const links = self.table(Links);
-		const tasks = taskRecords(self, links, linkEnded, endLink);
+		const tasks = taskRecords(self, links, Links, linkEnded, endLink);
 		let recovered: Promise<void> | undefined;
 
 		async function endLink(
@@ -240,6 +251,7 @@ export function serveIncomingStore(
 					const page = await self.tx((tx) => tx.page(links, remaining, BATCH_SIZE), ctx);
 					for (const row of page.items) {
 						after = row.thing;
+						await self.tx((tx) => tasks.restoreTaskTimes(tx, row.thing), ctx);
 						if (row.link?.sealedKey !== undefined) continue;
 						const current =
 							row.link !== undefined && row.link.ended === undefined && !supported(row.link)

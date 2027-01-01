@@ -2,6 +2,8 @@ import {
 	and,
 	bool,
 	eq,
+	evolveTable,
+	gt,
 	int,
 	json,
 	lit,
@@ -10,6 +12,7 @@ import {
 	opt,
 	type PiRoamPrincipal,
 	query,
+	SessionId,
 	type Static,
 	type StoreSelf,
 	str,
@@ -18,7 +21,18 @@ import {
 	union,
 	unknown,
 } from "@earendil-works/pi-roam/v1";
-import { Id, Name, type OutgoingTask, Text, Time } from "../contract.ts";
+import { compile } from "@earendil-works/pi-schema";
+import {
+	Id,
+	Name,
+	type OutgoingTask,
+	TASK_PAGE_SIZE,
+	type TaskDetails,
+	type TaskDetailsRequest,
+	type TaskInput,
+	Text,
+	Time,
+} from "../contract.ts";
 import { type CallerTask, type LinkEnd, type Notice, step } from "../core/caller-task.ts";
 import { RECORDED, type Report, ReportSchema, TaskRequestSchema } from "../core/wire.ts";
 import { peersPlugin } from "../plugin.ts";
@@ -86,7 +100,7 @@ const header = union([
 	obj({ ...task, state: lit("lost"), reason: linkEnd }),
 ]);
 
-export const Tasks = peersPlugin.table("outgoing-tasks", {
+const TasksV1 = peersPlugin.table("outgoing-tasks", {
 	version: 1,
 	columns: {
 		thing: ThingId,
@@ -98,11 +112,27 @@ export const Tasks = peersPlugin.table("outgoing-tasks", {
 	},
 	key: ["thing", "task"],
 });
-const Inputs = peersPlugin.table("outgoing-inputs", {
+export const Tasks = evolveTable(TasksV1, (edit) =>
+	edit.add("revision", int({ default: 0 })).index("by_asked", ["thing", "askedAt"]),
+);
+
+/** Uses by_asked, including the task key to break timestamp ties. */
+export const newestOutgoingTasks = ({ thing }: { thing: ThingId }) =>
+	query(Tasks)
+		.where((row) => eq(row.thing, thing))
+		.orderBy((row) => row.askedAt, "desc");
+
+const InputsV1 = peersPlugin.table("outgoing-inputs", {
 	version: 1,
 	columns: { thing: ThingId, task: str(), position: int(), record: json(Input, { version: 1 }) },
 	key: ["thing", "task", "position"],
 });
+const Inputs = evolveTable(InputsV1, (edit) =>
+	edit
+		.add("answered", bool({ default: false }))
+		.rows(({ record }) => ({ answered: record.phase === "ended" && record.outcome.kind === "answered" }))
+		.index("by_answered", ["thing", "task", "answered"]),
+);
 const Reports = peersPlugin.table("outgoing-reports", {
 	version: 1,
 	columns: { thing: ThingId, number: int(), id: str(), delivered: bool(), record: json(ReportSchema, { version: 1 }) },
@@ -114,23 +144,54 @@ const Notices = peersPlugin.table("outgoing-notices", {
 	key: ["thing", "id"],
 });
 
-type TaskRow = { thing: ThingId; task: string; askedAt: number; endedAt?: number; attempts: number };
+type TaskRow = { thing: ThingId; task: string; askedAt: number; endedAt?: number; attempts: number; revision?: number };
 
-export function viewTask(row: TaskRow & { record: Pick<CallerTask, "asker" | "state" | "handedOn"> }): OutgoingTask {
-	const {
-		task,
-		askedAt,
-		endedAt,
-		record: { asker, state, handedOn },
-	} = row;
-	// Pi diffs task lists as JSON, whose optional fields have to be absent.
+const isSession = compile(SessionId).check;
+
+export function viewTask({
+	task,
+	askedAt,
+	endedAt,
+	revision,
+	record,
+}: TaskRow & {
+	record: Static<typeof header>;
+	revision: number;
+}): OutgoingTask {
+	const session = record.asker.startsWith("session:") ? record.asker.slice("session:".length) : undefined;
 	return {
 		task,
 		askedAt,
-		asker,
-		state,
+		revision,
+		asker: record.asker,
+		...(isSession(session) ? { askerSession: session } : {}),
+		state: record.state,
 		...(endedAt === undefined ? {} : { endedAt }),
-		...(handedOn === undefined ? {} : { handedOn }),
+		...(record.handedOn === undefined ? {} : { handedOn: record.handedOn }),
+		...(record.state === "failed" ? { failure: record.reason } : {}),
+		...(record.state === "stopped" ? { stoppedBy: record.by } : {}),
+		...(record.state === "refused" ? { refusal: record.refusal.text ?? record.refusal.code } : {}),
+	};
+}
+
+function shownInput(input: CallerTask["inputs"][number]): TaskInput {
+	const {
+		id,
+		request: { text },
+	} = input;
+	if (input.phase !== "ended") return { id, text, state: input.phase };
+	const outcome = input.outcome;
+	if (outcome.kind === "answered") {
+		const reply = outcome.report;
+		return "answer" in reply
+			? { id, text, state: "answered", answer: reply.answer, cut: reply.cut }
+			: { id, text, state: "answered", silent: true };
+	}
+	return {
+		id,
+		text,
+		state: outcome.kind,
+		...(outcome.kind === "refused" ? { refusal: outcome.text ?? outcome.code } : {}),
 	};
 }
 
@@ -164,14 +225,20 @@ export function taskTables(self: Pick<StoreSelf<PiRoamPrincipal>, "table">) {
 		const { inputs: ordered, ...record } = task;
 		ordered.forEach((input, position) => {
 			if (input !== previous?.inputs[position]) {
-				tx.put(inputs, { thing: row.thing, task: row.task, position, record: input });
+				tx.put(inputs, {
+					thing: row.thing,
+					task: row.task,
+					position,
+					record: input,
+					answered: input.phase === "ended" && input.outcome.kind === "answered",
+				});
 			}
 		});
 		const endedAt =
 			task.state === "failed" || task.state === "lost" || task.state === "stopped" || task.state === "refused"
 				? (row.endedAt ?? now)
 				: undefined;
-		tx.put(tasks, { ...row, endedAt, record });
+		tx.put(tasks, { ...row, endedAt, record, revision: (row.revision ?? 0) + 1 });
 	}
 
 	function tell(tx: Tx, thing: ThingId, entries: readonly Notice[]): void {
@@ -208,6 +275,25 @@ export function taskTables(self: Pick<StoreSelf<PiRoamPrincipal>, "table">) {
 		read: async (tx: Tx, thing: ThingId, task: string) => {
 			const row = await tx.get(tasks, { thing, task });
 			return row === undefined ? undefined : load(tx, row);
+		},
+		details: async (tx: Tx, thing: ThingId, { task, after = 0 }: TaskDetailsRequest): Promise<TaskDetails | null> => {
+			const first = (await tx.get(inputs, { thing, task, position: 0 }))?.record;
+			if (first === undefined) return null;
+			if (first.request.op !== "start") throw new Error("An outgoing task has no start.");
+			const records = query(Inputs).where((row) => and(eq(row.thing, thing), eq(row.task, task)));
+			const answer = records.where((row) => eq(row.answered, true)).orderBy((row) => row.position, "desc");
+			const newest = (await tx.page(inputs, answer, 1)).items[0]?.record;
+			const followUps = records.where((row) => gt(row.position, Math.max(0, after)));
+			const { items, next } = await tx.page(inputs, followUps, TASK_PAGE_SIZE);
+			const last = items.at(-1);
+			return {
+				first: shownInput(first),
+				askedBy: first.request.asker,
+				followUps: items.map(({ record }) => shownInput(record)),
+				...(first.request.name === undefined ? {} : { name: first.request.name }),
+				...(newest === undefined ? {} : { lastAnswer: shownInput(newest) }),
+				...(next !== undefined && last !== undefined ? { moreAfter: last.position } : {}),
+			};
 		},
 		save,
 		tell,

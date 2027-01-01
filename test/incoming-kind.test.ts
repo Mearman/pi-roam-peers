@@ -10,7 +10,20 @@ import { AGENTS, made, peersServer, personAs, ROLES, SESSION } from "./parties.t
 const INPUT = { limits: DEFAULT_LIMITS, lifeDays: DEFAULT_LIFE_DAYS };
 
 /** Every member and tick of the kind, as an administrator is given them. */
-const ALL = ["link", "manage", "offer", "read", "revoke", "setExpiry", "setLimits", "tasks", "withdraw"];
+const ALL = [
+	"link",
+	"manage",
+	"moreTasks",
+	"offer",
+	"read",
+	"revoke",
+	"setExpiry",
+	"setLimits",
+	"stop",
+	"taskDetails",
+	"tasks",
+	"withdraw",
+];
 
 let k: KindServer<typeof IncomingKind>;
 let place: WorkspaceId;
@@ -77,7 +90,7 @@ describe("who is given what of a link into this server", () => {
 	it("shows a new link with no tasks", async () => {
 		await k.holding(await personAs(k, place, "admin"), place, thing, async (ref, ctx) => {
 			await until(ref.link!, (link) => link?.state === "new", within("the link", ctx));
-			await until(ref.tasks!, (tasks) => tasks?.length === 0, within("the tasks", ctx));
+			await until(ref.tasks!, (tasks) => tasks?.rows.length === 0, within("the tasks", ctx));
 		});
 	});
 

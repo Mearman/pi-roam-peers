@@ -2,16 +2,17 @@
 
 import {
 	arr,
-	constant,
+	type Ctx,
 	type FacetHost,
 	invalid,
 	method,
 	obj,
 	type PiRoamPrincipal,
 	str,
+	type ThingId,
 } from "@earendil-works/pi-roam/v1";
 import { PublicAddresses, ServerRuntime, thingServer } from "@earendil-works/pi-roam/v1/server";
-import { IncomingKind } from "../contract.ts";
+import { IncomingKind, TASK_PAGE_SIZE } from "../contract.ts";
 import { peersPlugin } from "../plugin.ts";
 import { offerOrigins } from "./offer.ts";
 import { IncomingStore } from "./store.ts";
@@ -23,7 +24,10 @@ const OfferSite = peersPlugin.local("offer-site", {
 });
 
 /** Registers the incoming link kind on `host`. */
-export function serveIncomingKind(host: FacetHost<PiRoamPrincipal>): void {
+export function serveIncomingKind(
+	host: FacetHost<PiRoamPrincipal>,
+	stopTask: (key: { thing: ThingId; task: string }, ctx: Ctx) => Promise<null>,
+): void {
 	host.serve(OfferSite, (_params, self) => {
 		const runtime = self.registry(ServerRuntime);
 		const addresses = self.registry(PublicAddresses);
@@ -44,12 +48,16 @@ export function serveIncomingKind(host: FacetHost<PiRoamPrincipal>): void {
 		},
 		implement: ({ thing, caller, self }) => {
 			const store = self.get(IncomingStore, {});
+			const tasks = self.list("tasks", [[store.taskViews.at, { thing }]], { first: TASK_PAGE_SIZE });
 			return {
 				link: () => {
 					const links = self.liveQuery(store.links.ofThing, { thing }, { first: 1 });
 					return self.derive([links], ([page]) => page.rows[0] ?? { state: "new" });
 				},
-				tasks: () => constant([]),
+				tasks: () => tasks.value,
+				moreTasks: (ctx) => tasks.more(ctx),
+				taskDetails: (request, ctx) => store.taskDetails({ thing, ...request }, ctx),
+				stop: ({ task }, ctx) => stopTask({ thing, task }, ctx),
 				offer: async (_args, ctx) => {
 					if (caller.kind !== "person") throw invalid("args", "Only a person can make an offer");
 					const site = await (await ctx.get(OfferSite, {})).addresses(ctx);

@@ -90,7 +90,7 @@ process.on("message", async (command: unknown) => {
 					assert.ok(link.tasks);
 					await until(
 						link.tasks,
-						(tasks) => tasks.some((row) => row.task === task && row.state === command),
+						(tasks) => tasks.rows.some((row) => row.task === task && row.state === command),
 						within(command, ctx),
 					);
 					return command;

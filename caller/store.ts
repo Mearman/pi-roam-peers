@@ -36,6 +36,7 @@ import {
 	OutgoingInventoryEntry,
 	OutgoingLink,
 	OutgoingTask,
+	TaskDetailsResult,
 	Terms,
 	Time,
 } from "../contract.ts";
@@ -52,7 +53,7 @@ import { readAnswer, TermsSchema, VERSIONS, type Terms as WireTerms } from "../c
 import { peersPlugin } from "../plugin.ts";
 import { toolTaskMethods, toolTaskReads } from "../tools/task-views.ts";
 import { Actor, recordAsk } from "./act.ts";
-import { ReportCursor, ReportRequest, TaskRequest, Tasks, taskTables, viewTask } from "./tasks.ts";
+import { newestOutgoingTasks, ReportCursor, ReportRequest, TaskRequest, taskTables, viewTask } from "./tasks.ts";
 
 const forming = { terms: Terms, failure: opt(ContactFailure) } as const;
 const linked = {
@@ -126,6 +127,7 @@ export const OutgoingStore = peersPlugin.local("outgoing-store", {
 		view: queries(View, { at: AtThing }),
 		taskViews: queries(OutgoingTask, { at: AtThing }),
 		inventory: queries(OutgoingInventoryEntry, { all: obj({}) }),
+		taskDetails: method(obj({ thing: ThingId, task: Id, after: opt(int()) }), TaskDetailsResult),
 		read: method(AtThing, union([RecordSchema, nul()])),
 		write: method(obj({ row: RecordSchema, start: bool() })),
 		markConfirmPending: method(RecordSchema, bool()),
@@ -400,8 +402,8 @@ export function serveOutgoingStore(
 			),
 			taskViews: self.queries(
 				tasks.tasks,
-				{ map: viewTask, reads: ["task", "askedAt", "endedAt", "record"] },
-				{ at: ({ thing }) => query(Tasks).where((row) => eq(row.thing, thing)) },
+				{ map: viewTask, reads: ["task", "askedAt", "endedAt", "record", "revision"] },
+				{ at: newestOutgoingTasks },
 			),
 			inventory: self.queries(
 				table,
@@ -414,6 +416,7 @@ export function serveOutgoingStore(
 				},
 				{ all: (_args: Record<never, never>) => query(Links) },
 			),
+			taskDetails: ({ thing, ...request }, ctx) => self.tx((tx) => tasks.details(tx, thing, request), ctx),
 			read: (key, ctx) => self.tx(async (tx) => (await tx.get(table, key)) ?? null, ctx),
 			write: ({ row, start }, ctx) =>
 				self.tx((tx) => {

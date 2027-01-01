@@ -9,11 +9,13 @@ import {
 	listOf,
 	lit,
 	method,
+	nul,
 	obj,
 	oneOf,
 	opt,
 	PersonId,
 	participant,
+	SessionId,
 	type Static,
 	str,
 	ThingId,
@@ -176,7 +178,7 @@ export const OfferPreview = obj({ ...receiver, lifeDays: LifeDays, codeExpiresAt
 export type OfferPreview = Static<typeof OfferPreview>;
 
 /** A task's state at the receiver (design 6.1). */
-export const IncomingTaskState = oneOf("accepted", "working", "answered", "failed", "stopped");
+export const IncomingTaskState = oneOf("accepted", "working", "answered", "stopping", "failed", "stopped");
 
 /** A task's state at the receiver (see `IncomingTaskState`). */
 export type IncomingTaskState = Static<typeof IncomingTaskState>;
@@ -196,23 +198,62 @@ export const OutgoingTaskState = oneOf(
 /** A task's state as the caller knows it (see `OutgoingTaskState`). */
 export type OutgoingTaskState = Static<typeof OutgoingTaskState>;
 
-/** One task of a link into this server (V4); who asked is as the caller states it (V2). */
-export const IncomingTask = obj({
+/** The task list asks for one window of records at a time. */
+export const TASK_PAGE_SIZE = 10;
+
+/** A follow-up and the outcome this side knows about. */
+const TaskInput = obj({
+	id: Id,
+	text: opt(str()),
+	state: oneOf("waiting", "accepted", "answered", "refused", "cut-short", "dropped", "lost"),
+	answer: opt(str()),
+	cut: opt(bool()),
+	silent: opt(bool()),
+	refusal: opt(str()),
+});
+export type TaskInput = Static<typeof TaskInput>;
+
+/** A bounded part of a task's input record, with its first input and most recent answer. */
+export const TaskDetails = obj({
+	name: opt(str()),
+	askedBy: opt(str()),
+	first: TaskInput,
+	lastAnswer: opt(TaskInput),
+	followUps: arr(TaskInput),
+	moreAfter: opt(int()),
+});
+export type TaskDetails = Static<typeof TaskDetails>;
+
+export const TaskDetailsRequest = obj({ task: Id, after: opt(int()) });
+export type TaskDetailsRequest = Static<typeof TaskDetailsRequest>;
+export const TaskDetailsResult = union([TaskDetails, nul()]);
+
+const taskFields = {
 	task: Id,
+	askedAt: Time,
+	endedAt: opt(Time),
+	revision: int(),
+	handedOn: opt(union([obj({ pending: int(), at: Time }), obj({ left: int(), at: Time })])),
+	stoppedBy: opt(oneOf("caller", "receiver")),
+	failure: opt(oneOf("no-session", "no-model", "error", "unclear")),
+};
+
+/** One task of a link into this server, with the caller's claimed identity. */
+export const IncomingTask = obj({
+	...taskFields,
 	state: IncomingTaskState,
 	claimedAsker: str(),
-	askedAt: Time,
-	endedAt: opt(Time),
+	session: opt(SessionId),
 });
+export type IncomingTask = Static<typeof IncomingTask>;
 
-/** One task of a link to another server (V4). */
+/** One task of a link to another server. */
 export const OutgoingTask = obj({
-	task: Id,
+	...taskFields,
 	state: OutgoingTaskState,
 	asker: str(),
-	askedAt: Time,
-	endedAt: opt(Time),
-	handedOn: opt(union([obj({ pending: int(), at: Time }), obj({ left: int(), at: Time })])),
+	askerSession: opt(SessionId),
+	refusal: opt(str()),
 });
 export type OutgoingTask = Static<typeof OutgoingTask>;
 
@@ -225,8 +266,11 @@ export const IncomingKind = peersPlugin.thing("incoming", {
 	version: 1,
 	make: { atLeast: admin, for: "people" },
 	placeAtLeast: admin,
-	state: { link: IncomingLink, tasks: arr(IncomingTask) },
+	state: { link: IncomingLink, tasks: listOf(IncomingTask) },
 	methods: {
+		moreTasks: method(),
+		taskDetails: method(TaskDetailsRequest, TaskDetailsResult),
+		stop: method(obj({ task: Id })),
 		/** Makes an offer and answers its code, the only time it is shown (F2). */
 		offer: method(obj({}), obj({ code: Code, omittedAddresses: arr(str()) })),
 		/** Withdraws an offer nobody used. */
@@ -240,13 +284,13 @@ export const IncomingKind = peersPlugin.thing("incoming", {
 		read: {
 			label: messages.message("tickIncomingRead"),
 			for: "people",
-			gives: ["link", "tasks"],
+			gives: ["link", "tasks", "moreTasks", "taskDetails"],
 			atLeast: admin,
 		},
 		manage: {
 			label: messages.message("tickIncomingManage"),
 			for: "people",
-			gives: ["read", "offer", "withdraw", "setLimits", "setExpiry", "revoke"],
+			gives: ["read", "offer", "withdraw", "setLimits", "setExpiry", "revoke", "stop"],
 			atLeast: admin,
 		},
 	},
@@ -263,11 +307,13 @@ export const OutgoingKind = peersPlugin.thing("outgoing", {
 	placeAtLeast: admin,
 	state: {
 		link: OutgoingLink,
-		tasks: arr(OutgoingTask),
+		tasks: listOf(OutgoingTask),
 		/** Whether the agents of its place may use the link: Pi names one session's agents at a time, never all (L9). */
 		agentsMayUse: bool(),
 	},
 	methods: {
+		moreTasks: method(),
+		taskDetails: method(TaskDetailsRequest, TaskDetailsResult),
 		/** The terms a code states, with nothing sent (F7). */
 		readCode: method(obj({ code: Code }), OfferPreview),
 		/** Redeems a code's offer. */
@@ -288,7 +334,7 @@ export const OutgoingKind = peersPlugin.thing("outgoing", {
 	ticks: {
 		read: {
 			label: messages.message("tickOutgoingRead"),
-			gives: ["link", "tasks", "agentsMayUse"],
+			gives: ["link", "tasks", "moreTasks", "taskDetails", "agentsMayUse"],
 			atLeast: viewer,
 		},
 		// Use covers all three asks. The other stop grants are checked against the asker in the store (L9).
