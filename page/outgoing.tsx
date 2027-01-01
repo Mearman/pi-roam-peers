@@ -177,7 +177,15 @@ function DeadlineNote({ at, text }: { readonly at: number; readonly text: string
 	return usePastDeadline(at) ? <RowNote>{text}</RowNote> : null;
 }
 
-function PeerSearch({ manage, choose }: { readonly manage: Manage; readonly choose: (address: string) => void }) {
+function PeerSearch({
+	manage,
+	choose,
+	disabled,
+}: {
+	readonly manage: Manage;
+	readonly choose: (address: string) => void;
+	readonly disabled: boolean;
+}) {
 	const { t } = useMessages(messages);
 	const { overlap } = useAction(manage);
 	const [open, setOpen] = useState(false);
@@ -198,7 +206,12 @@ function PeerSearch({ manage, choose }: { readonly manage: Manage; readonly choo
 		setResults(undefined);
 		setError(undefined);
 	};
-	if (!open) return <Button onClick={() => setOpen(true)}>{t("findPeers")}</Button>;
+	if (!open)
+		return (
+			<Button disabled={disabled} onClick={() => setOpen(true)}>
+				{t("findPeers")}
+			</Button>
+		);
 	return (
 		<>
 			<Button onClick={close}>{t("closeSearch")}</Button>
@@ -212,6 +225,7 @@ function PeerSearch({ manage, choose }: { readonly manage: Manage; readonly choo
 					{results.candidates.map(({ source, title, address, name, greeted }) => (
 						<li key={JSON.stringify([source, address])}>
 							<Button
+								disabled={disabled}
 								onClick={() => {
 									choose(address);
 									close();
@@ -295,7 +309,7 @@ function CodeEntry({ manage }: { readonly manage: Manage }) {
 				disabled={action.pending || redeemed}
 				onChange={(event) => setAddress(event.currentTarget.value)}
 			/>
-			{!action.pending && !redeemed && <PeerSearch manage={manage} choose={setAddress} />}
+			<PeerSearch manage={manage} choose={setAddress} disabled={action.pending || redeemed} />
 			<Button
 				disabled={action.pending || redeemed || code === "" || preview !== undefined}
 				onClick={() => void read()}
@@ -339,15 +353,14 @@ function AddressEdit({ addresses, manage }: { readonly addresses: readonly strin
 				disabled={action.pending}
 				onChange={(event) => setDraft(event.currentTarget.value)}
 			/>
-			{!action.pending && (
-				<PeerSearch
-					manage={manage}
-					choose={(address) => {
-						const current = next ?? addresses;
-						if (!current.includes(address)) setDraft([...current, address].join("\n"));
-					}}
-				/>
-			)}
+			<PeerSearch
+				manage={manage}
+				disabled={action.pending}
+				choose={(address) => {
+					const current = next ?? addresses;
+					if (!current.includes(address)) setDraft([...current, address].join("\n"));
+				}}
+			/>
 			{next !== undefined && next.length > MAX_ADDRESSES && <RowNote>{t("tooManyAddresses")}</RowNote>}
 			<Button
 				disabled={action.pending || checkValue(Addresses, next) !== undefined}
