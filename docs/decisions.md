@@ -104,6 +104,8 @@ An agent reading a marked block needs a literal less-than sign to see an opening
 
 Q9 accepts HTTPS origins and reserves plain HTTP for loopback. The LAN service uses Pi's first configured HTTPS public address in its TXT record and the same host and port in its SRV record, with port 443 when the address omits it. It stays silent without that address and follows changes to it while announcing is enabled. Reopen if Pi serves HTTPS directly and exposes a separate LAN address.
 
+`dns-packet` encodes the DNS-SD queries, replies and goodbyes using a maintained JavaScript codec with no installation hooks. A reader limited to PTR, SRV and TXT handles network input with explicit bounds on packet size, record count, name length and compression depth. Reopen if the codec offers equivalent per-packet bounds for decoding.
+
 ### Built against published Pi Roam 1.12
 
 The source repository is ahead of the release, and a few helpers in its docs are not in the release. Only what `@earendil-works/pi-roam` 1.12.0 exports is used.
