@@ -20,6 +20,12 @@ Pi's page connection signs its user in as a whole person. A link has to be narro
 
 Every request is a read or repeatable by id (Q3), so a dropped connection is repaired by asking again. A socket would need the same records for recovery and add a second state to keep right. A read that waits for the next report gives T13 without an interval. Reopen if many idle links make the waiting requests a measurable cost.
 
+### Radius lists names for use with a direct address
+
+In the installed `@earendil-works/pi-roam` 1.12.0, `plugins/radius/remote-link.ts` lines 371–381 dispatch forward channels before the page principal check. The page path uses `#markOf` (lines 508–520) and refuses an unsigned-in request to `/x/mearman.peers/v1` with 1008. The separate public forward path calls `forwardRoute` (lines 416–432). In `plugins/radius/remote-forward.ts` lines 54–55 and 69–80, a destination port equal to Pi's own port gets the unknown-forward HTTP 404, including for a public forward. The peer route never receives the request. [Page dispatch](https://github.com/earendil-works/pi/blob/v1.12.0/apps/roam/plugins/radius/remote-link.ts#L371-L381), [page principal](https://github.com/earendil-works/pi/blob/v1.12.0/apps/roam/plugins/radius/remote-link.ts#L508-L520), [forward dispatch](https://github.com/earendil-works/pi/blob/v1.12.0/apps/roam/plugins/radius/remote-link.ts#L416-L432), [forward routing](https://github.com/earendil-works/pi/blob/v1.12.0/apps/roam/plugins/radius/remote-forward.ts#L54-L80).
+
+Discovery shows only names labelled Radius and unverified (D2, D5). The caller uses a reachable direct address and the receiver's offer code. Native Radius carriage would need a Pi API that exposes selected public plugin routes to unsigned-in server requests through the relay, with the peer protocol still authenticating its own messages. Reopen when Pi exposes such an API. [Pi API gap](https://github.com/Mearman/pi-roam-peers/issues/106)
+
 ## Security
 
 ### Sealed messages instead of a bearer token
