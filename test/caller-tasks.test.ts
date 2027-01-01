@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import { type ChildProcess, fork } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { it, type TestContext } from "node:test";
+import { fileURLToPath } from "node:url";
 import {
 	BACKGROUND_CONTEXT as context,
 	type Ctx,
@@ -284,7 +286,7 @@ for (const reason of ["revoked", "gone_back"] as const) {
 		a.answer({ ok: true, recorded: true });
 		b.answer({ ok: true, recorded: true });
 		const poll = await peer.take("reports");
-		const refusal = { ok: false, code: reason, forNow: false } satisfies Omit<
+		const refusal = { ok: false, code: reason, forNow: false, text: "The link ended." } satisfies Omit<
 			Extract<Answer, { ok: false }>,
 			"terms"
 		>;
@@ -299,3 +301,113 @@ for (const reason of ["revoked", "gone_back"] as const) {
 		assert.deepEqual(live.errors, []);
 	});
 }
+
+async function childCaller(t: TestContext, peer: Peer, task: string) {
+	const copy = await pluginCopy();
+	const initial = await testServer({ plugins: [copy.path] }, context);
+	const target = await seed(initial, peer);
+	await initial.stop(context);
+	let active: ChildProcess | undefined;
+	t.after(async () => {
+		if (active !== undefined) {
+			const child = active;
+			const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
+			if (child.kill("SIGKILL")) await exited;
+		}
+		await initial.close(context);
+		await copy.remove();
+	});
+	return async (cut: "ask" | "page" | "none") => {
+		const child = fork(
+			fileURLToPath(new URL("./caller-task-child.ts", import.meta.url)),
+			[initial.dataDir, copy.path, target.thing, target.workspace, task, cut],
+			{
+				execArgv: ["--import", "@earendil-works/pi-roam/v1/testing/register"],
+			},
+		);
+		active = child;
+		let exit: { code: number | null; signal: NodeJS.Signals | null } | undefined;
+		const messages: unknown[] = [];
+		child.on("message", (message: unknown) => messages.push(message));
+		child.on("exit", (code, signal) => {
+			exit = { code, signal };
+			if (active === child) active = undefined;
+		});
+		const message = () =>
+			untilFound(() => {
+				assert.equal(exit, undefined, "the caller is still running");
+				return messages.shift();
+			});
+		const joined = () => untilFound(() => exit);
+		assert.equal(await message(), "ready");
+		return {
+			send(command: string) {
+				child.send(command);
+			},
+			async reply(command: string, expected: unknown) {
+				child.send(command);
+				assert.deepEqual(await message(), { reply: expected });
+			},
+			async killed() {
+				assert.deepEqual(await joined(), { code: null, signal: "SIGKILL" });
+			},
+			async kill() {
+				assert.equal(child.kill("SIGKILL"), true);
+				assert.deepEqual(await joined(), { code: null, signal: "SIGKILL" });
+			},
+			async close() {
+				child.send("exit");
+				assert.deepEqual(await joined(), { code: 0, signal: null });
+			},
+		};
+	};
+}
+
+it("T6, T9, T11, T13 and T20: hard kills preserve an unsent ask, an unconfirmed attempt, a confirmed start and a committed page", async (t) => {
+	const peer = await scriptedReceiver(t);
+	const task = randomUUID();
+	const boot = await childCaller(t, peer, task);
+	const asking = await boot("ask");
+	asking.send("start");
+	await asking.killed();
+	assert.equal(peer.seen.length, 0, "the ask committed before the first request");
+
+	const sending = await boot("none");
+	const first = await peer.take("start");
+	await peer.take("reports");
+	await sending.kill();
+
+	const confirming = await boot("none");
+	const sentAgain = await peer.take("start");
+	assert.deepEqual(sentAgain.request, first.request);
+	sentAgain.answer({ ok: true, recorded: true });
+	await confirming.reply("running", "running");
+	await peer.take("reports");
+	await confirming.kill();
+
+	const recording = await boot("page");
+	const poll = await peer.take("reports");
+	const accepted = report<"accepted">(task, 1, { kind: "accepted" });
+	const ended = report<"ended">(task, 2, { kind: "ended", input: task, silent: true });
+	poll.answer({ ok: true, reports: [accepted, ended] });
+	await recording.killed();
+
+	const stopping = await boot("none");
+	await stopping.reply("answered", "answered");
+	const after = await peer.take("reports");
+	assert.deepEqual(after.request, { op: "reports", wait: WAIT_MAX_MS, after: { number: ended.number, id: ended.id } });
+	await stopping.reply("stop", { task, state: "stopping" });
+	const stop = await peer.take("stop");
+	stop.answer({ ok: true, recorded: true });
+	const stopped = report<"stopped">(task, 3, {
+		kind: "stopped",
+		by: "caller",
+		handedOn: 0,
+		cutShort: [],
+		dropped: [],
+	});
+	after.answer({ ok: true, reports: [stopped] });
+	await stopping.reply("stopped", "stopped");
+	assert.equal(peer.seen.filter((request) => request.op === "start").length, 2);
+	await stopping.close();
+});
