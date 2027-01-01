@@ -82,6 +82,10 @@ After a hard crash Pi resumes a session from its store and asks the model again 
 
 ## Delivery
 
+### Escaping less-than signs in marked blocks
+
+An agent reading a marked block needs a literal less-than sign to see an opening or closing marker. Escaping only apparent tags lets remote text imitate a marker after the reader removes Unicode format characters or applies NFKC normalisation. The formatter replaces every ASCII, fullwidth and small less-than sign in the block's untrusted text with `&lt;`. This means `a < b` reaches the agent as `a &lt; b`, which is indistinguishable from `a &lt; b` in the original text.
+
 ### Built against published Pi Roam 1.12
 
 The source repository is ahead of the release, and a few helpers in its docs are not in the release. Only what `@earendil-works/pi-roam` 1.12.0 exports is used.

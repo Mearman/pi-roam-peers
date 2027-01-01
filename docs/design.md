@@ -165,7 +165,7 @@ How a session recovers from a crash in the middle of a step is the receiver's ow
 
 - **V1 Named origin.** The receiver's people can always tell a task's session from their own, and which link it came through.
 - **V2 Claims marked.** A name or origin that another server states about itself is shown as its claim.
-- **V3 Text from elsewhere.** Everything another server sends or announces that is shown or given to an agent, such as inputs, answers, names and the words of a refusal, is untrusted text. They are shown as text, and agents get them marked as coming from another server.
+- **V3 Text from elsewhere.** Everything another server sends or announces that is shown or given to an agent, such as inputs, answers, names and the words of a refusal, is untrusted text. They are shown as text, and agents get them marked as coming from another server. Inside a marked block, every ASCII, fullwidth and small less-than sign in the untrusted text is escaped as `&lt;`. See [the escaping decision](decisions.md#escaping-less-than-signs-in-marked-blocks).
 - **V4 Record.** Each side keeps a list of a link's tasks with who asked, when, and how it ended, until an administrator takes the link off the list, also when the link has ended, or until the 30 days of L10 are over. The receiver keeps its reports, and the caller the inputs and answers, for the same time.
 - **V5 Secrets stay secret.** Codes, keys and the secrets kept with an offer never appear in logs, errors, lists, backups in clear, or anything an agent can read.
 
