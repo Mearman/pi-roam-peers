@@ -39,6 +39,7 @@ export const messages = peersPlugin.messages({
 		incomingEndUnconfirmed: "The other server never confirmed the link",
 		incomingEndRestored: "This server was restored from a backup",
 		incomingEndGoneBack: "One of the two servers went back to older records",
+		incomingEndVersion: "This server no longer supports the link’s protocol version",
 		callerTold: "The other server has been told",
 		callerNotTold: "The other server has not been told yet",
 
@@ -52,7 +53,9 @@ export const messages = peersPlugin.messages({
 		outgoingFailed: "The link could not be formed",
 		outgoingEndAdministrator: "Closed here",
 		outgoingEndRestored: "This server was restored from a backup",
-		outgoingEndGoneBack: "The other server went back to older records",
+		outgoingEndGoneBack: "One of the two servers went back to older records",
+		outgoingEndVersion:
+			"This server no longer supports the link’s protocol version: tasks may still run on the other server",
 		outgoingGivenUp: "The other server never confirmed the closing: tasks may still run there",
 		outgoingFailureUnanswered: "No answer came in time. The code may have been used, withdrawn or too old.",
 		reachable: "The other server can be reached",
@@ -96,6 +99,7 @@ export const INCOMING_END_KEYS = {
 	unconfirmed: "incomingEndUnconfirmed",
 	restored: "incomingEndRestored",
 	"gone-back": "incomingEndGoneBack",
+	version: "incomingEndVersion",
 } as const satisfies Record<IncomingEnd, Key>;
 
 /** The key of each state's words, for a link to another server. */
@@ -115,6 +119,7 @@ export const OUTGOING_END_KEYS = {
 	administrator: "outgoingEndAdministrator",
 	restored: "outgoingEndRestored",
 	"gone-back": "outgoingEndGoneBack",
+	version: "outgoingEndVersion",
 } as const satisfies Record<OutgoingEnd, Key>;
 
 /** The key of the words for why forming a link failed. */

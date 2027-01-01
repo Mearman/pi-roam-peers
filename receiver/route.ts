@@ -1,7 +1,16 @@
 // The public v1 route: the envelope is only for routing; an open is the admission.
 
-import { type Ctx, contribute, type FacetHost, type PiRoamPrincipal, sleep } from "@earendil-works/pi-roam/v1";
-import { Http, type HttpRequest, type HttpResponse } from "@earendil-works/pi-roam/v1/server";
+import {
+	callerKeyOf,
+	type Ctx,
+	contribute,
+	type FacetHost,
+	type PiRoamPrincipal,
+	sleep,
+	until,
+} from "@earendil-works/pi-roam/v1";
+import { Gives, Http, type HttpRequest, type HttpResponse } from "@earendil-works/pi-roam/v1/server";
+import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { randomBytes, toBase64url } from "../core/bytes.ts";
 import { CoreError } from "../core/error.ts";
 import { MESSAGE_MAX_BYTES } from "../core/limits.ts";
@@ -25,9 +34,20 @@ const SWEEP_INTERVAL_MS = 1000;
 
 type RequestHandler = (request: Request, link: IncomingRow, terms: Terms, ctx: Ctx) => Promise<Answer>;
 
+/** Reads Pi's current permission to create the same kind of session that runs a received task. */
+export async function canStartHere({ place, link }: IncomingRow, ctx: Ctx): Promise<boolean> {
+	if (link === undefined) throw new Error("Task admission needs a redeemed link");
+	const callerKey = callerKeyOf({ kind: "person", person: link.person });
+	const gives = await ctx.get(Gives, { workspace: place, callerKey });
+	const answers = await until(gives.answers, () => true, ctx);
+	return answers[place]?.makes?.includes(SessionWorkspace.name) === true;
+}
+
 const refusals = {
 	expired: "The link has expired",
 	gone_back: "A server went back to older records",
+	invalid: "The request is invalid",
+	not_allowed: "The offering person cannot start a session here",
 	revoked: "The link was revoked",
 	unavailable: "This request is unavailable",
 	waiting: "The link is waiting for confirmation",
@@ -76,6 +96,7 @@ export function serveReceiverRoute(host: FacetHost<PiRoamPrincipal>) {
 			);
 			return answer === null ? stranger : { kind: "json", value: { ...answer } };
 		}
+		await store.recover(ctx);
 		const id = toBase64url(envelope.link);
 		const row = await store.byLink({ id }, ctx);
 		const link = row?.link;
@@ -85,36 +106,22 @@ export function serveReceiverRoute(host: FacetHost<PiRoamPrincipal>) {
 		}
 		const answer = await withReceiverKey(
 			ctx,
-			{ thing: row.thing, token: link.key },
+			{ thing: row.thing, token: link.key, sealed: link.sealedKey },
 			async (key): Promise<HttpResponse> => {
 				const opened = open(key, message);
 				if (opened === undefined) return stranger;
-				let request: Request;
+				let request: Request | undefined;
 				try {
 					request = readRequest(opened.value);
 				} catch (error) {
 					if (!(error instanceof CoreError && error.code === "bad-message")) throw error;
-					const terms = {
-						limits: row.limits,
-						expiresAt: link.expiresAt,
-						revision: link.revision,
-						versions: [...VERSIONS],
-					};
-					const value = sealAnswer(key, envelope.link, opened.salt, {
-						ok: false,
-						forNow: false,
-						code: "invalid",
-						text: "The request is invalid",
-						terms,
-					});
-					return { kind: "json", value: { ...value } };
 				}
 				const checked = await store.check(
 					{
 						thing: row.thing,
 						id,
-						op: request.op,
-						goneBack: request.op === "close" && request.reason === "gone_back",
+						op: request?.op ?? "invalid",
+						goneBack: request?.op === "close" && request.reason === "gone_back",
 					},
 					ctx,
 				);
@@ -136,18 +143,32 @@ export function serveReceiverRoute(host: FacetHost<PiRoamPrincipal>) {
 						break;
 					case "dispatch":
 					case "expired": {
+						if (request === undefined) throw new Error("Dispatch requires a valid request");
 						const handle = handlers.get(request.op);
-						// A task handler checks its recorded outcome before deciding whether expiry applies.
-						answer =
-							handle === undefined
-								? refused(decision === "expired" ? "expired" : "unavailable", terms)
-								: await handle(request, current, terms, ctx);
+						// A task handler checks its recorded outcome before applying expiry or permissions.
+						if (handle !== undefined) {
+							answer = await handle(request, current, terms, ctx);
+						} else if (decision === "expired") {
+							answer = refused("expired", terms);
+						} else if (
+							(request.op === "start" || request.op === "input") &&
+							!(await canStartHere(current, ctx))
+						) {
+							answer = refused("not_allowed", terms);
+						} else {
+							answer = refused("unavailable", terms);
+						}
 						break;
 					}
 					default:
 						answer = refused(decision, terms);
 				}
-				const value = sealAnswer(key, envelope.link, opened.salt, readAnswer(request.op, answer));
+				const value = sealAnswer(
+					key,
+					envelope.link,
+					opened.salt,
+					request === undefined ? answer : readAnswer(request.op, answer),
+				);
 				return { kind: "json", value: { ...value } };
 			},
 		);

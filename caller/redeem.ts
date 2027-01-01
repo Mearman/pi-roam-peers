@@ -20,7 +20,7 @@ import { NameSchema } from "../core/limits.ts";
 import { beginRedemption, type RedemptionState } from "../core/pairing.ts";
 import { type Request, VERSION, VERSIONS, type Terms as WireTerms } from "../core/wire.ts";
 import { type CallLink, send, sendRedemption } from "./client.ts";
-import { type LinkRecord, newRecord, OutgoingStore, type Progress } from "./store.ts";
+import { type End, linkFields, type LinkRecord, newRecord, OutgoingStore, type Progress } from "./store.ts";
 
 type CtxHere = Ctx<PiRoamPrincipal>;
 type Linked = Extract<Progress, { step: "key-stored" | "confirm-pending" | "formed" | "closing" }>;
@@ -29,6 +29,7 @@ type Redeeming = Extract<Progress, { step: "redeeming" }>;
 const MINUTE_MS = 60_000;
 const REDEEM_MS = 20 * MINUTE_MS;
 const REMOVED_MS = 30 * 24 * 60 * MINUTE_MS;
+const MAX_TIMER_MS = 2 ** 31 - 1;
 const REQUEST_MS = 10_000;
 const NO_CONNECTION = { reason: "no-connection" } as const;
 const Claim = compile(NameSchema);
@@ -83,11 +84,6 @@ function tokensOf(progress: Progress): string[] {
 	return [];
 }
 
-function linkFields(progress: Linked) {
-	const { terms, remoteTerms, version, link, lastAddress, lastAnswerAt, failure } = progress;
-	return { terms, remoteTerms, version, link, lastAddress, lastAnswerAt, failure };
-}
-
 function withAnswer(progress: Linked, terms: WireTerms, lastAddress: string) {
 	const higher = VERSIONS.find((version) => version > progress.version && terms.versions.includes(version));
 	return {
@@ -140,9 +136,11 @@ export class CallerLinks {
 		this.#attempts.get(row.thing)?.abort();
 	}
 
-	async #forget(thing: ThingId, ctx: CtxHere): Promise<void> {
-		await (await ctx.get(OutgoingStore, {})).forget({ thing }, ctx);
-		this.#attempts.get(thing)?.abort();
+	async #end(row: LinkRecord, end: End, ctx: CtxHere): Promise<void> {
+		const store = await ctx.get(OutgoingStore, {});
+		if (await store.endLink({ thing: row.thing, expectedRun: row.run, end }, ctx)) {
+			this.#attempts.get(row.thing)?.abort();
+		}
 	}
 
 	async #clean(row: LinkRecord, ctx: CtxHere): Promise<void> {
@@ -156,10 +154,33 @@ export class CallerLinks {
 		for (const { thing } of await store.all({}, ctx)) {
 			await this.#serial(thing, async () => {
 				const current = await store.read({ thing }, ctx);
-				if (current?.run === undefined) return;
-				await this.#clean(current, ctx);
-				const { step } = current.progress;
-				if (step === "redeeming" || step === "key-stored" || step === "confirm-pending" || step === "closing") {
+				if (current === null || current.run === undefined) return;
+				const { progress } = current;
+				const { step } = progress;
+				if (
+					"version" in progress &&
+					step !== "closed" &&
+					step !== "revoked" &&
+					!VERSIONS.includes(progress.version)
+				) {
+					await this.#end(current, { kind: "close", why: "version" }, ctx);
+					return;
+				}
+				if (!("forgetAt" in progress && progress.forgetAt !== undefined)) {
+					const things = await ctx.get(Things, {});
+					if ((await things.kindOf({ thing }, ctx)) === null) {
+						await this.#remove(current, ctx);
+						return;
+					}
+					await this.#clean(current, ctx);
+				}
+				if (
+					step === "redeeming" ||
+					step === "key-stored" ||
+					step === "confirm-pending" ||
+					step === "closing" ||
+					("forgetAt" in progress && progress.forgetAt !== undefined)
+				) {
 					await this.#write(current, ctx, true);
 				}
 			});
@@ -231,22 +252,7 @@ export class CallerLinks {
 		return this.#serial(thing, async () => {
 			const row = await this.#read(thing, ctx);
 			if (row === null || row.progress.step === "new") throw invalid("args", "Enter a code first.");
-			const progress = row.progress;
-			switch (progress.step) {
-				case "failed":
-				case "redeeming":
-					await this.#start(row, { step: "abandoned", terms: progress.terms }, ctx);
-					break;
-				case "key-stored":
-				case "confirm-pending":
-				case "formed":
-					await this.#start(
-						row,
-						{ ...linkFields(progress), step: "closing", key: { token: progress.token } },
-						ctx,
-					);
-					break;
-			}
+			await this.#end(row, { kind: "close", why: "administrator" }, ctx);
 			return null;
 		});
 	}
@@ -256,7 +262,7 @@ export class CallerLinks {
 		return this.#serial(thing, async () => {
 			const row = await this.#read(thing, ctx);
 			if (row?.progress.step !== "closing") throw invalid("args", "This link is not closing.");
-			await this.#start(row, { ...linkFields(row.progress), step: "closed", confirmed: false }, ctx);
+			await this.#end(row, { kind: "give-up" }, ctx);
 			return null;
 		});
 	}
@@ -271,25 +277,20 @@ export class CallerLinks {
 
 	async #remove(row: LinkRecord, ctx: CtxHere): Promise<void> {
 		const { progress, thing } = row;
-		if (progress.step === "closing" && progress.forgetAt !== undefined) return;
-		if (progress.step !== "confirm-pending" && progress.step !== "formed" && progress.step !== "closing") {
-			await this.#forget(thing, ctx);
-			return;
+		if ("forgetAt" in progress && progress.forgetAt !== undefined) return;
+		let sealed: Sealed | undefined;
+		if (progress.step === "confirm-pending" || progress.step === "formed" || progress.step === "closing") {
+			const custody = progress.step === "closing" ? progress.key : { token: progress.token };
+			if (!("token" in custody)) throw new Error("A removed link must have a retention deadline.");
+			const secrets = await ctx.get(Secrets, {});
+			sealed = await withSecret(
+				secrets,
+				{ thing, token: custody.token },
+				(value) => secrets.seal({ value }, ctx),
+				ctx,
+			);
 		}
-		const custody = progress.step === "closing" ? progress.key : { token: progress.token };
-		if (!("token" in custody)) throw new Error("A removed link must have a retention deadline.");
-		const secrets = await ctx.get(Secrets, {});
-		const sealed = await withSecret(
-			secrets,
-			{ thing, token: custody.token },
-			(value) => secrets.seal({ value }, ctx),
-			ctx,
-		);
-		await this.#start(
-			row,
-			{ ...linkFields(progress), step: "closing", key: { sealed }, forgetAt: Date.now() + REMOVED_MS },
-			ctx,
-		);
+		await this.#end(row, { kind: "removed", sealed, forgetAt: Date.now() + REMOVED_MS }, ctx);
 	}
 
 	async #prepare(
@@ -297,12 +298,19 @@ export class CallerLinks {
 		run: string,
 		controller: AbortController,
 		ctx: CtxHere,
-	): Promise<Prepared | null | undefined> {
+	): Promise<Prepared | number | null | undefined> {
 		const row = await this.#read(thing, ctx);
 		if (row?.run !== run) return;
 		let { progress } = row;
-		const removed = progress.step === "closing" && progress.forgetAt !== undefined;
-		if (!removed) {
+		const forgetAt = "forgetAt" in progress ? progress.forgetAt : undefined;
+		if (forgetAt !== undefined) {
+			const remaining = forgetAt - Date.now();
+			if (remaining <= 0) {
+				await this.#end(row, { kind: "forget" }, ctx);
+				return;
+			}
+			if (progress.step !== "closing") return Math.min(remaining, MAX_TIMER_MS);
+		} else {
 			const things = await ctx.get(Things, {});
 			const place = await things.archivedOf({ workspaces: [row.place] }, ctx);
 			if (place.length === 0 || (await things.kindOf({ thing }, ctx)) === null) {
@@ -325,10 +333,6 @@ export class CallerLinks {
 			} satisfies LinkRecord;
 			await this.#write(failed, ctx);
 			await this.#clean(failed, ctx);
-			return;
-		}
-		if (progress.step === "closing" && progress.forgetAt !== undefined && now >= progress.forgetAt) {
-			await this.#forget(thing, ctx);
 			return;
 		}
 		if (progress.step !== "redeeming" && progress.step !== "confirm-pending" && progress.step !== "closing") {
@@ -401,7 +405,10 @@ export class CallerLinks {
 	): Promise<void> {
 		const { thing, run } = prepared.row;
 		const secrets = await ctx.get(Secrets, {});
-		const request: Request = { op: progress.step === "closing" ? "close" : "confirm" };
+		const request: Request =
+			progress.step === "closing"
+				? { op: "close", reason: progress.why === "gone-back" ? "gone_back" : undefined }
+				: { op: "confirm" };
 		const ask = (key: Uint8Array) => {
 			const link: CallLink = {
 				key,
@@ -425,21 +432,19 @@ export class CallerLinks {
 				return;
 			}
 			const fields = withAnswer(progress, result.answer.terms, result.address);
-			const ended =
-				result.kind === "refused" && (result.answer.code === "revoked" || result.answer.code === "gone_back");
-			let updated: Progress = { ...progress, ...fields };
-			if (progress.step === "closing" && (result.kind === "answer" || ended)) {
-				if (progress.forgetAt !== undefined) {
-					await this.#forget(thing, ctx);
-					return;
-				}
-				updated = { ...fields, step: "closed", confirmed: true };
+			if (result.kind === "refused" && result.answer.code === "revoked") {
+				await this.#end(row, { kind: "revoked", answer: fields }, ctx);
+			} else if (result.kind === "refused" && result.answer.code === "gone_back" && progress.step !== "closing") {
+				await this.#end(row, { kind: "close", why: "gone-back" }, ctx);
+			} else if (progress.step === "closing" && (result.kind === "answer" || result.answer.code === "gone_back")) {
+				await this.#end(row, { kind: "confirmed", answer: fields }, ctx);
+			} else {
+				const updated: Progress =
+					progress.step === "confirm-pending" && result.kind === "answer"
+						? { ...fields, step: "formed", token: progress.token }
+						: { ...progress, ...fields };
+				await this.#write({ ...row, progress: updated }, ctx);
 			}
-			if (progress.step === "confirm-pending") {
-				if (result.kind === "answer") updated = { ...fields, step: "formed", token: progress.token };
-				if (ended) updated = { ...fields, step: "revoked" };
-			}
-			await this.#write({ ...row, progress: updated }, ctx);
 		});
 	}
 
@@ -459,6 +464,10 @@ export class CallerLinks {
 			const controller = new AbortController();
 			const prepared = await this.#serial(thing, () => this.#prepare(thing, run, controller, ctx));
 			if (prepared === undefined) return;
+			if (typeof prepared === "number") {
+				await sleep(prepared, ctx);
+				continue;
+			}
 			if (prepared === null) {
 				await sleep(nextDelay(attempt++, 0, Math.random()), ctx);
 				continue;
