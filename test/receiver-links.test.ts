@@ -3,7 +3,8 @@ import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, before, it } from "node:test";
 import { type Ctx, BACKGROUND_CONTEXT as context, type PiRoamPrincipal, until } from "@earendil-works/pi-roam/v1";
-import { makeThing, ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
+import { FileVaultKind } from "@earendil-works/pi-roam/v1/secrets";
+import { makeThing, OneThing, ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
 import { Secrets } from "@earendil-works/pi-roam/v1/server/secrets";
 import { owner, type TestServer, testServer, within } from "@earendil-works/pi-roam/v1/testing";
 import { type IncomingId, IncomingKind } from "../contract.ts";
@@ -27,6 +28,10 @@ let server: TestServer;
 before(async () => {
 	copy = await pluginCopy();
 	server = await testServer({ plugins: [copy.path] }, context);
+	await server.host.root(async (ctx) => {
+		const { thing } = await ctx.get(OneThing, { kind: FileVaultKind.name });
+		await until(thing, (id) => id !== "", within("the built-in file vault", ctx));
+	}, context);
 });
 after(async () => {
 	await server?.close(context);
@@ -308,12 +313,12 @@ it("F7 Q7: includes the longest prefix that fits and reports omitted addresses",
 		now: Date.now(),
 	});
 	const included = decodeCode(code).addresses.map(({ origin }) => origin);
-	assert.ok(included.length > 0 && included.length < 8);
+	assert.equal(included.length, 8);
 	assert.ok(code.length <= MAX_CODE_LENGTH);
 	assert.deepEqual([...included, ...omittedAddresses], origins);
 });
 
-async function searchFiles(folder: string, values: readonly (string | Uint8Array)[]): Promise<void> {
+async function searchFiles(folder: string, values: readonly (string | Buffer)[]): Promise<void> {
 	for (const entry of await readdir(folder, { withFileTypes: true })) {
 		const path = join(folder, entry.name);
 		if (entry.isDirectory()) await searchFiles(path, values);
@@ -341,6 +346,7 @@ it("V5: the offer and link secrets are absent from the state, persisted files an
 		for (const text of texts) assert.equal(JSON.stringify(waiting).includes(text), false);
 	});
 	const runtime = (await server.host.registry(ServerRuntime, context)).value;
-	for (const folder of new Set([runtime.stateDir, runtime.dataDir])) await searchFiles(folder, [...bytes, ...texts]);
+	for (const folder of new Set([runtime.stateDir, runtime.dataDir]))
+		await searchFiles(folder, [...bytes.map((value) => Buffer.from(value)), ...texts]);
 	for (const text of texts) assert.equal(JSON.stringify(server.errors).includes(text), false);
 });
