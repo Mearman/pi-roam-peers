@@ -482,6 +482,18 @@ it("L8 R2: a lost close answer can be fetched again and the end reason stands", 
 	assert.equal((await inspectLink(remote.link))?.link?.ended, "gone-back");
 });
 
+it("R2: a receiver-detected end tells a caller why even if the caller asks to close", async () => {
+	const local = await makeLink();
+	const remote = await redeem(local);
+	await request(remote, { op: "confirm" });
+	await onServer(async (ctx) => {
+		await (await ctx.get(IncomingStore, {})).endLink({ thing: local.thing, why: "gone-back" }, ctx);
+	});
+	const close = await request(remote, { op: "close" });
+	assert.equal(!close.ok && close.code, "gone_back");
+	assert.equal((await inspectLink(remote.link))?.link?.ended, "gone-back");
+});
+
 it("L7 L10: a removed thing leaves an authenticated refusal for 30 days", async (t) => {
 	let now = Date.now();
 	t.mock.method(Date, "now", () => now);
