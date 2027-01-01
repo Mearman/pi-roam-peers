@@ -66,10 +66,12 @@ import {
 	ChildStatus,
 	chainChildren,
 	chainTranscripts,
+	type Evidence,
 	type Facts,
 	FIRST_TASK,
-	helperRoot,
-	observedReaches,
+	helperRoots,
+	inspectChain,
+	MAX_CHAIN_INPUTS,
 	type Permission,
 	permission,
 	type ReachedSession,
@@ -329,17 +331,27 @@ export function serveOutgoingStore(
 		async function prepare(session: SessionId, ctx: Ctx<PiRoamPrincipal>): Promise<(tx: Tx) => Permission> {
 			const receiver = await ctx.get(IncomingStore, {});
 			await receiver.recover(ctx);
-			const evidence = await scan([session], ctx);
-			const decision = (read: CheckRead) => permission(evidence, receiverFacts(read, receiver), session, Date.now());
+			let evidence: Evidence;
+			try {
+				evidence = await scan([session], ctx, MAX_CHAIN_INPUTS);
+			} catch (error) {
+				if (!(error instanceof PluginError) || error.code !== "not_allowed") throw error;
+				// A concurrent ask may already have recorded the request by the time the scan refuses it.
+				return () => {
+					throw error;
+				};
+			}
 			let result: Permission = { crossed: 1 };
 			let refusal: PluginError | undefined;
 			let reached: ReachedSession[] = [];
 			await mark.read(async (tx) => {
 				tx.check((read) => {
 					refusal = undefined;
-					reached = observedReaches(evidence, receiverFacts(read, receiver), Date.now());
+					reached = [];
 					try {
-						result = decision(read);
+						const checked = inspectChain(evidence, receiverFacts(read, receiver), session, Date.now());
+						reached = checked.observations();
+						result = checked.permission();
 					} catch (error) {
 						if (!(error instanceof PluginError)) throw error;
 						refusal = error;
@@ -350,7 +362,7 @@ export function serveOutgoingStore(
 			return (tx) => {
 				if (refusal !== undefined) throw refusal;
 				tx.check((read) => {
-					const latest = decision(read);
+					const latest = permission(evidence, receiverFacts(read, receiver), session, Date.now());
 					if (latest.parent !== result.parent || latest.crossed !== result.crossed) {
 						throw new PluginError("not_allowed", "The session's onward permission changed during the ask.");
 					}
@@ -627,8 +639,9 @@ export function serveOutgoingStore(
 						tx.check((read) => {
 							const facts = receiverFacts(read, receiver);
 							const now = Date.now();
+							const rootOf = helperRoots(evidence, facts);
 							helpers = sessions.filter(
-								(candidate) => candidate !== session && helperRoot(evidence, facts, candidate, now) === session,
+								(candidate) => candidate !== session && rootOf(candidate, now) === session,
 							);
 						});
 					}, root);
