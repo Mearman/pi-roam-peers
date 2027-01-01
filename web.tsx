@@ -2,16 +2,18 @@
 
 import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
 import { LinkIcon, thingPage } from "@earendil-works/pi-roam/v1/web";
-import { IncomingKind, LinkInventoryKind, OutgoingKind } from "./contract.ts";
+import { entryRenderer } from "@earendil-works/pi-roam/v1/web/transcript";
+import { IncomingKind, LinkInventoryKind, OutgoingKind, PeerReport } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { INCOMING_READ, IncomingMake, IncomingSettings } from "./page/incoming.tsx";
 import { INVENTORY_READ, LinkInventory } from "./page/inventory.tsx";
-
 import { OUTGOING_READ, OutgoingSettings } from "./page/outgoing.tsx";
+import { ReportEntry } from "./page/report.tsx";
 import { IncomingTasks, OutgoingTasks, TASKS_READ, TasksView } from "./page/tasks.tsx";
 
 export default defineFacet((_host, self) => {
 	self.contribute(Translations, messages.translations);
+	entryRenderer(self, PeerReport, ReportEntry);
 	const view = { id: TasksView, title: messages.message("tasksView"), area: "main", read: TASKS_READ } as const;
 	thingPage(self, IncomingKind, {
 		title: messages.message("kindIncoming"),

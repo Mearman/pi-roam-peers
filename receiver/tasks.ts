@@ -74,7 +74,7 @@ const TasksV1 = peersPlugin.table("incoming-tasks", {
 	},
 	key: ["thing", "task"],
 });
-const Tasks = evolveTable(TasksV1, (edit) =>
+const TasksV2 = evolveTable(TasksV1, (edit) =>
 	edit
 		.add("recorded", bool({ default: false }))
 		.add("askedAt", int({ default: 0 }))
@@ -82,6 +82,13 @@ const Tasks = evolveTable(TasksV1, (edit) =>
 		.add("revision", int({ default: 0 }))
 		.rows(({ metadata }) => ({ recorded: metadata.kind === "task" }))
 		.index("by_asked", ["thing", "recorded", "askedAt"]),
+);
+
+const Tasks = evolveTable(TasksV2, (edit) =>
+	edit
+		.add("session", str({ default: "" }))
+		.rows(({ metadata }) => ({ session: taskSession(metadata) }))
+		.index("by_session", ["session", "thing", "task"]),
 );
 
 /** Uses by_asked to read accepted tasks, newest first, with the task key breaking ties. */
@@ -143,6 +150,10 @@ const emptyDelivery = { generation: 0, held: [] };
 
 type TaskAddress = Static<typeof TaskKey>;
 type Metadata = Static<typeof TaskMetadata>;
+function taskSession(metadata: Metadata): string {
+	return metadata.kind === "task" && metadata.session.phase === "made" ? metadata.session.id : "";
+}
+
 type InputRefusal = Static<typeof RefusedInput>;
 type LocalEvent = Static<typeof LaneEvent>;
 const isSession = compile(SessionId).check;
@@ -214,6 +225,17 @@ export function taskRecords(
 				.where((row) => and(eq(row.thing, key.thing), eq(row.task, key.task)))
 				.orderBy((row) => row.position, "asc"),
 		);
+
+	/** Finds the received task for this session, or blocks delivery when ancestry cannot name one owner. */
+	async function receivedTaskOf(tx: Tx, session: SessionId): Promise<TaskAddress | "blocked" | undefined> {
+		for await (const { thing, task } of tx.rows(
+			tasks,
+			query(Tasks).where((row) => eq(row.session, session)),
+		)) {
+			return { thing, task };
+		}
+		return undefined;
+	}
 
 	async function readTask(tx: Tx, key: TaskAddress, metadata: Metadata): Promise<ReceiverTask> {
 		const accepted: ReceiverInput[] = [];
@@ -304,6 +326,7 @@ export function taskRecords(
 			...key,
 			metadata,
 			delivery,
+			session: taskSession(metadata),
 			recorded: metadata.kind === "task",
 			askedAt: existing?.askedAt ?? now,
 			endedAt: finish?.at ?? existing?.endedAt,
@@ -451,6 +474,8 @@ export function taskRecords(
 							: event;
 					return (await apply(tx, key, row, row.link, reduced, Date.now(), "allowed", generation)).changed;
 				}, ctx),
+			receivedTaskOf: ({ session }: { session: SessionId }, ctx: Ctx) =>
+				self.tx(async (tx) => (await receivedTaskOf(tx, session)) ?? null, ctx),
 			laneRow: (key: TaskAddress, ctx: Ctx) =>
 				self.tx(async (tx): Promise<Static<typeof LaneRow> | null> => {
 					const row = await tx.get(links, { thing: key.thing });

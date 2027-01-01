@@ -53,7 +53,20 @@ import { readAnswer, TermsSchema, VERSIONS, type Terms as WireTerms } from "../c
 import { peersPlugin } from "../plugin.ts";
 import { toolTaskMethods, toolTaskReads } from "../tools/task-views.ts";
 import { Actor, recordAsk } from "./act.ts";
-import { newestOutgoingTasks, ReportCursor, ReportRequest, TaskRequest, taskTables, viewTask } from "./tasks.ts";
+import {
+	DeliveryResult,
+	NoticeDelivery,
+	NoticeKey,
+	NoticeProgress,
+	newestOutgoingTasks,
+	noticeDelivery,
+	PendingNotice,
+	ReportCursor,
+	ReportRequest,
+	TaskRequest,
+	taskTables,
+	viewTask,
+} from "./tasks.ts";
 
 const forming = { terms: Terms, failure: opt(ContactFailure) } as const;
 const linked = {
@@ -138,6 +151,10 @@ export const OutgoingStore = peersPlugin.local("outgoing-store", {
 		prepareTask: method(ReadyTask, union([TaskRequest, nul()])),
 		taskReply: method(obj({ ...runFields, request: TaskRequest, reply: Reply }), bool()),
 		reportReply: method(obj({ ...runFields, reply: Reply }), bool()),
+		nextNotice: method(undefined, PendingNotice),
+		markNotice: method(NoticeProgress, bool()),
+		noticeResult: method(NoticeKey, union([DeliveryResult, nul()])),
+		noticeDelivery: method(NoticeKey, NoticeDelivery),
 	},
 });
 
@@ -565,6 +582,11 @@ export function serveOutgoingStore(
 					for await (const row of tx.rows(table, ordered)) rows.push(row);
 					return rows;
 				}, ctx),
+			nextNotice: (ctx) => self.tx(tasks.nextNotice, ctx),
+			markNotice: (progress, ctx) => self.tx((tx) => tasks.markNotice(tx, progress), ctx),
+			noticeResult: (key, ctx) => self.tx((tx) => tasks.noticeResult(tx, key), ctx),
+			noticeDelivery: (key, ctx) =>
+				self.tx(async (tx) => noticeDelivery((await tasks.noticeResult(tx, key)) ?? undefined), ctx),
 		};
 	});
 }

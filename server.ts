@@ -1,6 +1,7 @@
 // The plugin on the server: its kinds and the receiver route.
 
 import { defineFacet } from "@earendil-works/pi-roam/v1";
+import { servePeerDelivery } from "./caller/deliver.ts";
 import { serveOutgoingKind } from "./caller/outgoing-kind.ts";
 import { serveLinkInventory } from "./page/inventory.server.ts";
 import { serveIncomingKind } from "./receiver/incoming-kind.ts";
@@ -14,6 +15,7 @@ export default defineFacet((host) => {
 	serveIncomingStore(host, receiver.ended);
 	serveIncomingKind(host, receiver.stop);
 	serveOutgoingKind(host);
+	servePeerDelivery(host);
 	serveToolsKind(host);
 	serveLinkInventory(host);
 });

@@ -7,6 +7,7 @@ import {
 	int,
 	json,
 	lit,
+	nul,
 	obj,
 	oneOf,
 	opt,
@@ -21,6 +22,7 @@ import {
 	union,
 	unknown,
 } from "@earendil-works/pi-roam/v1";
+import { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { compile } from "@earendil-works/pi-schema";
 import {
 	Id,
@@ -36,6 +38,7 @@ import {
 import { type CallerTask, type LinkEnd, type Notice, step } from "../core/caller-task.ts";
 import { RECORDED, type Report, ReportSchema, TaskRequestSchema } from "../core/wire.ts";
 import { peersPlugin } from "../plugin.ts";
+import { TaskKeyFields } from "../receiver/task-records.ts";
 
 const Start = obj({ op: lit("start"), task: Id, crossed: int(), asker: Name, name: opt(Name), text: Text });
 const FollowUp = obj({ op: lit("input"), task: Id, input: Id, text: Text });
@@ -92,13 +95,72 @@ const task = {
 	handedOn: opt(union([obj({ pending: int(), at: Time }), obj({ left: int(), at: Time })])),
 	linkEnd: opt(linkEnd),
 } as const;
+const failed = { state: lit("failed"), reason: failure };
+const stopped = { state: lit("stopped"), by: oneOf("caller", "receiver") };
+const refused = { state: lit("refused"), refusal };
+const lost = { state: lit("lost"), reason: linkEnd };
 const header = union([
 	obj({ ...task, state: oneOf("waiting", "running", "answered", "stopping") }),
-	obj({ ...task, state: lit("failed"), reason: failure }),
-	obj({ ...task, state: lit("stopped"), by: oneOf("caller", "receiver") }),
-	obj({ ...task, state: lit("refused"), refusal }),
-	obj({ ...task, state: lit("lost"), reason: linkEnd }),
+	obj({ ...task, ...failed }),
+	obj({ ...task, ...stopped }),
+	obj({ ...task, ...refused }),
+	obj({ ...task, ...lost }),
 ]);
+
+const noticeKey = { thing: ThingId, id: str() };
+export const NoticeKey = obj(noticeKey);
+const noticeFields = { id: str(), task: Id, asker: str() };
+const NoticeRecord = union([
+	obj({ ...noticeFields, kind: lit("input"), input: Id, outcome: inputOutcome }),
+	obj({ ...noticeFields, kind: lit("task"), end: union([obj(failed), obj(stopped), obj(refused), obj(lost)]) }),
+]);
+const readNotice = compile(NoticeRecord).check;
+
+export const DeliveryAttempt = obj({
+	session: SessionId,
+	conversation: ConversationKey,
+	hold: opt(obj({ ...TaskKeyFields, input: str(), delivery: str() })),
+});
+export const DeliveryResult = oneOf(
+	"sent",
+	"person",
+	"no-access",
+	"at-rest",
+	"blocked",
+	"removed",
+	"archived",
+	"unknown",
+);
+export const NoticeDelivery = oneOf("pending", "delivered", "possibly-undelivered");
+
+export function noticeDelivery(result: Static<typeof DeliveryResult> | undefined): Static<typeof NoticeDelivery> {
+	switch (result) {
+		case undefined:
+			return "pending";
+		case "removed":
+		case "archived":
+		case "unknown":
+			return "possibly-undelivered";
+		default:
+			return "delivered";
+	}
+}
+export const PendingNotice = union([
+	obj({
+		...noticeKey,
+		notice: NoticeRecord,
+		name: opt(Name),
+		attempt: opt(DeliveryAttempt),
+		result: opt(DeliveryResult),
+	}),
+	nul(),
+]);
+export const NoticeProgress = obj({
+	...noticeKey,
+	attempt: opt(DeliveryAttempt),
+	result: opt(DeliveryResult),
+	complete: bool(),
+});
 
 const TasksV1 = peersPlugin.table("outgoing-tasks", {
 	version: 1,
@@ -138,11 +200,19 @@ const Reports = peersPlugin.table("outgoing-reports", {
 	columns: { thing: ThingId, number: int(), id: str(), delivered: bool(), record: json(ReportSchema, { version: 1 }) },
 	key: ["thing", "number"],
 });
-const Notices = peersPlugin.table("outgoing-notices", {
+const NoticesV1 = peersPlugin.table("outgoing-notices", {
 	version: 1,
 	columns: { thing: ThingId, id: str(), delivered: bool(), record: json(unknown(), { version: 1 }) },
 	key: ["thing", "id"],
 });
+
+/** W25 reads the recorded result alongside the task's input or terminal outcome. */
+export const Notices = evolveTable(NoticesV1, (edit) =>
+	edit
+		.add("attempt", opt(json(DeliveryAttempt, { version: 1 })))
+		.add("result", opt(json(DeliveryResult, { version: 1 })))
+		.index("pending", ["delivered", "thing", "id"]),
+);
 
 type TaskRow = { thing: ThingId; task: string; askedAt: number; endedAt?: number; attempts: number; revision?: number };
 
@@ -243,7 +313,14 @@ export function taskTables(self: Pick<StoreSelf<PiRoamPrincipal>, "table">) {
 
 	function tell(tx: Tx, thing: ThingId, entries: readonly Notice[]): void {
 		for (const notice of entries) {
-			tx.put(notices, { thing, id: notice.id, delivered: false, record: notice });
+			tx.put(notices, {
+				thing,
+				id: notice.id,
+				delivered: false,
+				record: notice,
+				attempt: undefined,
+				result: undefined,
+			});
 		}
 	}
 
@@ -297,6 +374,33 @@ export function taskTables(self: Pick<StoreSelf<PiRoamPrincipal>, "table">) {
 		},
 		save,
 		tell,
+		nextNotice: async (tx: Tx): Promise<Static<typeof PendingNotice>> => {
+			const pending = query(Notices).where((row) => eq(row.delivered, false));
+			for await (const { thing, id, record, attempt, result } of tx.rows(notices, pending)) {
+				if (!readNotice(record)) throw new Error("Invalid outgoing task notice");
+				const first = await tx.get(inputs, { thing, task: record.task, position: 0 });
+				if (first?.record.request.op !== "start") throw new Error("An outgoing notice has no task start");
+				const { name } = first.record.request;
+				return {
+					thing,
+					id,
+					notice: record,
+					...(name === undefined ? {} : { name }),
+					...(attempt === undefined ? {} : { attempt }),
+					...(result === undefined ? {} : { result }),
+				};
+			}
+			return null;
+		},
+		noticeResult: async (tx: Tx, key: Static<typeof NoticeKey>) => (await tx.get(notices, key))?.result ?? null,
+		markNotice: async (tx: Tx, { thing, id, attempt, result, complete }: Static<typeof NoticeProgress>) => {
+			const row = await tx.get(notices, { thing, id });
+			if (row === undefined || row.delivered) return false;
+			// A concurrent restart may already have recorded the conversation to check.
+			if (result === undefined && row.attempt !== undefined) return false;
+			tx.put(notices, { ...row, attempt, result, delivered: complete });
+			return true;
+		},
 		recordReports: (tx: Tx, thing: ThingId, page: readonly Report[]) => {
 			for (const report of page) {
 				tx.put(reports, { thing, number: report.number, id: report.id, delivered: false, record: report });
