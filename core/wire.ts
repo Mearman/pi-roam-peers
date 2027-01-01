@@ -59,6 +59,8 @@ const REFUSALS = {
 	conflict: { forNow: false, recorded: false },
 	unknown_task: { forNow: false, recorded: false },
 	revoked: { forNow: false, recorded: false },
+	/** The link ended because one of its two sides went back to older records (R2). */
+	gone_back: { forNow: false, recorded: false },
 } as const satisfies Record<string, { forNow: boolean; recorded: boolean }>;
 
 /** Why a request was refused. */
@@ -185,11 +187,7 @@ const AnswerSchemas = {
 		// A task a full link does not hold, which can no longer start (Q7).
 		obj({ ...done, outcome: lit("stopped") }),
 	),
-	reports: answers(
-		obj({ ...done, reports: arr(ReportSchema) }),
-		// One of the two servers went back to older records (R2).
-		obj({ ...done, outcome: lit("gone-back") }),
-	),
+	reports: answers(obj({ ...done, reports: arr(ReportSchema) })),
 	close: answers(obj({ ...done, closed: lit(true) })),
 };
 

@@ -73,7 +73,6 @@ const ANSWERS = [
 	["stop", { ok: true, outcome: "stopped", terms }],
 	["reports", { ok: true, reports: REPORTS, terms }],
 	["reports", { ok: true, reports: [], terms }],
-	["reports", { ok: true, outcome: "gone-back", terms }],
 	["close", { ok: true, closed: true, terms }],
 ] as const;
 
@@ -209,6 +208,7 @@ describe("refusals", () => {
 		conflict: { forNow: false, recorded: false },
 		unknown_task: { forNow: false, recorded: false },
 		revoked: { forNow: false, recorded: false },
+		gone_back: { forNow: false, recorded: false },
 	};
 	// `Object.keys` answers `string[]`; the keys of this table are exactly `RefusalCode`, as its type says.
 	const codes = Object.keys(TABLE) as RefusalCode[];
@@ -253,6 +253,10 @@ describe("refusals", () => {
 		}
 		assert.throws(() => readAnswer("start", { ...refusal("busy", true), text: "x".repeat(201) }), refused);
 	});
+	it("R2 says in one way that a link ended because a side went back", () => {
+		assert.throws(() => readAnswer("reports", { ok: true, outcome: "gone-back", terms }), refused);
+		for (const op of OPS) assert.doesNotThrow(() => readAnswer(op, refusal("gone_back", false)));
+	});
 });
 
 describe("answers", () => {
@@ -279,7 +283,7 @@ describe("answers", () => {
 		for (const reason of ["expired", "not_allowed", "ended", "too_many_links", "invalid"]) {
 			assert.doesNotThrow(() => readAnswer("stop", outcome(reason)));
 		}
-		for (const reason of ["busy", "waiting", "full", "conflict", "unknown_task", "revoked", "other"]) {
+		for (const reason of ["busy", "waiting", "full", "conflict", "unknown_task", "revoked", "gone_back", "other"]) {
 			assert.throws(() => readAnswer("stop", outcome(reason)), refused, reason);
 		}
 	});
