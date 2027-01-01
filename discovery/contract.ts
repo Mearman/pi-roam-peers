@@ -15,6 +15,8 @@ const failureReason = oneOf(
 	"not-offered",
 	"unreachable",
 );
+
+/** A reason a source can report to the search UI without exposing its output. */
 export type FailureReason = Static<typeof failureReason>;
 export const SearchResults = obj({
 	candidates: arr(suggestion),
