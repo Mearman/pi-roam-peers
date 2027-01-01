@@ -109,6 +109,9 @@ describe("requests", () => {
 			assert.throws(() => readRequest(value), refused, JSON.stringify(value));
 		}
 	});
+	it("refuses an unknown field beside the last report", () => {
+		assert.throws(() => readRequest({ op: "reports", after: { number: 1, id: REPORT, more: 1 }, wait: 0 }), refused);
+	});
 	it("Q4 names every task and input by a lower case UUID", () => {
 		for (const id of ["", "1", TASK.toUpperCase(), `${TASK}a`, TASK.slice(1), 1]) {
 			assert.throws(() => readRequest({ ...start, task: id }), refused, `task ${id}`);
@@ -185,7 +188,8 @@ describe("refusals", () => {
 		unknown_task: { forNow: false, recorded: false },
 		revoked: { forNow: false, recorded: false },
 	};
-	const codes = Object.keys(TABLE).map((code) => code as RefusalCode);
+	// `Object.keys` answers `string[]`; the keys of this table are exactly `RefusalCode`, as its type says.
+	const codes = Object.keys(TABLE) as RefusalCode[];
 	const refusal = (code: string, forNow: boolean) => ({ ok: false, code, text: "no", forNow, terms });
 
 	it("says for each code whether it is for now and whether it is recorded", () => {
@@ -209,6 +213,10 @@ describe("refusals", () => {
 		for (const code of codes) {
 			assert.throws(() => readAnswer("start", refusal(code, !isForNow(code))), refused, code);
 		}
+	});
+	it("refuses an unknown field on a refusal", () => {
+		assert.throws(() => readAnswer("start", { ...refusal("busy", true), more: 1 }), refused);
+		assert.throws(() => readAnswer("start", { ...refusal("full", false), more: 1 }), refused);
 	});
 	it("refuses an unknown code", () => {
 		for (const forNow of [true, false]) {
@@ -253,16 +261,27 @@ describe("answers", () => {
 			assert.throws(() => readAnswer("stop", outcome(reason)), refused, reason);
 		}
 	});
+	it("Q7 bounds the receiver's name at 80 characters", () => {
+		const taken = (name: string) => readAnswer("confirm", { ok: true, name, terms });
+		for (const length of [1, 79, 80]) assert.doesNotThrow(() => taken("\u{1f600}".repeat(length)));
+		for (const name of ["", "n".repeat(81), "a\nb"]) assert.throws(() => taken(name), refused);
+	});
 	it("Q7 bounds each term", () => {
 		const taken = (changed: object) =>
 			readAnswer("start", { ok: true, recorded: true, terms: { ...terms, ...changed } });
-		for (const changed of [{ expiresAt: 0 }, { revision: Number.MAX_SAFE_INTEGER }]) {
+		for (const changed of [
+			{ expiresAt: 0 },
+			{ expiresAt: Number.MAX_SAFE_INTEGER },
+			{ revision: 0 },
+			{ revision: Number.MAX_SAFE_INTEGER },
+		]) {
 			assert.doesNotThrow(() => taken(changed));
 		}
 		for (const changed of [
 			{ expiresAt: -1 },
 			{ expiresAt: 2 ** 53 },
 			{ revision: -1 },
+			{ revision: 2 ** 53 },
 			{ revision: 0.5 },
 			{ limits: { ...terms.limits, tasksAtOnce: 21 } },
 			{ limits: { ...terms.limits, more: true } },
@@ -273,7 +292,24 @@ describe("answers", () => {
 	});
 });
 
+/** Each is no id: not a UUID, or not in lower case. */
+const NO_IDS = ["", "1", TASK.toUpperCase(), `${TASK}a`, TASK.slice(1), 1];
+
 describe("reports", () => {
+	it("Q4 names the report, its task and its inputs by lower case UUIDs", () => {
+		for (const id of NO_IDS) {
+			for (const report of [
+				{ ...failed, id },
+				{ ...failed, task: id },
+				{ ...ended, input: id },
+				{ ...failed, cutShort: [id] },
+				{ ...failed, dropped: [id] },
+			]) {
+				assert.throws(() => readAnswer("reports", reportsAnswer(report)), refused, JSON.stringify(report));
+			}
+			assert.throws(() => readRequest({ op: "reports", after: { number: 1, id }, wait: 0 }), refused, String(id));
+		}
+	});
 	it("refuses an unknown kind, reason and side", () => {
 		for (const report of [
 			{ ...head, kind: "handed-on-ended" },
@@ -317,6 +353,16 @@ describe("reports", () => {
 		]) {
 			assert.throws(() => readAnswer("reports", reportsAnswer(report)), refused, JSON.stringify(report));
 		}
+		// Every number of a report and of the request for more stops at the largest exact one.
+		const bounded = (value: number) => [
+			() => readAnswer("reports", reportsAnswer({ ...failed, number: value })),
+			() => readAnswer("reports", reportsAnswer({ ...failed, at: value })),
+			() => readAnswer("reports", reportsAnswer({ ...failed, handedOn: value })),
+			() => readAnswer("reports", reportsAnswer({ ...head, kind: "handed-on-settled", left: value })),
+			() => readRequest({ op: "reports", after: { number: value, id: REPORT }, wait: 0 }),
+		];
+		for (const read of bounded(Number.MAX_SAFE_INTEGER)) assert.doesNotThrow(read);
+		for (const read of bounded(2 ** 53)) assert.throws(read, refused);
 	});
 	it("Q7 names one input cut short, and no more dropped than a link holds", () => {
 		assert.equal(LINK_MAX_INPUTS, 10_000);
