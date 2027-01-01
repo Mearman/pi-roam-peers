@@ -58,8 +58,13 @@ for (const viewport of [
 		fireEvent.change(addressField, {
 			target: { value: viewport.phone ? `${addressField.value}\n${newAddress}` : newAddress },
 		});
+		const saving = page.calls.holdAnswer(OutgoingKind.contract, "setAddresses");
 		await page.user.click(page.screen.getByRole("button", { name: "Save addresses" }));
+		await saving.answered;
+		assert.ok(page.screen.getByRole("button", { name: "Find Pis" }));
+		saving.release();
 		await page.screen.findByText(newAddress, { selector: "li > bdi" });
+		await page.loaded();
 		await page.user.click(page.screen.getByRole("button", { name: "Close link" }));
 		await page.screen.findByText("Running tasks stop when the other Pi receives the close request.");
 		assert.equal(
