@@ -201,6 +201,7 @@ it("F3, F5, F6, F7 and V5: resumes the exact redemption and then the durable con
 			addresses: peer.offer.addresses.map(({ origin }) => origin),
 			limits: DEFAULT_LIMITS,
 			lifeDays: 30,
+			codeExpiresAt: peer.offer.codeExpiresAt,
 		});
 		assert.equal((await stored(live.server, thing))?.progress.step, "new");
 		assert.equal(peer.requests.length, 0);

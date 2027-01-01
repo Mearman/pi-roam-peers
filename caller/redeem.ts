@@ -10,7 +10,7 @@ import {
 import { Things } from "@earendil-works/pi-roam/v1/server";
 import { type Sealed, Secrets, withSecret } from "@earendil-works/pi-roam/v1/server/secrets";
 import { compile, lit, obj, str } from "@earendil-works/pi-schema";
-import type { Asked, ContactFailure, Terms } from "../contract.ts";
+import type { Asked, ContactFailure, OfferPreview, Terms } from "../contract.ts";
 import { parseAddress } from "../core/address.ts";
 import { nextDelay } from "../core/backoff.ts";
 import { fromBase64url, randomBytes, toBase64url } from "../core/bytes.ts";
@@ -64,10 +64,10 @@ function termsOf(offer: Offer): Terms {
 }
 
 /** The terms of an offer. Decoding does not contact either server or keep the code. */
-export function readCode(code: string): Terms {
+export function readCode(code: string): OfferPreview {
 	const offer = offerCode(code);
 	offer.secret.fill(0);
-	return termsOf(offer);
+	return { ...termsOf(offer), codeExpiresAt: offer.codeExpiresAt };
 }
 
 function redemptionFrom(bytes: Uint8Array): RedemptionState {

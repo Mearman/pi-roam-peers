@@ -2,10 +2,12 @@
 
 import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
 import { LinkIcon, thingPage } from "@earendil-works/pi-roam/v1/web";
-import { IncomingKind, LinkInventoryKind } from "./contract.ts";
+import { IncomingKind, LinkInventoryKind, OutgoingKind } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { INCOMING_READ, IncomingMake, IncomingSettings } from "./page/incoming.tsx";
 import { INVENTORY_READ, LinkInventory } from "./page/inventory.tsx";
+
+import { OUTGOING_READ, OutgoingSettings } from "./page/outgoing.tsx";
 
 export default defineFacet((_host, self) => {
 	self.contribute(Translations, messages.translations);
@@ -17,6 +19,13 @@ export default defineFacet((_host, self) => {
 		face: { manage: [] },
 		make: { component: IncomingMake },
 		settings: { component: IncomingSettings, read: INCOMING_READ },
+	});
+	thingPage(self, OutgoingKind, {
+		title: messages.message("kindOutgoing"),
+		icon: LinkIcon,
+		configuration: true,
+		views: [],
+		settings: { component: OutgoingSettings, read: OUTGOING_READ },
 	});
 	thingPage(self, LinkInventoryKind, {
 		title: messages.message("kindLinkInventory"),
