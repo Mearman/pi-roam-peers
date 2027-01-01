@@ -5,6 +5,7 @@ import {
 	arr,
 	bool,
 	type IdOf,
+	int,
 	lit,
 	method,
 	obj,
@@ -109,6 +110,7 @@ export const OutgoingFailure = oneOf("unanswered");
 export const ReachFailure = union([
 	obj({ reason: lit("no-connection") }),
 	obj({ reason: lit("not-this-server") }),
+	obj({ reason: lit("bad-answer") }),
 	obj({ reason: lit("other-version"), versions: VersionsSchema }),
 ]);
 
@@ -198,7 +200,13 @@ export const OutgoingTask = obj({
 	asker: str(),
 	askedAt: Time,
 	endedAt: opt(Time),
+	handedOn: opt(union([obj({ pending: int(), at: Time }), obj({ left: int(), at: Time })])),
 });
+export type OutgoingTask = Static<typeof OutgoingTask>;
+
+/** The state recorded when an ask commits, before any network request. */
+export const Asked = obj({ task: Id, state: OutgoingTaskState });
+export type Asked = Static<typeof Asked>;
 
 /** One link into this server, living in the place its tasks run in. */
 export const IncomingKind = peersPlugin.thing("incoming", {
@@ -260,10 +268,10 @@ export const OutgoingKind = peersPlugin.thing("outgoing", {
 		/** Stops asking a receiver that has not confirmed the closing (L8). */
 		giveUp: method(),
 		/** Starts task `task` with `text`. */
-		start: method(obj({ task: Id, text: Text, name: opt(Name) })),
+		start: method(obj({ task: Id, text: Text, name: opt(Name) }), Asked),
 		/** Sends follow-up `input` to task `task`. */
-		send: method(obj({ task: Id, input: Id, text: Text })),
-		stop: method(obj({ task: Id })),
+		send: method(obj({ task: Id, input: Id, text: Text }), Asked),
+		stop: method(obj({ task: Id }), Asked),
 	},
 	ticks: {
 		read: {
@@ -271,16 +279,22 @@ export const OutgoingKind = peersPlugin.thing("outgoing", {
 			gives: ["link", "tasks", "agentsMayUse"],
 			atLeast: viewer,
 		},
-		// Starting, following up and stopping are one tick, so they are taken together (L9).
+		// Use covers all three asks. The other stop grants are checked against the asker in the store (L9).
 		use: {
 			label: messages.message("tickOutgoingUse"),
 			gives: ["read", "start", "send", "stop"],
 			atLeast: participant,
 		},
+		stopOwn: {
+			label: messages.message("tickOutgoingStopOwn"),
+			for: "agents",
+			gives: ["stop"],
+			atLeast: viewer,
+		},
 		manage: {
 			label: messages.message("tickOutgoingManage"),
 			for: "people",
-			gives: ["read", "readCode", "redeem", "setAddresses", "setAgentsMayUse", "close", "giveUp"],
+			gives: ["read", "readCode", "redeem", "setAddresses", "setAgentsMayUse", "close", "giveUp", "stop"],
 			atLeast: admin,
 		},
 	},

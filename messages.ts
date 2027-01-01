@@ -22,6 +22,7 @@ export const messages = peersPlugin.messages({
 		tickIncomingManage: "Manage the link",
 		tickOutgoingRead: "See the link and its tasks",
 		tickOutgoingUse: "Start, follow up and stop tasks",
+		tickOutgoingStopOwn: "Stop work handed over by this session",
 		tickOutgoingManage: "Manage the link",
 		agentsMayUse: "Agents here may use this link",
 		// A name another server gave itself is never shown as fact (V2).
@@ -61,6 +62,7 @@ export const messages = peersPlugin.messages({
 		reachable: "The other server can be reached",
 		unreachable: "No connection to the other server",
 		notThisServer: "The answer could not be verified as coming from the other server",
+		badAnswer: "The other server's report page is missing a report",
 		otherVersion: (versions: string) => `Unverified hint: the address advertised protocol versions ${versions}`,
 
 		taskWaiting: "Waiting to be confirmed",
@@ -153,5 +155,6 @@ export const REACHABILITY_KEYS = {
 	reachable: "reachable",
 	"no-connection": "unreachable",
 	"not-this-server": "notThisServer",
+	"bad-answer": "badAnswer",
 	"other-version": "otherVersion",
 } as const satisfies Record<ReachFailure["reason"] | "reachable", Key>;

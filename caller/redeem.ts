@@ -10,7 +10,7 @@ import {
 import { Things } from "@earendil-works/pi-roam/v1/server";
 import { type Sealed, Secrets, withSecret } from "@earendil-works/pi-roam/v1/server/secrets";
 import { compile, lit, obj, str } from "@earendil-works/pi-schema";
-import type { ReachFailure, Terms } from "../contract.ts";
+import type { Asked, ReachFailure, Terms } from "../contract.ts";
 import { parseAddress } from "../core/address.ts";
 import { nextDelay } from "../core/backoff.ts";
 import { fromBase64url, randomBytes, toBase64url } from "../core/bytes.ts";
@@ -18,9 +18,12 @@ import { decodeCode, type Offer } from "../core/code.ts";
 import { CoreError } from "../core/error.ts";
 import { NameSchema } from "../core/limits.ts";
 import { beginRedemption, type RedemptionState } from "../core/pairing.ts";
-import { type Request, VERSION, VERSIONS, type Terms as WireTerms } from "../core/wire.ts";
+import { type Request, VERSION, VERSIONS } from "../core/wire.ts";
+import type { Actor } from "./act.ts";
 import { type CallLink, send, sendRedemption } from "./client.ts";
-import { type End, type LinkRecord, linkFields, newRecord, OutgoingStore, type Progress } from "./store.ts";
+import { runTaskLink, TaskWake } from "./link.ts";
+import { answered, type End, type LinkRecord, linkFields, newRecord, OutgoingStore, type Progress } from "./store.ts";
+import type { TaskRequest } from "./tasks.ts";
 
 type CtxHere = Ctx<PiRoamPrincipal>;
 type Linked = Extract<Progress, { step: "key-stored" | "confirm-pending" | "formed" | "closing" }>;
@@ -30,7 +33,7 @@ const MINUTE_MS = 60_000;
 const REDEEM_MS = 20 * MINUTE_MS;
 const REMOVED_MS = 30 * 24 * 60 * MINUTE_MS;
 const MAX_TIMER_MS = 2 ** 31 - 1;
-const REQUEST_MS = 10_000;
+const REQUEST_MS = 20_000;
 const NO_CONNECTION = { reason: "no-connection" } as const;
 const Claim = compile(NameSchema);
 const StoredRedemption = compile(
@@ -84,21 +87,9 @@ function tokensOf(progress: Progress): string[] {
 	return [];
 }
 
-function withAnswer(progress: Linked, terms: WireTerms, lastAddress: string) {
-	const higher = VERSIONS.find((version) => version > progress.version && terms.versions.includes(version));
-	return {
-		...linkFields(progress),
-		lastAddress,
-		lastAnswerAt: Date.now(),
-		remoteTerms: terms.revision >= progress.remoteTerms.revision ? terms : progress.remoteTerms,
-		version: higher ?? progress.version,
-		failure: undefined,
-	};
-}
-
 type Prepared = {
 	row: LinkRecord;
-	progress: Redeeming | Extract<Linked, { step: "confirm-pending" | "closing" }>;
+	progress: Redeeming | Extract<Linked, { step: "confirm-pending" | "closing" | "formed" }>;
 	signal: AbortSignal;
 	deadline: number;
 };
@@ -107,6 +98,7 @@ type Prepared = {
 export class CallerLinks {
 	readonly #lines = new Map<ThingId, Promise<void>>();
 	readonly #attempts = new Map<ThingId, AbortController>();
+	readonly #taskWakes = new Map<ThingId, TaskWake>();
 
 	async #serial<T>(thing: ThingId, fn: () => Promise<T>): Promise<T> {
 		const previous = this.#lines.get(thing);
@@ -129,6 +121,16 @@ export class CallerLinks {
 
 	async #write(row: LinkRecord, ctx: CtxHere, start = false): Promise<void> {
 		await (await ctx.get(OutgoingStore, {})).write({ row, start }, ctx);
+	}
+
+	/** Records an ask and wakes the sender and follower after the commit. */
+	async ask(thing: ThingId, request: TaskRequest, actor: Actor, ctx: CtxHere): Promise<Asked> {
+		return this.#serial(thing, async () => {
+			const store = await ctx.get(OutgoingStore, {});
+			const asked = await store.ask({ thing, request, actor }, ctx);
+			this.#taskWakes.get(thing)?.notify();
+			return asked;
+		});
 	}
 
 	async #start(row: LinkRecord, progress: Progress, ctx: CtxHere): Promise<void> {
@@ -179,6 +181,7 @@ export class CallerLinks {
 					step === "key-stored" ||
 					step === "confirm-pending" ||
 					step === "closing" ||
+					step === "formed" ||
 					("forgetAt" in progress && progress.forgetAt !== undefined)
 				) {
 					await this.#write(current, ctx, true);
@@ -335,7 +338,7 @@ export class CallerLinks {
 			await this.#clean(failed, ctx);
 			return;
 		}
-		if (progress.step !== "redeeming" && progress.step !== "confirm-pending" && progress.step !== "closing") {
+		if (progress.step !== "redeeming" && progress.step !== "confirm-pending" && progress.step !== "closing" && progress.step !== "formed") {
 			await this.#clean(row, ctx);
 			return;
 		}
@@ -431,7 +434,7 @@ export class CallerLinks {
 				await this.#failure(row, progress, result.failure, ctx);
 				return;
 			}
-			const fields = withAnswer(progress, result.answer.terms, result.address);
+			const fields = { ...linkFields(progress), ...answered(progress, result.answer.terms, result.address, Date.now()) };
 			if (result.kind === "refused" && result.answer.code === "revoked") {
 				await this.#end(row, { kind: "revoked", answer: fields }, ctx);
 			} else if (result.kind === "refused" && result.answer.code === "gone_back" && progress.step !== "closing") {
@@ -457,7 +460,17 @@ export class CallerLinks {
 		}
 	}
 
-	/** Runs one link’s retry work until answered, ended, superseded, or locally out of time. */
+	async #tasks(thing: ThingId, run: string, controller: AbortController, ctx: CtxHere): Promise<void> {
+		const wake = new TaskWake();
+		this.#taskWakes.set(thing, wake);
+		try {
+			await runTaskLink({ thing, run }, ctx, wake, controller, (operation) => this.#serial(thing, operation));
+		} finally {
+			if (this.#taskWakes.get(thing) === wake) this.#taskWakes.delete(thing);
+		}
+	}
+
+	/** Runs the link's retry work while its durable run is current. */
 	async resume({ thing, run }: { thing: ThingId; run: string }, ctx: CtxHere): Promise<void> {
 		let attempt = 0;
 		while (!ctx.abortSignal?.aborted) {
@@ -474,7 +487,10 @@ export class CallerLinks {
 			}
 			const { progress } = prepared;
 			try {
-				if (progress.step === "redeeming") {
+				if (progress.step === "formed") {
+					await this.#tasks(thing, run, controller, ctx);
+					return;
+				} else if (progress.step === "redeeming") {
 					if (await this.#recordRedemption(prepared, progress, ctx)) {
 						attempt = 0;
 						continue;
