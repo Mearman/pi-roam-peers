@@ -279,13 +279,13 @@ export function serveIncomingStore(
 			inventory: self.queries(
 				links,
 				{
-					map: (row) => {
+					map: (row): Static<typeof IncomingInventoryEntry> => {
 						const link = shown(row);
 						return { thing: row.thing, state: link.state, why: link.state === "ended" ? link.why : undefined };
 					},
 					reads: ["thing", "offer", "link"],
 				},
-				{ all: () => query(Links) },
+				{ all: (_args: Record<never, never>) => query(Links) },
 			),
 			create: (row, ctx) =>
 				self.tx(async (tx) => {

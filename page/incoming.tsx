@@ -1,7 +1,7 @@
 // Settings and the make form for a link into this Pi.
 
 import { Button, Input, Stack } from "@earendil-works/elanor-react";
-import { compile, type PersonId } from "@earendil-works/pi-roam/v1";
+import type { PersonId } from "@earendil-works/pi-roam/v1";
 import {
 	type Access,
 	ConfirmPopover,
@@ -18,6 +18,7 @@ import {
 	useWorkspace,
 	ValueRow,
 } from "@earendil-works/pi-roam/v1/web";
+import { compile } from "@earendil-works/pi-schema";
 import { useEffect, useState } from "react";
 import {
 	DEFAULT_LIFE_DAYS,

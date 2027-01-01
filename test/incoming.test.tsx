@@ -8,8 +8,8 @@ import { DEFAULT_LIFE_DAYS, DEFAULT_LIMITS, IncomingKind } from "../contract.ts"
 import { IncomingMake } from "../page/incoming.tsx";
 
 for (const viewport of [
-	{ width: 390, height: 844 },
-	{ width: 1200, height: 900 },
+	{ width: 390, height: 844, phone: true },
+	{ width: 1200, height: 900, phone: false },
 ]) {
 	it(`F1 L4 L6 C4: make defaults and one-time offer at ${viewport.width}px`, async () => {
 		const page = await componentPage({ as: "admin", viewport });

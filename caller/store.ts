@@ -403,13 +403,13 @@ export function serveOutgoingStore(
 			inventory: self.queries(
 				table,
 				{
-					map: ({ thing, progress, badPage }) => {
+					map: ({ thing, progress, badPage }): Static<typeof OutgoingInventoryEntry> => {
 						const link = viewOf(progress, badPage);
 						return { thing, state: link.state, why: "why" in link ? link.why : undefined };
 					},
 					reads: ["thing", "progress", "badPage"],
 				},
-				{ all: () => query(Links) },
+				{ all: (_args: Record<never, never>) => query(Links) },
 			),
 			read: (key, ctx) => self.tx(async (tx) => (await tx.get(table, key)) ?? null, ctx),
 			write: ({ row, start }, ctx) =>
