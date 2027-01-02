@@ -1,0 +1,96 @@
+name: release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      notes: ${{ steps.version.outputs.notes }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.15.1
+          package-manager-cache: false
+      - name: Check release version and changelog
+        id: version
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import { appendFileSync, readFileSync } from 'node:fs';
+          import pkg from './package.json' with { type: 'json' };
+          import plugin from './plugin.json' with { type: 'json' };
+
+          assert.equal(process.env.GITHUB_REF_NAME, `v${pkg.version}`, 'tag must match package.json');
+          assert.equal(plugin.version, pkg.version, 'plugin.json must match package.json');
+          const sections = readFileSync('CHANGELOG.md', 'utf8').split(/^## /m).slice(1);
+          const entries = sections.filter(section => section.startsWith(`[${pkg.version}]\n`));
+          assert.equal(entries.length, 1, `CHANGELOG.md needs one entry for ${pkg.version}`);
+          const notes = entries[0].slice(entries[0].indexOf('\n') + 1).trim();
+          assert.ok(notes, 'release notes must have content');
+          appendFileSync(process.env.GITHUB_OUTPUT, `notes=${JSON.stringify(notes)}\n`);
+          JS
+
+  checks:
+    needs: version
+    uses: ./.github/workflows/ci.yml
+
+  github:
+    needs: [version, checks]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          NOTES: ${{ fromJSON(needs.version.outputs.notes) }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" --json tagName >/dev/null 2>&1; then
+            exit 0
+          fi
+          printf '%s\n' "$NOTES" > "$RUNNER_TEMP/notes.md"
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md"
+
+  npm:
+    needs: github
+    if: vars.NPM_TRUSTED_PUBLISHING == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.15.1
+          package-manager-cache: false
+      - name: Publish to npm using trusted publishing
+        shell: bash
+        run: |
+          export npm_config_registry=https://registry.npmjs.org
+          spec=$(node -p 'const pkg = require("./package.json"); `${pkg.name}@${pkg.version}`')
+          if published=$(npm view "$spec" gitHead); then
+            if [ "$published" != "$(git rev-parse HEAD)" ]; then
+              echo "$spec already exists on npm and has a different gitHead" >&2
+              exit 1
+            fi
+            echo "$spec is already published"
+          else
+            npm publish --access public --ignore-scripts
+          fi

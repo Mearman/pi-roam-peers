@@ -54,8 +54,16 @@ export type PiServer = {
 /** What a server needs to know of the scripted model. */
 export type ServerModel = { readonly baseUrl: string };
 
-/** Starts a server with this plugin installed, whose new sessions use `model`. `name` is part of its folder's name. */
-export async function startServer({ name, model }: { name: string; model: ServerModel }): Promise<PiServer> {
+/** Starts a server using `model`, installing from `install.source` if given or from a copy of the checkout. */
+export async function startServer({
+	name,
+	model,
+	install,
+}: {
+	name: string;
+	model: ServerModel;
+	install?: { source: string; registry?: string };
+}): Promise<PiServer> {
 	// `realpath`: macOS's temporary directory is behind a symbolic link, and Pi reports the resolved path.
 	const root = await realpath(await mkdtemp(join(tmpdir(), `peers-${name}-`)));
 	const dir = join(root, "pi");
@@ -73,6 +81,7 @@ export async function startServer({ name, model }: { name: string; model: Server
 		XDG_DATA_HOME: join(home, ".local", "share"),
 		XDG_STATE_HOME: join(home, ".local", "state"),
 		XDG_CACHE_HOME: join(home, ".cache"),
+		...(install?.registry === undefined ? {} : { npm_config_registry: install.registry }),
 	};
 	const pi = async (...args: string[]): Promise<string> => {
 		try {
@@ -152,19 +161,21 @@ export async function startServer({ name, model }: { name: string; model: Server
 				},
 			}),
 		);
-		// Pi refuses a plugin source that holds one of its own plugin folders, which the repository does under `node_modules`: the server installs a copy without it, as a clone would be.
-		await cp(REPOSITORY, source, {
-			recursive: true,
-			filter: (path) => !["node_modules", ".git"].includes(basename(path)),
-		});
-		// The plugin's own dependencies, which Pi takes from beside its source and does not install for a folder; copied from this checkout, so that no test asks a registry.
-		for (const dependency of await dependencies(REPOSITORY)) {
-			await cp(join(REPOSITORY, dependency), join(source, dependency), { recursive: true });
+		if (install === undefined) {
+			// Pi refuses a plugin source that holds one of its own plugin folders, which the checkout does under node_modules.
+			await cp(REPOSITORY, source, {
+				recursive: true,
+				filter: (path) => !["node_modules", ".git"].includes(basename(path)),
+			});
+			// Pi takes dependencies from beside a folder source without installing them.
+			for (const dependency of await dependencies(REPOSITORY)) {
+				await cp(join(REPOSITORY, dependency), join(source, dependency), { recursive: true });
+			}
 		}
 		const port = await freePort();
 		begun = true;
 		await pi("start", "--port", String(port));
-		await pi("plugin", "install", source, "--yes");
+		await pi("plugin", "install", install?.source ?? source, "--yes");
 		const origin = `http://127.0.0.1:${port}`;
 
 		return {

@@ -18,7 +18,7 @@ On each Pi, open the link printed by `pi-roam start` in your browser to sign in 
 Requires a machine with Pi Roam running. Install the plugin on both the Pi that will send tasks (the caller) and the Pi that will answer them (the receiver).
 
 ```sh
-pi-roam plugin install git:github.com/Mearman/pi-roam-peers
+pi-roam plugin install git:github.com/Mearman/pi-roam-peers@v0.1.0
 ```
 
 Review the plugin and enter `y` at the `Install? [y/N]` prompt. Pass `--yes` to accept without the prompt.
