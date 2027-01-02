@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { ANSWER_MAX_BYTES, LINK_MAX_INPUTS } from "../core/limits.ts";
-import { nextWork, type ReceiverEvent, type ReceiverLink, type ReceiverTask, step } from "../core/receiver-task.ts";
-import { readAnswer, sizeOf } from "../core/wire.ts";
+import { ANSWER_MAX_BYTES, LINK_MAX_INPUTS } from "../src/core/limits.ts";
+import { nextWork, type ReceiverEvent, type ReceiverLink, type ReceiverTask, step } from "../src/core/receiver-task.ts";
+import { readAnswer, sizeOf } from "../src/core/wire.ts";
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const taskId = id(1);

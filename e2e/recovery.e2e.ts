@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
-import { WAIT_MAX_MS } from "../core/limits.ts";
+import { WAIT_MAX_MS } from "../src/core/limits.ts";
 import { ANSWERED, CALLER_STOP, DROPPED, INPUT_LOST, observe, REVOKED, taskPair, taskServers } from "./task-pair.ts";
 
 type Pair = Awaited<ReturnType<typeof taskPair>>;

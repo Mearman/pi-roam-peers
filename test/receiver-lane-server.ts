@@ -36,9 +36,9 @@ import {
 	within,
 } from "@earendil-works/pi-roam/v1/testing";
 import { compile } from "@earendil-works/pi-schema";
-import { IncomingKind, OutgoingKind, ToolsKind } from "../contract.ts";
-import { taskSessions } from "../receiver/session.ts";
-import { IncomingStore } from "../receiver/store.ts";
+import { IncomingKind, OutgoingKind, ToolsKind } from "../src/contract.ts";
+import { taskSessions } from "../src/receiver/session.ts";
+import { IncomingStore } from "../src/receiver/store.ts";
 import { waitForReceiver } from "./plugin-copy.ts";
 
 const plugins = process.argv[2];

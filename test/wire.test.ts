@@ -1,8 +1,8 @@
-// `core/wire.ts`: the requests, answers and reports of the protocol.
+// `src/core/wire.ts`: the requests, answers and reports of the protocol.
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { CoreError } from "../core/error.ts";
+import { CoreError } from "../src/core/error.ts";
 import {
 	ANSWER_MAX_BYTES,
 	LINK_MAX_INPUTS,
@@ -11,7 +11,7 @@ import {
 	REASON_MAX_LENGTH,
 	TEXT_MAX_BYTES,
 	WAIT_MAX_MS,
-} from "../core/limits.ts";
+} from "../src/core/limits.ts";
 import {
 	cutText,
 	isForNow,
@@ -26,7 +26,7 @@ import {
 	UNSUPPORTED_VERSION,
 	VERSION,
 	VERSIONS,
-} from "../core/wire.ts";
+} from "../src/core/wire.ts";
 
 const refused = (error: unknown) => error instanceof CoreError && error.code === "bad-message";
 

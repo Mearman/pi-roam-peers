@@ -7,8 +7,8 @@ import { ids } from "@earendil-works/pi-roam/v1/testing";
 import { componentPage } from "@earendil-works/pi-roam/v1/testing/component";
 import { EntryRenderers } from "@earendil-works/pi-roam/v1/web/transcript";
 import { waitFor } from "@testing-library/dom";
-import { PeerReport } from "../contract.ts";
-import { peersPlugin } from "../plugin.ts";
+import { PeerReport } from "../src/contract.ts";
+import { peersPlugin } from "../src/plugin.ts";
 
 it("gives the page the plugin's texts", async () => {
 	const page = await componentPage();

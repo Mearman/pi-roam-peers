@@ -9,9 +9,9 @@ import {
 	shouldRepeatStop,
 	startTask,
 	step,
-} from "../core/caller-task.ts";
-import { DEFAULT_LIMITS, TEXT_MAX_BYTES, WAIT_MAX_MS } from "../core/limits.ts";
-import { type Report, type Request, sizeOf, VERSION } from "../core/wire.ts";
+} from "../src/core/caller-task.ts";
+import { DEFAULT_LIMITS, TEXT_MAX_BYTES, WAIT_MAX_MS } from "../src/core/limits.ts";
+import { type Report, type Request, sizeOf, VERSION } from "../src/core/wire.ts";
 
 const TASK = "00000000-0000-0000-0000-000000000001";
 const FIRST = "00000000-0000-0000-0000-000000000002";

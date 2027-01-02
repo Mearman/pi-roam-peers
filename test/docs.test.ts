@@ -5,7 +5,7 @@ import { it } from "node:test";
 import { promisify } from "node:util";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
 import { testServer } from "@earendil-works/pi-roam/v1/testing";
-import { UNSUPPORTED_VERSION } from "../core/wire.ts";
+import { UNSUPPORTED_VERSION } from "../src/core/wire.ts";
 import { pluginCopy, waitForReceiver } from "./plugin-copy.ts";
 
 const GUIDES = [

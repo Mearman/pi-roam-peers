@@ -10,7 +10,7 @@ import { Project } from "@earendil-works/pi-roam/v1/coding";
 import { makeThing, makeWorkspace, Things } from "@earendil-works/pi-roam/v1/server";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { ids, owner, testServer } from "@earendil-works/pi-roam/v1/testing";
-import { OutgoingKind } from "../contract.ts";
+import { OutgoingKind } from "../src/contract.ts";
 import { pluginCopy } from "./plugin-copy.ts";
 
 it("L9: a session's agents may use a link that lives in their Project", async () => {

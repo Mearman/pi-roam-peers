@@ -9,7 +9,7 @@ depends: -
 implements: -
 care: routine
 verify: `npm run check`, `npm test` and `npm run test:page` pass in CI on Node 26.15.1
-The package, manifest, three empty facets, lint rule for `core/`, formatting, and a CI workflow with one job per kind of check.
+The package, manifest, three empty facets, lint rule for `src/core/`, formatting, and a CI workflow with one job per kind of check.
 
 ### W2 Two real servers in a test
 depends: W1
@@ -25,42 +25,42 @@ depends: W1
 implements: F2 Q9
 care: routine
 verify: unit tests, including every refused form of address and code
-`core/bytes.ts`, `core/code.ts`, `core/address.ts`.
+`src/core/bytes.ts`, `src/core/code.ts`, `src/core/address.ts`.
 
 ### W4 Sealed messages
 depends: W3
 implements: Q1 Q5
 care: deep
 verify: fixed vectors, and a test per altered field showing the message is refused
-`core/seal.ts` as in the plan, section 4.2.
+`src/core/seal.ts` as in the plan, section 4.2.
 
 ### W5 Forming a key from a code
 depends: W4
 implements: F3 F4 F5
 care: deep
 verify: fixed vectors, a repeat gets the same answer, another redemption is refused, a recorded exchange plus the code does not give the key
-`core/pairing.ts` as in the plan, section 4.3.
+`src/core/pairing.ts` as in the plan, section 4.3.
 
 ### W6 Requests and answers
 depends: W3
 implements: Q4 Q7 Q8 T17
 care: routine
 verify: unit tests for every field's bound and for unknown versions
-`core/wire.ts`: schemas and types of section 4.4, one definition each.
+`src/core/wire.ts`: schemas and types of section 4.4, one definition each.
 
 ### W7 The receiver's task rules
 depends: W6
 implements: T1 T2 T3 T4 T5 T7 T8 T12 T18 T21 T22
 care: deep
 verify: a table test per state and event
-`core/receiver-task.ts`: pure, rows and an event in, rows and reports out.
+`src/core/receiver-task.ts`: pure, rows and an event in, rows and reports out.
 
 ### W8 The caller's task rules
 depends: W6
 implements: T2 T4 T6 T9 T11 T13 T20 Q6
 care: deep
 verify: a table test per state and event
-`core/caller-task.ts` and `core/backoff.ts`: pure.
+`src/core/caller-task.ts` and `src/core/backoff.ts`: pure.
 
 ### W9 Both sides under every disturbance
 depends: W7 W8
@@ -76,21 +76,21 @@ depends: W1
 implements: L9 V2
 care: routine
 verify: server tests of each tick for an administrator, a participant, a viewer, an agent and an outsider
-`contract.ts`, `messages.ts` and the three kinds registered with stores still empty.
+`src/contract.ts`, `src/messages.ts` and the three kinds registered with stores still empty.
 
 ### W11 Offers and links on the receiver
 depends: W5 W6 W10
 implements: L2 L4 F1 F2 F5 F6 F7 V5 Q5 Q7
 care: deep
 verify: server tests of the route with a hand-made client, including two redemptions at once and a crash before and after the commit
-`receiver/store.ts` (links), `receiver/route.ts`, `receiver/offer.ts`.
+`src/receiver/store.ts` (links), `src/receiver/route.ts`, `src/receiver/offer.ts`.
 
 ### W12 Redeeming and calling on the caller
 depends: W5 W6 W10
 implements: F3 F5 F6 F7 Q1 Q2 Q6 Q9 V5
 care: deep
 verify: server tests against a scripted receiver that loses, alters, delays and redirects answers
-`caller/store.ts` (links), `caller/client.ts`, `caller/redeem.ts`.
+`src/caller/store.ts` (links), `src/caller/client.ts`, `src/caller/redeem.ts`.
 
 ### W13 Limits, expiry and every end of a link
 depends: W11 W12
@@ -112,35 +112,35 @@ depends: W10
 implements: T1 T5 T16 T19 T21 V1
 care: deep
 verify: tests on Pi's test server with a scripted model: answer, error, silence, a person writing in, a person's stop, archive, removal
-`receiver/session.ts`: make, place an input, know when it came to rest and with what, stop, remove an empty one.
+`src/receiver/session.ts`: make, place an input, know when it came to rest and with what, stop, remove an empty one.
 
 ### W16 The receiver works through its tasks
 depends: W7 W11 W15
 implements: T3 T4 T7 T8 T12 T18 T19 T22 L3 L5 V3
 care: deep
 verify: server tests with a stop of the process forced between every two recorded steps, and with the offering person losing the place
-`receiver/store.ts` (tasks, inputs, reports), `receiver/lane.ts`, the `start`, `input`, `stop` and `reports` requests. It checks the link's state, limits and expiry as W11 records them, and with every start and follow-up the offering person's right to start sessions there (L3). What changes them is W13's.
+`src/receiver/store.ts` (tasks, inputs, reports), `src/receiver/lane.ts`, the `start`, `input`, `stop` and `reports` requests. It checks the link's state, limits and expiry as W11 records them, and with every start and follow-up the offering person's right to start sessions there (L3). What changes them is W13's.
 
 ### W17 The caller sends and follows
 depends: W8 W12
 implements: T6 T9 T11 T13 T14 T20 Q6
 care: deep
 verify: server tests against a scripted receiver with the same forced stops
-`caller/store.ts` (tasks, inputs, stops, reports), `caller/link.ts`.
+`src/caller/store.ts` (tasks, inputs, stops, reports), `src/caller/link.ts`.
 
 ### W18 Answers reach who asked
 depends: W16 W17
 implements: T15 V3
 care: routine
 verify: server test that a session gets each report once across a forced restart, and a page test of the entry
-`caller/deliver.ts`, the entry kind and its renderer.
+`src/caller/deliver.ts`, the entry kind and its renderer.
 
 ### W19 The agents' tools
 depends: W17
 implements: T10 L9 V3
 care: routine
 verify: harness tests with a scripted agent for each tool, each switch off, and a tool call run again after a restart
-`tools/`, `worker.ts`.
+`src/tools/`, `src/worker.ts`.
 
 ### W20 Links do not chain
 depends: W13 W16 W17
@@ -168,21 +168,21 @@ depends: W13
 implements: F1 F7 L4 L6 L7 C4 V2
 care: routine
 verify: page tests: make an offer, see the code once, change limits, revoke, and take an ended link off the list
-`page/incoming.tsx`.
+`src/page/incoming.tsx`.
 
 ### W24 Settings of a link to another server
 depends: W13
 implements: F7 L8 Q2 V2
 care: routine
 verify: page tests: enter a code, see the limits, change addresses, close, and every state's words
-`page/outgoing.tsx`.
+`src/page/outgoing.tsx`.
 
 ### W25 The list of a link's tasks
 depends: W16 W17
 implements: V1 V4 T20 L9
 care: routine
 verify: page tests on both sides, including a stop not yet confirmed, and a person handing over a task
-`page/tasks.tsx`.
+`src/page/tasks.tsx`.
 
 ### W26 Guides
 depends: W23 W24
@@ -220,7 +220,7 @@ depends: W24
 implements: D1 D2 D3 D4 D5
 care: routine
 verify: page and server tests with a scripted source, a failing source, and announcing off and on
-`discovery/index.ts`, the `hello` route, the search in the outgoing link's Settings.
+`src/discovery/index.ts`, the `hello` route, the search in the outgoing link's Settings.
 
 ### W31 Servers on the local network
 depends: W30
@@ -247,7 +247,7 @@ depends: W28
 implements: L1 T6 T9 T13 T15
 care: deep
 verify: an end to end run with `pi` as caller
-An extension for `pi` over `core/`, with a store of its own, the same tools, and delivery into the session that asked.
+An extension for `pi` over `src/core/`, with a store of its own, the same tools, and delivery into the session that asked.
 
 ### W35 pi receives work
 depends: W34

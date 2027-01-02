@@ -12,23 +12,25 @@ How the [design](design.md) is built as a plugin for [Pi Roam](https://github.co
 ## 2. Layout
 
 ```text
-plugin.json  plugin.ts  messages.ts     the manifest, the maker of names, every text people read
-contract.ts                             the kinds and their ids, for every host
-own.ts  own.server.ts                   what only this plugin's facets share
-server.ts  worker.ts  web.tsx           the three facets: they only register what the folders below define
-core/                                   the protocol and the state machines: no import of Pi Roam, no I/O
-  bytes.ts  error.ts  limits.ts  code.ts  address.ts  seal.ts  pairing.ts  wire.ts  backoff.ts
-  receiver-task.ts  caller-task.ts
-receiver/                               store, routes, the task lane, the session watcher
-caller/                                 store, client, sender, follower, delivery into sessions
-tools/                                  the agents' tools
-page/                                   Settings parts, lists, the tools' cards
-discovery/                              the sources of suggested addresses
+plugin.json                             the manifest
+src/
+  plugin.ts  messages.ts                the maker of names, every text people read
+  contract.ts                           the kinds and their ids, for every host
+  server.ts  worker.ts  web.tsx         the three facets: they only register what the folders below define
+  blocks.ts  notices.ts                 the marked blocks for remote text, and the notices to owners
+  core/                                 the protocol and the state machines: no import of Pi Roam, no I/O
+    bytes.ts  error.ts  limits.ts  code.ts  address.ts  seal.ts  pairing.ts  wire.ts  backoff.ts
+    receiver-task.ts  caller-task.ts
+  receiver/                             store, routes, the task lane, the session watcher
+  caller/                               store, client, sender, follower, delivery into sessions
+  tools/                                the agents' tools
+  page/                                 Settings parts, lists, the tools' cards
+  discovery/                            the sources of suggested addresses
 test/                                   one file per source file
 e2e/                                    two real servers, a scripted model, a proxy that breaks connections
 ```
 
-`core/` is what a later `pi` client would reuse. A lint rule allows it `node:crypto`, `@earendil-works/pi-schema` (schemas, types and checks from one definition) and its own files, and refuses every other import.
+`src/core/` is what a later `pi` client would reuse. A lint rule allows it `node:crypto`, `@earendil-works/pi-schema` (schemas, types and checks from one definition) and its own files, and refuses every other import.
 
 ## 3. Kinds and who may do what
 
@@ -107,9 +109,9 @@ The kinds of report: `accepted`; `ended`, with the answer and whether it is cut,
 
 ## 5. Receiver
 
-**Store** (`receiver/store.ts`, a `local` of the plugin): `incoming` (link, its person, name, limits, expiry, state, vault tokens, offer, last asked), `tasks`, `inputs`, `reports`. Each method is one transaction; the pure rules are in `core/receiver-task.ts`, which takes a task's rows and an event and gives the new rows and reports.
+**Store** (`src/receiver/store.ts`, a `local` of the plugin): `incoming` (link, its person, name, limits, expiry, state, vault tokens, offer, last asked), `tasks`, `inputs`, `reports`. Each method is one transaction; the pure rules are in `src/core/receiver-task.ts`, which takes a task's rows and an event and gives the new rows and reports.
 
-**Lane** (`receiver/lane.ts`): one worker per task that has not ended or still owes its last report about handed-on work (T19), started from the store when the plugin goes live and when a task is recorded. It takes the next step the rows ask for and records it:
+**Lane** (`src/receiver/lane.ts`): one worker per task that has not ended or still owes its last report about handed-on work (T19), started from the store when the plugin goes live and when a task is recorded. It takes the next step the rows ask for and records it:
 
 1. Record that the task is making a session before calling `makeWorkspace` with `SessionWorkspace` in the link's place, then record the resulting session id. The server itself makes it and names the person who made the offer as its maker. Whether that person may start sessions there was decided when the start was recorded and is not asked again (L3). On restart, consider an unrecorded session for removal only if its place and temporary suffix match a recorded creation intent. Log and skip a candidate Pi cannot remove. Strip only the recorded task's own suffix once its session id is known.
 2. Look whether somebody who is neither this plugin nor a helper of the session has written since the last look (T21). Nothing is placed while an input before it has not ended (T4), or once a stop is recorded (T18). Record "placing" for the next input with the time of the newest answer so far, then `SessionControl.send` with the text in its marked block (V3), the recorded conversation, a fixed author and the input's id as `requestId`. The same call after a crash is how the session is asked whether it has the input (T8): Pi takes a request id once and answers a repeat from its record. When the session has no answer to give, the task fails as `unclear`. Somebody can write between the look and the sending. The next look then finds it, and the task ends as if it had been found before, with the input cut short.
@@ -127,15 +129,15 @@ A `start` or an `input` is decided in the transaction that records it: the link'
 
 ## 6. Caller
 
-**Store** (`caller/store.ts`): `outgoing`, `tasks`, `inputs`, `stops`, `reports` with whether each was delivered. Pure rules in `core/caller-task.ts`.
+**Store** (`src/caller/store.ts`): `outgoing`, `tasks`, `inputs`, `stops`, `reports` with whether each was delivered. Pure rules in `src/core/caller-task.ts`.
 
-**Forming** (`caller/redeem.ts`): the redemption with its key pair goes to the vault and the store before it is sent, and is repeated for at most twenty minutes. The link's key is stored, then that `confirm` is about to be sent, and only then is it sent, which is then repeated until it is answered (F5, F6). When the link's place goes before that second record, the forming just ends. From it on the link is closed at the receiver like any other (L10).
+**Forming** (`src/caller/redeem.ts`): the redemption with its key pair goes to the vault and the store before it is sent, and is repeated for at most twenty minutes. The link's key is stored, then that `confirm` is about to be sent, and only then is it sent, which is then repeated until it is answered (F5, F6). When the link's place goes before that second record, the forming just ends. From it on the link is closed at the receiver like any other (L10).
 
 **Asking**: a start, a follow-up or a stop is refused or recorded with its id in one transaction, before the network is touched: the right to use the link and its switch for agents (neither for a session's stop of what it handed over, nor the right for a stop by somebody who manages the link, L9), the size of the text, that an agent's session started the task, and the sessions a task has reached (L9, Q7, C1).
 
-**Sender** and **follower** (`caller/link.ts`): one loop each per usable link, started when the plugin goes live. The sender delivers what is recorded and not confirmed, in order per task and one input at a time (T4), and a stop until the end of its task is known, also when it was confirmed (T9), with `core/backoff.ts`. Once a stop is asked for, nothing of that task is sent but the stop (T9). The follower keeps one `reports` request open while a task of the link has not ended or a last report about handed-on work is still to come (T14), and records each page with its last report in one transaction. That a task failed or was stopped, and what became of its accepted inputs, comes from the reports alone. A refusal for good, and the two answers to a stop that carry an outcome, settle what they name at once and are told to the asker the same way (T4, T22). Two cases are different: the refusal `ended` of a start whose stop is recorded here means that the stop came first, settles nothing and waits for the stop's report (T18), and a stop answered with an outcome though the receiver had confirmed the task shows that one side went back, and ends the link (R2). A report about something this side never recorded, one that tells of work on something the receiver had refused for good, `unknown_task` for something the receiver had confirmed, and `gone_back` end the link (R2). An answer that does not open under the link's key changes only what the link shows about being reached (Q6). Answers are read up to a limit of 1 MiB and cut off past it (Q7).
+**Sender** and **follower** (`src/caller/link.ts`): one loop each per usable link, started when the plugin goes live. The sender delivers what is recorded and not confirmed, in order per task and one input at a time (T4), and a stop until the end of its task is known, also when it was confirmed (T9), with `src/core/backoff.ts`. Once a stop is asked for, nothing of that task is sent but the stop (T9). The follower keeps one `reports` request open while a task of the link has not ended or a last report about handed-on work is still to come (T14), and records each page with its last report in one transaction. That a task failed or was stopped, and what became of its accepted inputs, comes from the reports alone. A refusal for good, and the two answers to a stop that carry an outcome, settle what they name at once and are told to the asker the same way (T4, T22). Two cases are different: the refusal `ended` of a start whose stop is recorded here means that the stop came first, settles nothing and waits for the stop's report (T18), and a stop answered with an outcome though the receiver had confirmed the task shows that one side went back, and ends the link (R2). A report about something this side never recorded, one that tells of work on something the receiver had refused for good, `unknown_task` for something the receiver had confirmed, and `gone_back` end the link (R2). An answer that does not open under the link's key changes only what the link shows about being reached (Q6). Answers are read up to a limit of 1 MiB and cut off past it (Q7).
 
-**Delivery** (`caller/deliver.ts`): a report for a session goes in with `SessionControl.send`, its id as `requestId`, as the plugin's own entry kind, so the transcript draws it with its origin and the agent reads it inside a marked block. Right before that, two things are looked at: whether whoever asked may still see the link's tasks, and, in a session of a received task or a helper of one, whether an input of that task is being worked on. If not, it stays with the task (T15). For a received task this look is a step in the receiver's store: it takes the input for a delivery, which succeeds only while the input is being worked on. The end of an input is not recorded while it is taken, nor when it was taken since the lane's first look. So when an end and a delivery meet, one of them comes first and the other sees it. After a crash an input that is still taken is given free once the session has said whether the report is there, or cannot say, or is gone. When it cannot be told after a crash whether it went in, it is not sent again and the task's list says so (T15).
+**Delivery** (`src/caller/deliver.ts`): a report for a session goes in with `SessionControl.send`, its id as `requestId`, as the plugin's own entry kind, so the transcript draws it with its origin and the agent reads it inside a marked block. Right before that, two things are looked at: whether whoever asked may still see the link's tasks, and, in a session of a received task or a helper of one, whether an input of that task is being worked on. If not, it stays with the task (T15). For a received task this look is a step in the receiver's store: it takes the input for a delivery, which succeeds only while the input is being worked on. The end of an input is not recorded while it is taken, nor when it was taken since the lane's first look. So when an end and a delivery meet, one of them comes first and the other sees it. After a crash an input that is still taken is given free once the session has said whether the report is there, or cannot say, or is gone. When it cannot be told after a crash whether it went in, it is not sent again and the task's list says so (T15).
 
 **No chaining**: the server keeps a table of the sessions a received task has reached (C1): the task's own session, and every session that a reached one wrote to, which includes one it made and gave its first text. It learns this from the asking session's own transcript: every input there names its author, and an input by another session's agent names that session. Before it records an ask the server reads the inputs it has not looked at yet, in the session that asks and, from there, in the sessions that wrote to it. An agent can act only on what is in its transcript, so no message can reach it unseen. A writer that is gone and has no row gets one of an unknown task when the server had received a task before that writing. For this the server keeps the time of the first task it ever received, also when nothing of that task is left. C3 never applies to such a row. A row says by which task, or that the task is not known, and in which of the two ways as far as that is known, and a session can have several. A session reached through another one gets a row for each of that one's tasks, the unknown one included. Before recording a task the caller's server looks the asking session up there. A session with a row is refused. The exception is a task's session or helper whose rows all name that task and never a session outside these, while the task has not ended and its link allows onward delegation and has neither expired nor ended: it sends the task's count plus one (C3). That a task's agents made a session gives it no row, only writing to it does. This is decided when the work is asked for, in the transaction that records it.
 
@@ -147,11 +149,11 @@ People: a Settings part per link kind (offer and its code once, enter a code, li
 
 ## 8. Finding servers
 
-`discovery/` gives a registry of sources, each `{ name, search(ctx): candidates }`, asked only while a person has the search open. A candidate is a name, an address, a source. Sources: mDNS (`_pi-peers._tcp`), `tailscale status --json`, Radius's list of Pis. `GET /x/mearman.peers/hello` answers the protocol versions and the chosen name only when an owner turned announcing on, else 404 (D3). Choosing a candidate fills in an address and sends nothing (D4).
+`src/discovery/` gives a registry of sources, each `{ name, search(ctx): candidates }`, asked only while a person has the search open. A candidate is a name, an address, a source. Sources: mDNS (`_pi-peers._tcp`), `tailscale status --json`, Radius's list of Pis. `GET /x/mearman.peers/hello` answers the protocol versions and the chosen name only when an owner turned announcing on, else 404 (D3). Choosing a candidate fills in an address and sends nothing (D4).
 
 ## 9. Checks
 
-- **Unit**: every pure module in `core/`, with fixed vectors for the seal and the pairing, and property tests that run random sequences of events, crashes, repeats and reorderings through both state machines and check T8, T11, T13, T18 and R2.
+- **Unit**: every pure module in `src/core/`, with fixed vectors for the seal and the pairing, and property tests that run random sequences of events, crashes, repeats and reorderings through both state machines and check T8, T11, T13, T18 and R2.
 - **Server**: each store, route and lane on Pi's `testServer`, with crash points forced between every two recorded steps.
 - **Page**: component tests in Chromium for the Settings parts.
 - **End to end** (`npm run e2e`): two Pi Roam processes from the installed package, each with its own folder and port and the plugin installed by `pi-roam plugin install`, a scripted model on loopback, and a proxy between them that can drop an answer after the request reached the other side.

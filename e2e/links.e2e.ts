@@ -10,7 +10,7 @@ import {
 	withAbortSignal,
 } from "@earendil-works/pi-roam/v1";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
-import { DEFAULT_LIMITS, IncomingKind, type IncomingLink, OutgoingKind, type OutgoingLink } from "../contract.ts";
+import { DEFAULT_LIMITS, IncomingKind, type IncomingLink, OutgoingKind, type OutgoingLink } from "../src/contract.ts";
 import { type ScriptedModel, scriptedModel } from "./model.ts";
 import { asOwner } from "./owner.ts";
 import { type NetworkProxy, proxy } from "./proxy.ts";

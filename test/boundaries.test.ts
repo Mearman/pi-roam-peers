@@ -1,4 +1,4 @@
-// What `core/` may import, an allow list that Biome enforces with this repository's `biome.json`.
+// What `src/core/` may import, an allow list that Biome enforces with this repository's `biome.json`.
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -50,7 +50,7 @@ before(async () => {
 	folder = await realpath(await mkdtemp(join(tmpdir(), "pi-roam-peers-boundaries-")));
 	await copyFile(join(ROOT, "biome.json"), join(folder, "biome.json"));
 	await symlink(join(ROOT, "node_modules"), join(folder, "node_modules"), "dir");
-	await mkdir(join(folder, "core"));
+	await mkdir(join(folder, "src", "core"), { recursive: true });
 });
 after(() => rm(folder, { recursive: true, force: true }));
 
@@ -81,26 +81,26 @@ async function refused(path: string, specifier: string, form: keyof typeof FORMS
 	);
 }
 
-describe("the lint rule for core/", () => {
+describe("the lint rule for src/core/", () => {
 	for (const specifier of REFUSED) {
 		it(`refuses ${specifier}`, async () => {
-			assert.equal(await refused("core/fixture.ts", specifier), true);
+			assert.equal(await refused("src/core/fixture.ts", specifier), true);
 		});
 	}
 	for (const specifier of ALLOWED) {
 		it(`allows ${specifier}`, async () => {
-			assert.equal(await refused("core/fixture.ts", specifier), false);
+			assert.equal(await refused("src/core/fixture.ts", specifier), false);
 		});
 	}
 	for (const form of ["type import", "re-export", "dynamic import"] as const) {
 		it(`refuses a ${form} of another module`, async () => {
-			assert.equal(await refused("core/fixture.ts", "node:tls", form), true);
+			assert.equal(await refused("src/core/fixture.ts", "node:tls", form), true);
 		});
-		it(`allows a ${form} of a file in core/`, async () => {
-			assert.equal(await refused("core/fixture.ts", "./sibling.ts", form), false);
+		it(`allows a ${form} of a file in src/core/`, async () => {
+			assert.equal(await refused("src/core/fixture.ts", "./sibling.ts", form), false);
 		});
 	}
-	it("applies to core/ alone", async () => {
+	it("applies to src/core/ alone", async () => {
 		assert.equal(await refused("outside.ts", "node:fs"), false);
 	});
 });

@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { fromBase64url, toBase64url } from "../core/bytes.ts";
-import { CoreError } from "../core/error.ts";
-import { openAnswer, openRequest, readEnvelope, sealAnswer, sealRequest } from "../core/seal.ts";
+import { fromBase64url, toBase64url } from "../src/core/bytes.ts";
+import { CoreError } from "../src/core/error.ts";
+import { openAnswer, openRequest, readEnvelope, sealAnswer, sealRequest } from "../src/core/seal.ts";
 
 /**
  * Fixed vectors generated with Python cryptography 48.0.0.

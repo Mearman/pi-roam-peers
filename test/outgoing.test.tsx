@@ -6,8 +6,8 @@ import { invalid } from "@earendil-works/pi-roam/v1";
 import { componentPage } from "@earendil-works/pi-roam/v1/testing/component";
 import { ThingPart } from "@earendil-works/pi-roam/v1/web";
 import { fireEvent } from "@testing-library/dom";
-import { DEFAULT_LIFE_DAYS, DEFAULT_LIMITS, IncomingKind, OutgoingKind, type OutgoingLink } from "../contract.ts";
-import { OutgoingDetails } from "../page/outgoing.tsx";
+import { DEFAULT_LIFE_DAYS, DEFAULT_LIMITS, IncomingKind, OutgoingKind, type OutgoingLink } from "../src/contract.ts";
+import { OutgoingDetails } from "../src/page/outgoing.tsx";
 import { offlineOffer } from "./outgoing.node.ts";
 
 for (const viewport of [

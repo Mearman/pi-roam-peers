@@ -1,12 +1,12 @@
-// `core/code.ts`: the offer code, and the limits it carries.
+// `src/core/code.ts`: the offer code, and the limits it carries.
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { parseAddress } from "../core/address.ts";
-import { randomBytes, toBase64url } from "../core/bytes.ts";
-import { decodeCode, encodeCode, type Offer } from "../core/code.ts";
-import { CoreError, type CoreErrorCode } from "../core/error.ts";
-import { DEFAULT_LIFE_DAYS, DEFAULT_LIMITS, MAX_LIFE_DAYS } from "../core/limits.ts";
+import { parseAddress } from "../src/core/address.ts";
+import { randomBytes, toBase64url } from "../src/core/bytes.ts";
+import { decodeCode, encodeCode, type Offer } from "../src/core/code.ts";
+import { CoreError, type CoreErrorCode } from "../src/core/error.ts";
+import { DEFAULT_LIFE_DAYS, DEFAULT_LIMITS, MAX_LIFE_DAYS } from "../src/core/limits.ts";
 
 const coded = (code: CoreErrorCode) => (error: unknown) => error instanceof CoreError && error.code === code;
 

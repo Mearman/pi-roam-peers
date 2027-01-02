@@ -1,5 +1,5 @@
 import type { FacetSelf } from "@earendil-works/pi-roam/v1";
-import { Sources } from "../discovery/sources.ts";
+import { Sources } from "../src/discovery/sources.ts";
 
 /** Gives the page harness address, directory and failure results from independent sources. */
 export function registerScriptedSources(self: FacetSelf): void {

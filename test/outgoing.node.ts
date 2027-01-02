@@ -1,7 +1,7 @@
 // Offers for the UI's clock hint and its forming state without a reachable peer.
 
-import { DEFAULT_LIFE_DAYS, DEFAULT_LIMITS } from "../contract.ts";
-import { makeOffer } from "../receiver/offer.ts";
+import { DEFAULT_LIFE_DAYS, DEFAULT_LIMITS } from "../src/contract.ts";
+import { makeOffer } from "../src/receiver/offer.ts";
 
 export async function offlineOffer(
 	pastDeadline: boolean,

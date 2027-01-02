@@ -18,8 +18,8 @@ import {
 import { Project } from "@earendil-works/pi-roam/v1/coding";
 import { drawnInput } from "@earendil-works/pi-roam/v1/harness";
 import { AgentConversation, ROOT_MAIN, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
-import { DEFAULT_LIMITS, IncomingKind, OutgoingKind, type OutgoingTaskState, ToolsKind } from "../contract.ts";
-import { peersPlugin } from "../plugin.ts";
+import { DEFAULT_LIMITS, IncomingKind, OutgoingKind, type OutgoingTaskState, ToolsKind } from "../src/contract.ts";
+import { peersPlugin } from "../src/plugin.ts";
 import { type ScriptedModel, scriptedModel } from "./model.ts";
 import { asOwner } from "./owner.ts";
 import { proxy } from "./proxy.ts";

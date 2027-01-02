@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { nextDelay } from "../core/backoff.ts";
+import { nextDelay } from "../src/core/backoff.ts";
 
 const DAY = 24 * 60 * 60 * 1_000;
 

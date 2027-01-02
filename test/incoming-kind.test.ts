@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { until, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { type KindServer, refused, within } from "@earendil-works/pi-roam/v1/testing";
-import { DEFAULT_LIFE_DAYS, DEFAULT_LIMITS, IncomingKind, MAX_LIFE_DAYS } from "../contract.ts";
+import { DEFAULT_LIFE_DAYS, DEFAULT_LIMITS, IncomingKind, MAX_LIFE_DAYS } from "../src/contract.ts";
 import { AGENTS, made, peersServer, personAs, ROLES, SESSION } from "./parties.ts";
 
 const INPUT = { limits: DEFAULT_LIMITS, lifeDays: DEFAULT_LIFE_DAYS };

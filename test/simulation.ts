@@ -1,4 +1,4 @@
-import { nextDelay } from "../core/backoff.ts";
+import { nextDelay } from "../src/core/backoff.ts";
 import {
 	applyReports,
 	type CallerEvent,
@@ -10,16 +10,24 @@ import {
 	nextToSend,
 	shouldRepeatStop,
 	startTask,
-} from "../core/caller-task.ts";
-import { DEFAULT_LIMITS, LINK_MAX_INPUTS } from "../core/limits.ts";
+} from "../src/core/caller-task.ts";
+import { DEFAULT_LIMITS, LINK_MAX_INPUTS } from "../src/core/limits.ts";
 import {
 	nextWork,
 	type ReceiverEvent,
 	type ReceiverLink,
 	type ReceiverTask,
 	step as receiverStep,
-} from "../core/receiver-task.ts";
-import { type Answer, type Report, type Request, readAnswer, readRequest, type Terms, VERSION } from "../core/wire.ts";
+} from "../src/core/receiver-task.ts";
+import {
+	type Answer,
+	type Report,
+	type Request,
+	readAnswer,
+	readRequest,
+	type Terms,
+	VERSION,
+} from "../src/core/wire.ts";
 
 type Reports = Extract<Request, { op: "reports" }>;
 type TaskRequest = Extract<Request, { op: "start" | "input" | "stop" }>;

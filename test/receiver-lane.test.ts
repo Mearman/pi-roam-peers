@@ -9,14 +9,14 @@ import { backup, DatabaseSync } from "node:sqlite";
 import { after, before, it, type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { markedBlock } from "../blocks.ts";
-import { randomBytes } from "../core/bytes.ts";
-import { decodeCode } from "../core/code.ts";
-import { beginRedemption, finishRedemption } from "../core/pairing.ts";
-import { openAnswer, sealRequest } from "../core/seal.ts";
-import { type Answer, type Report, type Request, readAnswer } from "../core/wire.ts";
-import type { LaneBoundary } from "../receiver/lane.ts";
-import { MARK_FILES, readMark } from "../receiver/mark.ts";
+import { markedBlock } from "../src/blocks.ts";
+import { randomBytes } from "../src/core/bytes.ts";
+import { decodeCode } from "../src/core/code.ts";
+import { beginRedemption, finishRedemption } from "../src/core/pairing.ts";
+import { openAnswer, sealRequest } from "../src/core/seal.ts";
+import { type Answer, type Report, type Request, readAnswer } from "../src/core/wire.ts";
+import type { LaneBoundary } from "../src/receiver/lane.ts";
+import { MARK_FILES, readMark } from "../src/receiver/mark.ts";
 import { pluginCopy } from "./plugin-copy.ts";
 
 type Peer = ReturnType<typeof finishRedemption> & { thing: string };
@@ -43,7 +43,7 @@ const cleanup = new Map<string, Set<() => Promise<void>>>();
 
 before(async () => {
 	plugin = await pluginCopy();
-	const entry = join(plugin.path, "server.ts");
+	const entry = join(plugin.path, "src", "server.ts");
 	const source = await readFile(entry, "utf8");
 	const call = "serveReceiverRequests(host, serveReceiverRoute(host), undefined, onward)";
 	assert.ok(source.includes(call));
@@ -52,7 +52,7 @@ before(async () => {
 		`import { pauseRestore, testBoundary } from "./test-boundary.ts";\n${source.replace(call, call.replace("undefined", "testBoundary")).replace("const previous = await Promise.all", "await pauseRestore();\n\t\t\tconst previous = await Promise.all")}`,
 	);
 	await writeFile(
-		join(plugin.path, "test-boundary.ts"),
+		join(plugin.path, "src", "test-boundary.ts"),
 		`
 import { once } from "node:events";
 import type { LaneHook } from "./receiver/lane.ts";
@@ -82,7 +82,7 @@ export const testBoundary: LaneHook = async (boundary) => {
 };
 `,
 	);
-	const peerTools = join(plugin.path, "tools", "tools.ts");
+	const peerTools = join(plugin.path, "src", "tools", "tools.ts");
 	const toolSource = await readFile(peerTools, "utf8");
 	const startTool = "execute: async ({ link, text, name }, api, context) => {";
 	assert.ok(toolSource.includes(startTool));
@@ -96,7 +96,7 @@ export const testBoundary: LaneHook = async (boundary) => {
 			.replace(startTool, startTool + "\n\t\t\t\tawait pauseStart(context);"),
 	);
 
-	const worker = join(plugin.path, "worker.ts");
+	const worker = join(plugin.path, "src", "worker.ts");
 	const workerSource = await readFile(worker, "utf8");
 	const hooks = workerSource.replace(
 		"beforeTool: async (_call, _api, ctx) => {",

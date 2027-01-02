@@ -22,10 +22,10 @@ import {
 	onwardOpen,
 	permission,
 	type TaskOrigin,
-} from "../caller/chain.ts";
-import { startTask, step } from "../core/caller-task.ts";
-import { MAX_LINKS_CROSSED } from "../core/limits.ts";
-import { peersPlugin } from "../plugin.ts";
+} from "../src/caller/chain.ts";
+import { startTask, step } from "../src/core/caller-task.ts";
+import { MAX_LINKS_CROSSED } from "../src/core/limits.ts";
+import { peersPlugin } from "../src/plugin.ts";
 
 const task = ids.session("task");
 const helper = ids.session("helper");

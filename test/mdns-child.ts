@@ -1,4 +1,4 @@
-import { announceLan, lanSource, multicastSocket, type OpenMulticast } from "../discovery/mdns.ts";
+import { announceLan, lanSource, multicastSocket, type OpenMulticast } from "../src/discovery/mdns.ts";
 
 const open = multicastSocket({ group: "239.255.39.31", iface: "127.0.0.1" });
 const state = new AbortController();

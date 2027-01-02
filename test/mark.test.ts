@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "node:test";
-import { MarkFile, readMark, restored } from "../receiver/mark.ts";
+import { MarkFile, readMark, restored } from "../src/receiver/mark.ts";
 
 it("R1: compares the store identity and count with the independent mark", () => {
 	const older = { name: "same store", count: 1 };

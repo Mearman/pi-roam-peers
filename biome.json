@@ -3,7 +3,7 @@
 	"extends": ["@earendil-works/pi-roam/biome.plugin.json"],
 	"overrides": [
 		{
-			"includes": ["core/**"],
+			"includes": ["src/core/**"],
 			"linter": {
 				"rules": {
 					"style": {
@@ -13,11 +13,11 @@
 								"patterns": [
 									{
 										"group": ["**", "!node:crypto", "!@earendil-works/pi-schema", "!./**"],
-										"message": "core/ imports only node:crypto, @earendil-works/pi-schema and its own files: no Pi Roam, no I/O."
+										"message": "src/core/ imports only node:crypto, @earendil-works/pi-schema and its own files: no Pi Roam, no I/O."
 									},
 									{
 										"group": ["..", "../**", "**/..", "**/../**"],
-										"message": "core/ imports nothing from outside core/."
+										"message": "src/core/ imports nothing from outside src/core/."
 									}
 								]
 							}

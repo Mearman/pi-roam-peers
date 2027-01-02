@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { it, type TestContext } from "node:test";
-import { send } from "../caller/client.ts";
-import { randomBytes } from "../core/bytes.ts";
-import { DEFAULT_LIMITS, MESSAGE_MAX_BYTES } from "../core/limits.ts";
-import { openRequest, sealAnswer } from "../core/seal.ts";
+import { send } from "../src/caller/client.ts";
+import { randomBytes } from "../src/core/bytes.ts";
+import { DEFAULT_LIMITS, MESSAGE_MAX_BYTES } from "../src/core/limits.ts";
+import { openRequest, sealAnswer } from "../src/core/seal.ts";
 
 async function serve(t: TestContext, handle: (req: IncomingMessage, res: ServerResponse) => void): Promise<string> {
 	const server = createServer(handle);

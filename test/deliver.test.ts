@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { peerReport, peerReportText } from "../caller/deliver.ts";
-import type { InputOutcome, Notice } from "../core/caller-task.ts";
+import { peerReport, peerReportText } from "../src/caller/deliver.ts";
+import type { InputOutcome, Notice } from "../src/core/caller-task.ts";
 
 const common = { id: "input:notice", task: "task-id", asker: "session:asker" };
 const base = { kind: "ended", id: "report-id", at: 100, number: 1, task: common.task, input: "input-id" } as const;

@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { parseAddress } from "../core/address.ts";
-import { fromBase64url, toBase64url } from "../core/bytes.ts";
-import type { Offer } from "../core/code.ts";
-import { CoreError } from "../core/error.ts";
-import { DEFAULT_LIMITS } from "../core/limits.ts";
+import { parseAddress } from "../src/core/address.ts";
+import { fromBase64url, toBase64url } from "../src/core/bytes.ts";
+import type { Offer } from "../src/core/code.ts";
+import { CoreError } from "../src/core/error.ts";
+import { DEFAULT_LIMITS } from "../src/core/limits.ts";
 import {
 	answerRedemption,
 	beginRedemption,
@@ -12,8 +12,8 @@ import {
 	makePairingKey,
 	readRedemption,
 	sameRedemption,
-} from "../core/pairing.ts";
-import { sealRedemption } from "../core/seal.ts";
+} from "../src/core/pairing.ts";
+import { sealRedemption } from "../src/core/seal.ts";
 
 const bytes = (start: number, length: number): Uint8Array => Uint8Array.from({ length }, (_, index) => start + index);
 

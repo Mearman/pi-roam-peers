@@ -14,7 +14,7 @@ on:
         type: string
   pull_request:
     paths:
-      - core/**
+      - src/core/**
       - test/simulation.ts
       - test/simulation.test.ts
       - .github/workflows/simulation.yml

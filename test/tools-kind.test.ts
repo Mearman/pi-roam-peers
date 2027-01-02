@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { sleep, until, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { type KindServer, refused, within } from "@earendil-works/pi-roam/v1/testing";
-import { ToolsKind } from "../contract.ts";
+import { ToolsKind } from "../src/contract.ts";
 import { AGENTS, made, peersServer, personAs, ROLES, SESSION } from "./parties.ts";
 
 const READ = ["disabled", "read"];

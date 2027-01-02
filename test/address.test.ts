@@ -1,9 +1,9 @@
-// `core/address.ts`: which addresses a link may be given.
+// `src/core/address.ts`: which addresses a link may be given.
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { isLoopback, parseAddress } from "../core/address.ts";
-import { CoreError } from "../core/error.ts";
+import { isLoopback, parseAddress } from "../src/core/address.ts";
+import { CoreError } from "../src/core/error.ts";
 
 const badAddress = (error: unknown) => error instanceof CoreError && error.code === "bad-address";
 

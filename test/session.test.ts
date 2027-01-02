@@ -22,7 +22,7 @@ import {
 	testModelProvider,
 	testServer,
 } from "@earendil-works/pi-roam/v1/testing";
-import { taskSessions } from "../receiver/session.ts";
+import { taskSessions } from "../src/receiver/session.ts";
 
 let server: TestServer;
 let context: Context;

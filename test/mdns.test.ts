@@ -5,8 +5,8 @@ import { createServer } from "node:http";
 import { it } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { decode, encode } from "dns-packet";
-import { announceLan, lanOrigin, lanSource, multicastSocket, type OpenMulticast } from "../discovery/mdns.ts";
-import { searchPeers } from "../discovery/search.ts";
+import { announceLan, lanOrigin, lanSource, multicastSocket, type OpenMulticast } from "../src/discovery/mdns.ts";
+import { searchPeers } from "../src/discovery/search.ts";
 
 const service = "_pi-peers._tcp.local";
 const announcement = { name: "An owner’s Pi", origin: "https://pi.example:8443" };

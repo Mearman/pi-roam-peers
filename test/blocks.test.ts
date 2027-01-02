@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { markedBlock } from "../blocks.ts";
+import { markedBlock } from "../src/blocks.ts";
 
 const wrapped = (text: string): string => `<handed-over>\nRemote input\n${text}\n</handed-over>`;
 

@@ -6,8 +6,8 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/pi-roam/v1";
 import { componentPage } from "@earendil-works/pi-roam/v1/testing/component";
 import { ThingPart } from "@earendil-works/pi-roam/v1/web";
 import { waitFor } from "@testing-library/dom";
-import { DEFAULT_LIFE_DAYS, DEFAULT_LIMITS, IncomingKind, type IncomingLink, OutgoingKind } from "../contract.ts";
-import { IncomingDetails, IncomingMake } from "../page/incoming.tsx";
+import { DEFAULT_LIFE_DAYS, DEFAULT_LIMITS, IncomingKind, type IncomingLink, OutgoingKind } from "../src/contract.ts";
+import { IncomingDetails, IncomingMake } from "../src/page/incoming.tsx";
 import { inventoryThing } from "./incoming.node.ts";
 
 for (const viewport of [

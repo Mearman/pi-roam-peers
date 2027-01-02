@@ -3,9 +3,9 @@ import { BACKGROUND_CONTEXT as context, ThingId, until, WorkspaceId } from "@ear
 import { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { owner, TEST_MODEL_PROVIDER, testServer, within } from "@earendil-works/pi-roam/v1/testing";
 import { compile } from "@earendil-works/pi-schema";
-import { OutgoingStore } from "../caller/store.ts";
-import { OutgoingKind } from "../contract.ts";
-import { peersPlugin } from "../plugin.ts";
+import { OutgoingStore } from "../src/caller/store.ts";
+import { OutgoingKind } from "../src/contract.ts";
+import { peersPlugin } from "../src/plugin.ts";
 
 const [dataDir, plugin, thing, workspace, task, cut] = process.argv.slice(2);
 assert.ok(dataDir && plugin && task && compile(ThingId).check(thing) && compile(WorkspaceId).check(workspace));

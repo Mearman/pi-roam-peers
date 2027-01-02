@@ -1,9 +1,9 @@
-// `core/bytes.ts`: base64url as the codes and messages write it, random bytes and their comparison.
+// `src/core/bytes.ts`: base64url as the codes and messages write it, random bytes and their comparison.
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { equal, fromBase64url, randomBytes, toBase64url } from "../core/bytes.ts";
-import { CoreError } from "../core/error.ts";
+import { equal, fromBase64url, randomBytes, toBase64url } from "../src/core/bytes.ts";
+import { CoreError } from "../src/core/error.ts";
 
 const badEncoding = (error: unknown) => error instanceof CoreError && error.code === "bad-encoding";
 

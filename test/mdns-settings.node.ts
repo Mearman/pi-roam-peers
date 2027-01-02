@@ -1,7 +1,7 @@
 import { BACKGROUND_CONTEXT, until } from "@earendil-works/pi-roam/v1";
 import { OneThing } from "@earendil-works/pi-roam/v1/server";
 import { caseServer, within } from "@earendil-works/pi-roam/v1/testing";
-import { AnnouncingKind } from "../discovery/announcing-kind.ts";
+import { AnnouncingKind } from "../src/discovery/announcing-kind.ts";
 
 /** Finds the real server's seeded peer discovery settings. */
 export async function announcingThing() {

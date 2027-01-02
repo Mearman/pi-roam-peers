@@ -5,8 +5,8 @@ import { it } from "node:test";
 import { invalid } from "@earendil-works/pi-roam/v1";
 import { componentPage } from "@earendil-works/pi-roam/v1/testing/component";
 import { within } from "@testing-library/dom";
-import { type IncomingTask, OutgoingKind, type OutgoingTask, type TaskDetails } from "../contract.ts";
-import { TasksList, TasksView } from "../page/tasks.tsx";
+import { type IncomingTask, OutgoingKind, type OutgoingTask, type TaskDetails } from "../src/contract.ts";
+import { TasksList, TasksView } from "../src/page/tasks.tsx";
 
 const task = "053422fa-068b-4ede-980b-058f0bae65f5";
 const first = { id: task, state: "answered", text: "<img src=x onerror=alert(1)>\nAnother line" } as const;

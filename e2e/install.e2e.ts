@@ -11,9 +11,9 @@ import { promisify } from "node:util";
 import { PI_WORKSPACE, until, Workspace, withAbortSignal } from "@earendil-works/pi-roam/v1";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
 import { writeRuntimeShrinkwrap } from "../.github/scripts/runtime-shrinkwrap.ts";
-import { DEFAULT_LIMITS, IncomingKind, OutgoingKind } from "../contract.ts";
 import manifest from "../package.json" with { type: "json" };
 import lock from "../package-lock.json" with { type: "json" };
+import { DEFAULT_LIMITS, IncomingKind, OutgoingKind } from "../src/contract.ts";
 import { scriptedModel } from "./model.ts";
 import { asOwner } from "./owner.ts";
 import { type PiServer, startServer } from "./server.ts";
@@ -31,7 +31,7 @@ const READER_FILES = [
 	"docs/tailnet.md",
 	"docs/using.md",
 ];
-const FACET_SOURCE = /^(?:(?:caller|core|discovery|page|receiver|tools)\/)?[a-z][a-z0-9.-]*\.tsx?$/;
+const FACET_SOURCE = /^src\/(?:(?:caller|core|discovery|page|receiver|tools)\/)?[a-z][a-z0-9.-]*\.tsx?$/;
 const run = promisify(execFile);
 
 async function pack(t: TestContext) {
@@ -64,10 +64,10 @@ async function pack(t: TestContext) {
 		"plugin.json",
 		"package.json",
 		"npm-shrinkwrap.json",
-		"plugin.ts",
-		"server.ts",
-		"web.tsx",
-		"worker.ts",
+		"src/plugin.ts",
+		"src/server.ts",
+		"src/web.tsx",
+		"src/worker.ts",
 		...READER_FILES,
 	]) {
 		assert.ok(paths.includes(required), `the package includes ${required}`);

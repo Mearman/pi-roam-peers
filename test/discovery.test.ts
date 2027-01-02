@@ -5,10 +5,10 @@ import { it } from "node:test";
 import { BACKGROUND_CONTEXT as context, PI_WORKSPACE, until } from "@earendil-works/pi-roam/v1";
 import { OneThing } from "@earendil-works/pi-roam/v1/server";
 import { owner, testServer, within } from "@earendil-works/pi-roam/v1/testing";
-import { AnnouncingKind } from "../discovery/announcing-kind.ts";
-import { HELLO_PATH } from "../discovery/contract.ts";
-import { searchPeers } from "../discovery/search.ts";
-import type { Source } from "../discovery/sources.ts";
+import { AnnouncingKind } from "../src/discovery/announcing-kind.ts";
+import { HELLO_PATH } from "../src/discovery/contract.ts";
+import { searchPeers } from "../src/discovery/search.ts";
+import type { Source } from "../src/discovery/sources.ts";
 import { pluginCopy } from "./plugin-copy.ts";
 
 it("D2 D4 D5: only anonymous greetings are tried, unverified replies sort first, and sources fail independently", async (t) => {

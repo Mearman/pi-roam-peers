@@ -17,8 +17,8 @@ import {
 	type WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import { ids, type KindServer, kindServer, within } from "@earendil-works/pi-roam/v1/testing";
-import { peersPlugin } from "../plugin.ts";
-import { servePeers } from "../server.ts";
+import { peersPlugin } from "../src/plugin.ts";
+import { servePeers } from "../src/server.ts";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 

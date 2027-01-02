@@ -6,7 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { it } from "node:test";
 import { BACKGROUND_CONTEXT as context, defineFacet, method, plugin } from "@earendil-works/pi-roam/v1";
 import { ids, type TestServer, testServer } from "@earendil-works/pi-roam/v1/testing";
-import { DEFAULT_LIFE_DAYS, DEFAULT_LIMITS } from "../core/limits.ts";
+import { DEFAULT_LIFE_DAYS, DEFAULT_LIMITS } from "../src/core/limits.ts";
 import { definitions } from "./table-definitions.ts";
 
 async function loadDefinitions(): Promise<void> {
@@ -28,8 +28,8 @@ async function loadDefinitions(): Promise<void> {
 		},
 	});
 	try {
-		await import("../server.ts");
-		await import("../worker.ts");
+		await import("../src/server.ts");
+		await import("../src/worker.ts");
 	} finally {
 		hooks.deregister();
 	}
@@ -183,7 +183,7 @@ function storedRows(dataDir: string) {
 
 it("R1: restarts on the current plugin and keeps rows from every pre-restore table", async (t) => {
 	const { pluginCopy, waitForReceiver } = await import("./plugin-copy.ts");
-	const { OutgoingStore } = await import("../caller/store.ts");
+	const { OutgoingStore } = await import("../src/caller/store.ts");
 	const copy = await pluginCopy();
 	let older: TestServer | undefined;
 	let current: TestServer | undefined;
@@ -249,8 +249,8 @@ it("R1: restarts on the current plugin and keeps rows from every pre-restore tab
 });
 
 it("R1: ordering old notices advances the mark once", async (t) => {
-	const { OutgoingStore, serveOutgoingStore } = await import("../caller/store.ts");
-	const { MARK_FILES, readMark } = await import("../receiver/mark.ts");
+	const { OutgoingStore, serveOutgoingStore } = await import("../src/caller/store.ts");
+	const { MARK_FILES, readMark } = await import("../src/receiver/mark.ts");
 	const id = `input:${task}:${task}`;
 	const legacy = oldStores({
 		"outgoing-inputs@2": outgoingRows["outgoing-inputs@2"],

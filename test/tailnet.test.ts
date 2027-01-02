@@ -3,10 +3,10 @@ import { execFile } from "node:child_process";
 import { createServer } from "node:http";
 import { it } from "node:test";
 import { promisify } from "node:util";
-import { HELLO_PATH } from "../discovery/contract.ts";
-import { searchPeers } from "../discovery/search.ts";
-import type { Candidate, Source } from "../discovery/sources.ts";
-import { tailnetSource } from "../discovery/tailnet.ts";
+import { HELLO_PATH } from "../src/discovery/contract.ts";
+import { searchPeers } from "../src/discovery/search.ts";
+import type { Candidate, Source } from "../src/discovery/sources.ts";
+import { tailnetSource } from "../src/discovery/tailnet.ts";
 
 const emptyStatus = JSON.stringify({ BackendState: "Running", Peer: null });
 const missing = Object.assign(new Error("Executable missing"), { code: "ENOENT" });

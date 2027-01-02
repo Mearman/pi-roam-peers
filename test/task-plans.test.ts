@@ -4,8 +4,8 @@ import { openStore, StoreOwnerTables, sqliteBackend } from "@earendil-works/chor
 import { openNodeSqliteDatabase } from "@earendil-works/chord/sqlite/node";
 import { BACKGROUND_CONTEXT } from "@earendil-works/pi-roam/v1";
 import { ids } from "@earendil-works/pi-roam/v1/testing";
-import { newestOutgoingTasks } from "../caller/tasks.ts";
-import { newestIncomingTasks } from "../receiver/tasks.ts";
+import { newestOutgoingTasks } from "../src/caller/tasks.ts";
+import { newestIncomingTasks } from "../src/receiver/tasks.ts";
 
 it("V4: both task lists use their newest-first index without a sort", async () => {
 	const db = await openNodeSqliteDatabase(":memory:");

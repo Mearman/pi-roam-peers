@@ -43,14 +43,14 @@ import {
 	thingsStore,
 	within,
 } from "@earendil-works/pi-roam/v1/testing";
-import { newRecord, OutgoingStore } from "../caller/store.ts";
-import { IncomingKind, OutgoingKind, PeerReport, PeerReportReceipt } from "../contract.ts";
-import { randomBytes, toBase64url } from "../core/bytes.ts";
-import { DEFAULT_LIMITS, TEXT_MAX_BYTES, WAIT_MAX_MS } from "../core/limits.ts";
-import { openRequest, sealAnswer } from "../core/seal.ts";
-import { type Answer, type Report, type Request, readRequest, type Terms } from "../core/wire.ts";
-import { taskSessions } from "../receiver/session.ts";
-import { IncomingStore } from "../receiver/store.ts";
+import { newRecord, OutgoingStore } from "../src/caller/store.ts";
+import { IncomingKind, OutgoingKind, PeerReport, PeerReportReceipt } from "../src/contract.ts";
+import { randomBytes, toBase64url } from "../src/core/bytes.ts";
+import { DEFAULT_LIMITS, TEXT_MAX_BYTES, WAIT_MAX_MS } from "../src/core/limits.ts";
+import { openRequest, sealAnswer } from "../src/core/seal.ts";
+import { type Answer, type Report, type Request, readRequest, type Terms } from "../src/core/wire.ts";
+import { taskSessions } from "../src/receiver/session.ts";
+import { IncomingStore } from "../src/receiver/store.ts";
 import { pluginCopy } from "./plugin-copy.ts";
 
 const terms = { limits: DEFAULT_LIMITS, expiresAt: Date.now() + 600_000, revision: 1, versions: [1] };
@@ -1010,7 +1010,7 @@ it("T6 and T9: after a stop and a crash, a start that never went on the wire sta
 it("T15: outcomes from one page arrive in report order once, across a crash after sending", async (t) => {
 	const peer = await scriptedReceiver(t);
 	const copy = await pluginCopy();
-	const main = join(copy.path, "server.ts");
+	const main = join(copy.path, "src", "server.ts");
 	const source = await readFile(main, "utf8");
 	await writeFile(
 		main,

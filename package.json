@@ -12,31 +12,18 @@
 	},
 	"type": "module",
 	"files": [
-		"blocks.ts",
-		"caller/",
-		"contract.ts",
-		"core/",
-		"discovery/",
 		"docs/limits.md",
 		"docs/local-network.md",
 		"docs/radius.md",
 		"docs/tailnet.md",
 		"docs/using.md",
-		"messages.ts",
-		"notices.ts",
 		"npm-shrinkwrap.json",
-		"page/",
 		"plugin.json",
-		"plugin.ts",
-		"receiver/",
-		"server.ts",
-		"tools/",
-		"web.tsx",
-		"worker.ts",
+		"src/",
 		"CHANGELOG.md"
 	],
 	"exports": {
-		"./contract": "./contract.ts"
+		"./contract": "./src/contract.ts"
 	},
 	"engines": {
 		"node": ">=26.15.1"

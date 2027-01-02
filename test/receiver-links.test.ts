@@ -28,17 +28,17 @@ import {
 } from "@earendil-works/pi-roam/v1/server";
 import { Secrets } from "@earendil-works/pi-roam/v1/server/secrets";
 import { ids, owner, type TestServer, testServer, thingsStore, within } from "@earendil-works/pi-roam/v1/testing";
-import { IncomingKind } from "../contract.ts";
-import { randomBytes, toBase64url } from "../core/bytes.ts";
-import { decodeCode } from "../core/code.ts";
-import { MAX_CODE_LENGTH, MESSAGE_MAX_BYTES, TEXT_MAX_BYTES } from "../core/limits.ts";
-import { beginRedemption, finishRedemption, readRedemption } from "../core/pairing.ts";
-import { openAnswer, sealRedemption, sealRequest } from "../core/seal.ts";
-import { type Request, readAnswer } from "../core/wire.ts";
-import { peersPlugin } from "../plugin.ts";
-import { CONFIRM_LIFETIME_MS, makeOffer, OFFER_LIFETIME_MS } from "../receiver/offer.ts";
-import { RECEIVER_PATH } from "../receiver/route.ts";
-import { IncomingStore } from "../receiver/store.ts";
+import { IncomingKind } from "../src/contract.ts";
+import { randomBytes, toBase64url } from "../src/core/bytes.ts";
+import { decodeCode } from "../src/core/code.ts";
+import { MAX_CODE_LENGTH, MESSAGE_MAX_BYTES, TEXT_MAX_BYTES } from "../src/core/limits.ts";
+import { beginRedemption, finishRedemption, readRedemption } from "../src/core/pairing.ts";
+import { openAnswer, sealRedemption, sealRequest } from "../src/core/seal.ts";
+import { type Request, readAnswer } from "../src/core/wire.ts";
+import { peersPlugin } from "../src/plugin.ts";
+import { CONFIRM_LIFETIME_MS, makeOffer, OFFER_LIFETIME_MS } from "../src/receiver/offer.ts";
+import { RECEIVER_PATH } from "../src/receiver/route.ts";
+import { IncomingStore } from "../src/receiver/store.ts";
 import { pluginCopy, waitForReceiver } from "./plugin-copy.ts";
 
 const LIMITS = { followUps: false, tasksAtOnce: 2, onward: false };
@@ -415,7 +415,7 @@ it("Q7: lane reads and task events stay small with maximum-size follow-ups queue
 
 it("Q5 Q7: the receiver route never scans tasks when vault recovery fails", async (t) => {
 	const fixture = await pluginCopy();
-	const sourceFile = join(fixture.path, "receiver", "store.ts");
+	const sourceFile = join(fixture.path, "src", "receiver", "store.ts");
 	const source = await readFile(sourceFile, "utf8");
 	const keep = "await secrets.keepOnly({ thing: row.thing, tokens }, ctx);";
 	assert.ok(source.includes(keep));
@@ -505,9 +505,9 @@ it("Q5 Q7: the receiver route never scans tasks when vault recovery fails", asyn
 it("T4 T7 V4: startup moves old input bodies and keeps their order, answers and refusals", async (t) => {
 	const fixture = await pluginCopy();
 	t.after(() => fixture.remove());
-	const entry = join(fixture.path, "server.ts");
+	const entry = join(fixture.path, "src", "server.ts");
 	const production = await readFile(entry, "utf8");
-	const definitions = join(fixture.path, "receiver", "tasks.ts");
+	const definitions = join(fixture.path, "src", "receiver", "tasks.ts");
 	await writeFile(definitions, `${await readFile(definitions, "utf8")}\nexport { InputsV2, Tasks };\n`);
 	const key = { thing: ids.thing("old-inputs"), task: "00000000-0000-4000-8000-000000000001" };
 	const followUp = "00000000-0000-4000-8000-000000000002";

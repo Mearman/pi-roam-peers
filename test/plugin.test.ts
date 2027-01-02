@@ -4,8 +4,8 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import { BACKGROUND_CONTEXT as context, PluginInfo, until } from "@earendil-works/pi-roam/v1";
 import { ids, owner, testPlugin, testServer, within } from "@earendil-works/pi-roam/v1/testing";
-import { INCOMING_END_KEYS, messages } from "../messages.ts";
-import { peersPlugin } from "../plugin.ts";
+import { INCOMING_END_KEYS, messages } from "../src/messages.ts";
+import { peersPlugin } from "../src/plugin.ts";
 import { pluginCopy } from "./plugin-copy.ts";
 
 it("loads on a server with no reported error", async () => {

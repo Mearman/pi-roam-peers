@@ -26,10 +26,10 @@ import {
 	within,
 } from "@earendil-works/pi-roam/v1/testing";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-roam/v1/worker";
-import { newRecord, OutgoingStore } from "../caller/store.ts";
-import { DEFAULT_LIMITS, OutgoingKind, TOOL_SWITCHES, ToolsKind } from "../contract.ts";
-import { randomBytes, toBase64url } from "../core/bytes.ts";
-import type { Request } from "../core/wire.ts";
+import { newRecord, OutgoingStore } from "../src/caller/store.ts";
+import { DEFAULT_LIMITS, OutgoingKind, TOOL_SWITCHES, ToolsKind } from "../src/contract.ts";
+import { randomBytes, toBase64url } from "../src/core/bytes.ts";
+import type { Request } from "../src/core/wire.ts";
 import { pluginCopy } from "./plugin-copy.ts";
 
 const verb = (name: (typeof TOOL_SWITCHES)[number]) => agentTool(ToolsKind.name, name);
@@ -301,7 +301,7 @@ it("each switch removes its tool from the main conversation", async (t) => {
 
 /** A test-only hook parks each selected call after its server commit and before Durable settles its result. */
 async function parkAfterTool(path: string): Promise<void> {
-	const worker = join(path, "worker.ts");
+	const worker = join(path, "src", "worker.ts");
 	const source = await readFile(worker, "utf8");
 	const hooks = "hooks: [";
 	assert.ok(source.includes(hooks));

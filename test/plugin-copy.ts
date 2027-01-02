@@ -7,8 +7,8 @@ import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Context, sleep } from "@earendil-works/pi-roam/v1";
 import { type TestServer, within } from "@earendil-works/pi-roam/v1/testing";
-import { UNSUPPORTED_VERSION, VERSIONS } from "../core/wire.ts";
-import { RECEIVER_PATH } from "../receiver/route.ts";
+import { UNSUPPORTED_VERSION, VERSIONS } from "../src/core/wire.ts";
+import { RECEIVER_PATH } from "../src/receiver/route.ts";
 import { dependencies } from "./plugin-dependencies.ts";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));

@@ -3,7 +3,7 @@
 import { BACKGROUND_CONTEXT, until } from "@earendil-works/pi-roam/v1";
 import { OneThing } from "@earendil-works/pi-roam/v1/server";
 import { caseServer, within } from "@earendil-works/pi-roam/v1/testing";
-import { LinkInventoryKind } from "../contract.ts";
+import { LinkInventoryKind } from "../src/contract.ts";
 
 export async function inventoryThing() {
 	return caseServer().host.root(async (ctx) => {

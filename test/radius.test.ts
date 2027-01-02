@@ -3,9 +3,9 @@ import { once } from "node:events";
 import { createServer, type RequestListener } from "node:http";
 import { it, type TestContext } from "node:test";
 import type { RadiusAccessValue } from "@earendil-works/pi-roam/v1/server/radius";
-import { radiusSource } from "../discovery/radius.ts";
-import { searchPeers } from "../discovery/search.ts";
-import type { Source } from "../discovery/sources.ts";
+import { radiusSource } from "../src/discovery/radius.ts";
+import { searchPeers } from "../src/discovery/search.ts";
+import type { Source } from "../src/discovery/sources.ts";
 
 async function listen(t: TestContext, respond: RequestListener): Promise<string> {
 	const server = createServer(respond).listen(0, "127.0.0.1");
