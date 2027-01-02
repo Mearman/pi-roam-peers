@@ -2,5 +2,7 @@
 
 ### Added
 
-- The plugin "Linked Pis".
-- Its kinds and who may do what with them: a link into this server, a link to another server and the agents' tool switches. Nothing is stored yet, and every change to a link is refused as not built.
+- Added Linked Pis for Pi Roam 1.12. Project administrators can form a one-way link with a single-use code, set its limits and expiry, and end it from either server.
+- Projects and their agents can hand over work, send follow-ups, read replies and stop tasks. The receiver runs each task in a dedicated session and keeps a record of what it accepted across restarts.
+- Linked servers authenticate and encrypt requests end to end. The caller retries interrupted exchanges and shows when a result could no longer be confirmed.
+- Owners can opt in to local discovery. Administrators can look up addresses from the local network, a Tailscale network or Radius, or enter an address directly.

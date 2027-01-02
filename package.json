@@ -11,6 +11,29 @@
 		"url": "git+https://github.com/Mearman/pi-roam-peers.git"
 	},
 	"type": "module",
+	"files": [
+		"blocks.ts",
+		"caller/",
+		"contract.ts",
+		"core/",
+		"discovery/",
+		"docs/limits.md",
+		"docs/local-network.md",
+		"docs/radius.md",
+		"docs/tailnet.md",
+		"docs/using.md",
+		"messages.ts",
+		"notices.ts",
+		"page/",
+		"plugin.json",
+		"plugin.ts",
+		"receiver/",
+		"server.ts",
+		"tools/",
+		"web.tsx",
+		"worker.ts",
+		"CHANGELOG.md"
+	],
 	"exports": {
 		"./contract": "./contract.ts"
 	},
