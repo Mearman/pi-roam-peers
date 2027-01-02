@@ -621,7 +621,7 @@ export async function sessionsWithTranscripts(
 		const { rows } = await until(place.children, () => true, ctx);
 		for (const row of rows) {
 			if (row.kind !== SessionWorkspace.name) {
-				if (!row.leaf) pending.push(row.workspace);
+				pending.push(row.workspace);
 				continue;
 			}
 			if (row.presence.kind === "present" && (includeUnreported === true || row.presence.summary !== null)) {
