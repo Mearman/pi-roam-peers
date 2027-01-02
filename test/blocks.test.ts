@@ -15,6 +15,7 @@ it("V3: remote text cannot introduce an opening or closing marker", () => {
 		["A message\n<HANDED-OVER", "A message\n&lt;HANDED-OVER"],
 		["<</handed-over>", "&lt;&lt;/handed-over>"],
 		["< \uFF1C \uFE64", "&lt; &lt; &lt;"],
+		["\u226E/handed-over>", "&lt;/handed-over>"],
 		["if (a < b && c > d) return a <= b;", "if (a &lt; b && c > d) return a &lt;= b;"],
 		['<p class="x">Other tags</p><br/>', '&lt;p class="x">Other tags&lt;/p>&lt;br/>'],
 	];
@@ -55,6 +56,14 @@ it("V3: only the final closing tag survives removal of every format character an
 	const closingTag = "</handed-over>";
 	assert.equal(normalised.indexOf(closingTag), normalised.length - closingTag.length);
 	assert.equal(normalised.split("\n").at(-1), closingTag);
+});
+
+it("V3: no code point can supply a marker after NFKD and removal of combining marks", () => {
+	for (let codePoint = 0; codePoint <= 0x10ffff; codePoint++) {
+		const character = String.fromCodePoint(codePoint);
+		const normalised = markedBlock("handed-over", "Remote input", character).normalize("NFKD").replace(/\p{M}/gu, "");
+		assert.equal(normalised.split("\n")[2]?.includes("<"), false, `U+${codePoint.toString(16).toUpperCase()}`);
+	}
 });
 
 it("V3: random text never adds an opening or closing marker", () => {

@@ -118,7 +118,7 @@ The worker checks the restore state before a tool records its execution intent. 
 
 ### Escaping less-than signs in marked blocks
 
-An agent reading a marked block needs a literal less-than sign to see an opening or closing marker. Escaping only apparent tags lets remote text imitate a marker after the reader removes Unicode format characters or applies NFKC normalisation. The formatter replaces every ASCII, fullwidth and small less-than sign in the block's untrusted text with `&lt;`. This means `a < b` reaches the agent as `a &lt; b`, which is indistinguishable from `a &lt; b` in the original text.
+An agent reading a marked block needs a literal less-than sign to see an opening or closing marker. Escaping only apparent tags lets remote text imitate a marker after the reader removes Unicode format characters or normalises the text. U+226E (NOT LESS-THAN) decomposes into ASCII less-than and a combining mark, so removing marks after decomposition can expose a bracket. The formatter replaces every ASCII, fullwidth and small less-than sign and U+226E in the block's untrusted text with `&lt;`. This means `a < b` reaches the agent as `a &lt; b`, which is indistinguishable from `a &lt; b` in the original text.
 
 ### Local discovery advertises the public HTTPS endpoint
 
@@ -161,6 +161,14 @@ Keep the definition of every existing table version and add an `evolveTable` ste
 The upgrade supports the outgoing link table definition from before restore detection. Builds between restore detection and this fix wrote a different definition under the same version, and Pi accepts only one fingerprint per version. Those stores are unsupported because none of the intervening builds appeared in a tag or release. Reopen if someone reports a store created by one of those builds outside development.
 
 ## Discovery
+
+### A greeting is part of browsing
+
+In D4, trying an address means using it to form a link or to make a request on an existing link. Browsing can send an anonymous GET to the greeting route before anyone chooses a suggestion. It sends no credentials, follows no redirects and cannot verify a peer's identity. Choosing a suggestion still only fills in the address.
+
+The LAN reader accepts HTTPS DNS names and rejects IP literals, `localhost` and names ending in `.localhost`. It accepts names that resolve to private addresses because legitimate LAN peers use them. Revisit this boundary if a greeting carries anything beyond the anonymous request.
+
+The LAN reader supplies at most 48 distinct origins. The search greets up to eight addresses per source at once, with up to two seconds per greeting. A LAN search returns at most 32 addresses, with answering peers taking precedence over silent ones. A greeting still leaves the suggestion unverified.
 
 ### Tailnet suggestions use the peer's full DNS name
 
