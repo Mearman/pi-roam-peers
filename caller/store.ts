@@ -789,7 +789,10 @@ export function serveOutgoingStore(
 					for await (const row of tx.rows(table, ordered)) rows.push(row);
 					return rows;
 				}, ctx),
-			nextNotice: (ctx) => mark.read(tasks.nextNotice, ctx),
+			nextNotice: async (ctx) => {
+				const { notice } = await mark.write(tasks.nextNotice, ctx, ({ reordered }) => reordered);
+				return notice;
+			},
 			markNotice: (progress, ctx) => mark.write((tx) => tasks.markNotice(tx, progress), ctx),
 			noticeResult: (key, ctx) => mark.read((tx) => tasks.noticeResult(tx, key), ctx),
 			noticeDelivery: (key, ctx) =>

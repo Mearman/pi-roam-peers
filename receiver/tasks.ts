@@ -493,28 +493,36 @@ export function taskRecords(
 		}
 	}
 
-	async function* restoredSessions(tx: Tx) {
-		for await (const { thing, metadata } of tx.rows(tasks, query(Tasks))) {
-			if (metadata.kind !== "task" || metadata.session.phase !== "made") continue;
-			if ((await tx.get(links, { thing }))?.link?.ended !== "restored") continue;
-			yield { ...metadata, session: metadata.session };
-		}
-	}
-
 	return {
 		async restoreSessions(tx: Tx) {
-			const blocked = new Set<string>();
-			const targets = [];
-			for await (const metadata of restoredSessions(tx)) {
+			const restoredLinks = new Set<ThingId>();
+			for await (const { thing, link } of tx.rows(links, query(linkTable))) {
+				if (link?.ended === "restored") restoredLinks.add(thing);
+			}
+			const roots = new Set<SessionId>();
+			const knownOrigins = new Map<SessionId, TaskOrigin>();
+			const candidates: SessionId[] = [];
+			const targets: { session: SessionId; conversation: ConversationKey }[] = [];
+			if (restoredLinks.size === 0) return { roots, targets, knownOrigins, candidates };
+			for await (const origin of tx.rows(origins, query(Origins))) {
+				knownOrigins.set(origin.session, origin);
+				if (restoredLinks.has(origin.thing)) roots.add(origin.session);
+			}
+			for await (const { thing, metadata } of tx.rows(tasks, query(Tasks))) {
+				if (!restoredLinks.has(thing) || metadata.kind !== "task" || metadata.session.phase !== "made") continue;
 				const { session } = metadata;
-				blocked.add(session.id);
+				if (!isSession(session.id)) throw new Error("The restored task has an invalid session id");
+				roots.add(session.id);
 				if (nextWork({ ...metadata, inputs: [], refusedInputs: {} }).kind !== "stop-session") continue;
-				if (!isSession(session.id) || !isConversation(session.conversation)) {
+				if (!isConversation(session.conversation)) {
 					throw new Error("The restored task has no recorded session and conversation");
 				}
 				targets.push({ session: session.id, conversation: session.conversation });
 			}
-			return { blocked, targets };
+			for await (const { session, roots: reachedFrom } of tx.rows(reached, query(Reach))) {
+				if (!roots.has(session) && reachedFrom.some((root) => roots.has(root))) candidates.push(session);
+			}
+			return { roots, targets, knownOrigins, candidates };
 		},
 		stopTasks,
 		async moveInputBodies(ctx: Ctx): Promise<void> {

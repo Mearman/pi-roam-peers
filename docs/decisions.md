@@ -76,6 +76,12 @@ After a restore the two sides remember different things, and nothing in the rest
 
 A random mark kept both in the store and beside it only shows that the file is gone. An older copy of the same store holds the same mark, so putting it back while the file stays would go unnoticed, and work done since would run again. A count raised by every transaction, with the file always brought up to it before anything leaves the server, shows any copy that is behind. It costs at most one small file write per transaction, and writes that come together are joined.
 
+A failed flush is reported to the waiting calls and logged. The next store operation can flush the latest committed count. Ordering pending notices from before queue positions were introduced is a change and advances the count once.
+
+### A restore stops helpers identified from their first input
+
+Pi exposes the writer of a transcript input but no session maker. Restore uses the same first-input rule as a running task. A saved reach row identifies a candidate because a task can also send a later message to an existing session. Reach rows are saved when an agent asks for onward work, so restore also reads first inputs of live sessions to find helpers that never made an ask. Creating a session and leaving it without input gives it none of the restored task's work (C1).
+
 ### A person who writes in a task's session takes it over
 
 Otherwise the agent's next answer to the caller could repeat what that person wrote, and nobody could say which answer belongs to whom. Allowing or refusing a step the agent asks about is not writing. The caller can start a new task.

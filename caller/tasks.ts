@@ -479,7 +479,7 @@ export function taskTables(self: Pick<StoreSelf<PiRoamPrincipal>, "table">) {
 		},
 		save,
 		tell,
-		nextNotice: async (tx: Tx): Promise<Static<typeof PendingNotice>> => {
+		nextNotice: async (tx: Tx): Promise<{ notice: Static<typeof PendingNotice>; reordered: boolean }> => {
 			const [head] = (
 				await tx.page(
 					notices,
@@ -487,20 +487,24 @@ export function taskTables(self: Pick<StoreSelf<PiRoamPrincipal>, "table">) {
 					1,
 				)
 			).items;
-			const row = head?.position === UNORDERED_NOTICE ? await orderOldNotices(tx) : head;
-			if (row === undefined) return null;
+			const reordered = head?.position === UNORDERED_NOTICE;
+			const row = reordered ? await orderOldNotices(tx) : head;
+			if (row === undefined) return { notice: null, reordered };
 			const { thing, id, record, attempt, result } = row;
 			if (!readNotice(record)) throw new Error("Invalid outgoing task notice");
 			const first = await tx.get(inputs, { thing, task: record.task, position: 0 });
 			if (first?.record.request.op !== "start") throw new Error("An outgoing notice has no task start");
 			const { name } = first.record.request;
 			return {
-				thing,
-				id,
-				notice: record,
-				...(name === undefined ? {} : { name }),
-				...(attempt === undefined ? {} : { attempt }),
-				...(result === undefined ? {} : { result }),
+				reordered,
+				notice: {
+					thing,
+					id,
+					notice: record,
+					...(name === undefined ? {} : { name }),
+					...(attempt === undefined ? {} : { attempt }),
+					...(result === undefined ? {} : { result }),
+				},
 			};
 		},
 		noticeResult: async (tx: Tx, key: Static<typeof NoticeKey>) => (await tx.get(notices, key))?.result ?? null,

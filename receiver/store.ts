@@ -41,7 +41,7 @@ import {
 import { FileVaultKind } from "@earendil-works/pi-roam/v1/secrets";
 import { OneThing, ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
 import { Sealed as SealedKey, Secrets, withSecret } from "@earendil-works/pi-roam/v1/server/secrets";
-import { FirstTask, ObservedExpiry, OnwardLink, ReachedSession, TaskOrigin } from "../caller/chain.ts";
+import { FirstTask, ObservedExpiry, OnwardLink, ReachedSession, restoredHelpers, TaskOrigin } from "../caller/chain.ts";
 import {
 	Id,
 	IncomingEnd,
@@ -409,12 +409,14 @@ export function serveIncomingStore(
 					return active;
 				}, ctx),
 			stopRestored: async (ctx) => {
-				const { blocked, targets } = await self.tx(tasks.restoreSessions, ctx);
-				if (targets.length > 0) {
-					const sessions = taskSessions(runtime.value.host, () => 0, ctx);
-					for (const target of targets) await sessions.stop(target);
-				}
-				blockedSessions = blocked;
+				const { roots, targets, knownOrigins, candidates } = await self.tx(tasks.restoreSessions, ctx);
+				if (roots.size === 0) return null;
+				const host = runtime.value.host;
+				const helpers = await host.root((root) => restoredHelpers(roots, candidates, knownOrigins, root), ctx);
+				blockedSessions = new Set([...roots, ...helpers]);
+				const sessions = taskSessions(host, () => 0, ctx);
+				for (const target of targets) await sessions.stop(target);
+				await sessions.stopHelpers(helpers);
 				return null;
 			},
 			restoredSession: async ({ session }, ctx) => {

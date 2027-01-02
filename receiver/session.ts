@@ -72,6 +72,13 @@ export function taskSessions(
 ) {
 	const stoppedHere = new Set<SessionId>();
 
+	async function stopHelpers(sessions: readonly SessionId[], ctx: ServerContext): Promise<void> {
+		for (const session of sessions) {
+			if ((await gone(session, ctx)) !== undefined) continue;
+			await stopOne({ session, conversation: await mainOf(session, ctx) }, ctx);
+		}
+	}
+
 	return {
 		/** Makes a shared session with the place's defaults and a temporary recovery suffix. */
 		make: (args: {
@@ -272,11 +279,12 @@ export function taskSessions(
 			host.root(async (ctx) => {
 				stoppedHere.add(target.session);
 				await stopOne(target, ctx);
-				for (const session of await helpers(target.session, ctx)) {
-					if ((await gone(session, ctx)) !== undefined) continue;
-					await stopOne({ session, conversation: await mainOf(session, ctx) }, ctx);
-				}
+				await stopHelpers(await helpers(target.session, ctx), ctx);
 			}, context),
+
+		/** Stops already identified helpers during recovery, including those of a task that already stopped. */
+		stopHelpers: (sessions: readonly SessionId[]): Promise<void> =>
+			host.root((ctx) => stopHelpers(sessions, ctx), context),
 
 		/** Removes an empty candidate still in its intended place and carrying its task's recovery suffix. */
 		remove: ({ place, session, task }: CreationCandidate): Promise<void> =>

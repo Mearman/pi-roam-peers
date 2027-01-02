@@ -33,6 +33,8 @@ type Command = {
 	advance?: number;
 	restoreProbe?: boolean;
 	session?: string;
+	root?: string;
+	recordReach?: boolean;
 	code?: string;
 };
 type Cut = { at: LaneBoundary; occurrence?: number; pause?: boolean; serverOnly?: boolean };
@@ -861,6 +863,41 @@ it("R1: a restored working session cannot run a tool after the readiness timeout
 	}
 	await assert.rejects(readFile(join(directory, "restore-tool-ran")), { code: "ENOENT" });
 });
+
+for (const [description, recordReach] of [
+	["recorded helper", true],
+	["helper that never asked for onward work", false],
+] as const) {
+	it(`R1 L7 T19: startup blocks and stops a restored task's ${description}`, async (t) => {
+		const live = await fixture(t);
+		const { first } = await peers(live, { restoreProbe: true });
+		const request = start();
+		assert.equal((await live.request(first, request)).ok, true);
+		const signal = AbortSignal.any([t.signal, AbortSignal.timeout(18_000)]);
+		async function waitForWorkingSessions(count: number): Promise<void> {
+			await eventually(async () => {
+				let attempts = 0;
+				for await (const _ of glob("**/restore-attempt", { cwd: live.dataDir })) attempts++;
+				return attempts === count ? true : undefined;
+			}, signal);
+		}
+		await waitForWorkingSessions(1);
+		const { session } = await inspect(live, first, request.task);
+		const helper = await live.call({ op: "helper-session-input", name: description, root: session, recordReach });
+		assert.ok(typeof helper === "string");
+		await waitForWorkingSessions(2);
+
+		live.crash();
+		assert.deepEqual(await untilBoundary(live.exiting, "helper restore crash"), [null, "SIGKILL"]);
+		await rm(join(live.dataDir, MARK_FILES.incoming));
+		const restored = await fixture(t, undefined, live, true);
+		await restored.untilCut();
+		await restored.call({ op: "resume-session", session: helper });
+		restored.resume();
+		const state = await restored.call({ op: "restored-session", session: helper });
+		assert.deepEqual(state, { blocked: true, run: "stopped" });
+	});
+}
 
 it("R2 R1: a newer peer notices a whole restore and the kept marks detect the same copy on a later start", async (t) => {
 	const live = await fixture(t);
