@@ -11,6 +11,7 @@ import {
 	obj,
 	opt,
 	type PiRoamPrincipal,
+	reportError,
 	type Static,
 	type StoreSelf,
 	str,
@@ -81,7 +82,9 @@ export class MarkFile {
 	async settled(mark: Mark): Promise<void> {
 		if (this.#target?.name !== mark.name || this.#target.count < mark.count) this.#target = mark;
 		while (this.#current?.name !== mark.name || this.#current.count < mark.count) {
-			this.#writing ??= this.#flush();
+			this.#writing ??= this.#flush().finally(() => {
+				this.#writing = undefined;
+			});
 			await this.#writing;
 		}
 	}
@@ -106,7 +109,6 @@ export class MarkFile {
 		}
 		this.#current = mark;
 		this.#writes++;
-		this.#writing = undefined;
 	}
 }
 
@@ -139,6 +141,15 @@ export function markTransactions(self: Store, kind: keyof typeof MARK_FILES, rea
 		return afterStartup(ready, ctx);
 	}
 
+	async function settle(mark: Mark, ctx: Context): Promise<void> {
+		try {
+			await file.settled(mark);
+		} catch (error) {
+			reportError("mearman.peers: cannot write the restore mark", error, ctx);
+			throw error;
+		}
+	}
+
 	async function transaction<T>(operation: Operation<T>, ctx: Context, changed: (result: T) => boolean): Promise<T> {
 		await checked(ctx);
 		const { result, mark } = await self.tx(async (tx) => {
@@ -150,7 +161,7 @@ export function markTransactions(self: Store, kind: keyof typeof MARK_FILES, rea
 			tx.put(marks, mark);
 			return { result, mark };
 		}, ctx);
-		await file.settled(mark);
+		await settle(mark, ctx);
 		return result;
 	}
 
@@ -195,7 +206,7 @@ export function markTransactions(self: Store, kind: keyof typeof MARK_FILES, rea
 			const mark = await self.tx((tx) => tx.get(marks, key), ctx);
 			if (mark === undefined) throw new Error("The Linked Pis store has no restore mark");
 			file = new MarkFile(path, external);
-			await file.settled(mark);
+			await settle(mark, ctx);
 			return null;
 		},
 	};

@@ -22,6 +22,7 @@ import {
 	SessionControl,
 	SessionDefaultsKind,
 	SessionStart,
+	SessionSummary,
 	SessionWorkspace,
 } from "@earendil-works/pi-roam/v1/sessions";
 import {
@@ -57,6 +58,7 @@ function send(value: object): void {
 
 const isThing = compile(ThingId).check;
 const isConversation = compile(ConversationKey).check;
+const isSessionSummary = compile(SessionSummary.schema).check;
 const sessions = taskSessions(server.host, () => 0, context);
 const realTime = Date.now;
 
@@ -209,11 +211,25 @@ async function command(value: unknown): Promise<unknown> {
 			return null;
 		}, context);
 	}
+	if (value.op === "restored-session") {
+		assert.ok("session" in value && typeof value.session === "string");
+		const session = ids.session(value.session);
+		return server.host.root(async (ctx) => {
+			const store = await ctx.get(IncomingStore, {});
+			const blocked = await store.restoredSession({ session }, ctx);
+			const workspace = withTicks(await ctx.get(Workspace, { workspace: session }), "present");
+			assert.ok(workspace);
+			const { summary } = await until(workspace.activity, () => true, ctx);
+			assert.ok(isSessionSummary(summary));
+			return { blocked, run: summary.run };
+		}, context);
+	}
 	if (value.op === "strays") {
 		assert.ok("task" in value && typeof value.task === "string");
 		return (await sessions.strays(place, new Set([value.task]))).map(({ session }) => session);
 	}
-	if (value.op === "local-session-input") {
+	if (value.op === "local-session-input" || value.op === "helper-session-input") {
+		const root = "root" in value && typeof value.root === "string" ? ids.session(value.root) : undefined;
 		const session = await server.host.root(async (ctx) => {
 			if ("session" in value && typeof value.session === "string") return ids.session(value.session);
 			assert.ok("name" in value && typeof value.name === "string");
@@ -225,13 +241,32 @@ async function command(value: unknown): Promise<unknown> {
 					workspace: place,
 					name: value.name,
 					input: { shared: true },
-					by: { kind: "person", person: principal.person },
+					by: root === undefined ? { kind: "person", person: principal.person } : { kind: "agent", session: root },
 				},
 				ctx,
 			);
 			return sessionOf(made.workspace);
 		}, context);
 		const conversation = await sessions.conversation(session);
+		if (root !== undefined) {
+			await server.host.root(async (ctx) => {
+				const control = await ctx.get(SessionControl, { session });
+				await control.send(
+					{
+						conversation,
+						text: "Helper work",
+						requestId: "helper-work",
+						author: { kind: "agent", session: root, name: "Parent task" },
+					},
+					ctx,
+				);
+				if ("recordReach" in value && value.recordReach === true) {
+					const store = await ctx.get(IncomingStore, {});
+					await store.rememberReaches([{ session, roots: [root], unknown: false }], ctx);
+				}
+			}, context);
+			return session;
+		}
 		await server.host.root(
 			async (ctx) => {
 				const main = withTicks(await ctx.get(AgentConversation, { session, conversation }), "send");

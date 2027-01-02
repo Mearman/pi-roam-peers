@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { registerHooks } from "node:module";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -113,7 +114,7 @@ const incomingRows: Rows = {
 	"chain-origins@1": { session, ...incomingTask, at: 1, crossed: 1, ended: true },
 	"chain-reach@1": { session, roots: [session], unknown: false },
 };
-const outgoingRows: Rows = {
+const outgoingRows = {
 	"outgoing-links@2": outgoingLink,
 	"outgoing-tasks@2": {
 		...outgoingTask,
@@ -137,28 +138,30 @@ const outgoingRows: Rows = {
 	"outgoing-notice-queue@1": { id: "delivery", last: 1 },
 	"chain-transcripts@1": { session, positions: [{ conversation: ids.conversation("1"), upTo: 1 }], inputs: [] },
 	"chain-handed-on@1": { ...outgoingTask, parent: session, left: false },
-};
+} satisfies Rows;
 
-const oldStores = defineFacet((host) => {
-	function serve(store: typeof incoming | typeof outgoing, rows: Rows): void {
-		host.serve(store, (_params, self) => {
-			const tables = Object.entries(rows).map(([key, row]) => {
-				const definition = definitions.get(`mearman.peers.${key}`);
-				assert.ok(definition, `Missing historical definition for ${key}`);
-				return { table: self.table(definition), row };
+function oldStores(callerRows: Rows = outgoingRows) {
+	return defineFacet((host) => {
+		function serve(store: typeof incoming | typeof outgoing, rows: Rows): void {
+			host.serve(store, (_params, self) => {
+				const tables = Object.entries(rows).map(([key, row]) => {
+					const definition = definitions.get(`mearman.peers.${key}`);
+					assert.ok(definition, `Missing historical definition for ${key}`);
+					return { table: self.table(definition), row };
+				});
+				return {
+					seed: (ctx) =>
+						self.tx((tx) => {
+							for (const { table, row } of tables) tx.put(table, row);
+							return null;
+						}, ctx),
+				};
 			});
-			return {
-				seed: (ctx) =>
-					self.tx((tx) => {
-						for (const { table, row } of tables) tx.put(table, row);
-						return null;
-					}, ctx),
-			};
-		});
-	}
-	serve(incoming, incomingRows);
-	serve(outgoing, outgoingRows);
-});
+		}
+		serve(incoming, incomingRows);
+		serve(outgoing, callerRows);
+	});
+}
 
 function storedRows(dataDir: string) {
 	using db = new DatabaseSync(join(dataDir, "server", "store.sqlite"), { readOnly: true });
@@ -195,7 +198,7 @@ it("R1: restarts on the current plugin and keeps rows from every pre-restore tab
 			}
 		}
 	});
-	older = await testServer({ facets: [{ name: "mearman.peers", facet: oldStores }] }, context);
+	older = await testServer({ facets: [{ name: "mearman.peers", facet: oldStores() }] }, context);
 	await older.host.root(async (ctx) => {
 		await (await ctx.get(incoming, {})).seed(ctx);
 		await (await ctx.get(outgoing, {})).seed(ctx);
@@ -243,4 +246,54 @@ it("R1: restarts on the current plugin and keeps rows from every pre-restore tab
 		bodies.map((row) => ({ ...row })),
 		[{ ...incomingTask, position: 0, text: firstInputText }],
 	);
+});
+
+it("R1: ordering old notices advances the mark once", async (t) => {
+	const { OutgoingStore, serveOutgoingStore } = await import("../caller/store.ts");
+	const { MARK_FILES, readMark } = await import("../receiver/mark.ts");
+	const id = `input:${task}:${task}`;
+	const legacy = oldStores({
+		"outgoing-inputs@2": outgoingRows["outgoing-inputs@2"],
+		"outgoing-notices@2": {
+			thing: outgoingThing,
+			id,
+			delivered: false,
+			record: { kind: "input", id, task, asker, input: task, outcome: { kind: "dropped" } },
+		},
+	});
+	const older = await testServer({ facets: [{ name: "mearman.peers", facet: legacy }] }, context);
+	t.after(() => older.close(context));
+	await older.host.root(async (ctx) => (await ctx.get(outgoing, {})).seed(ctx), context);
+	await older.stop(context);
+
+	const ready = Promise.withResolvers<void>();
+	const storeOnly = defineFacet((host) => {
+		serveOutgoingStore(
+			host,
+			async () => {},
+			async () => {},
+			ready.promise,
+		);
+	});
+	const current = await testServer(
+		{ dataDir: older.dataDir, facets: [{ name: "mearman.peers", facet: storeOnly }] },
+		context,
+	);
+	t.after(() => current.close(context));
+	const path = join(current.dataDir, MARK_FILES.outgoing);
+	await current.host.root(async (ctx) => {
+		const store = await ctx.get(OutgoingStore, {});
+		const check = await store.checkRestore({ dataDir: current.dataDir }, ctx);
+		await store.recordRestore({ id: check.restored ? randomUUID() : undefined }, ctx);
+		await store.flushRestore(ctx);
+		ready.resolve();
+		const previous = await readMark(path);
+		assert.ok(previous);
+
+		assert.equal((await store.nextNotice(ctx))?.id, id);
+		const ordered = { ...previous, count: previous.count + 1 };
+		assert.deepEqual(await readMark(path), ordered);
+		assert.equal((await store.nextNotice(ctx))?.id, id);
+		assert.deepEqual(await readMark(path), ordered);
+	}, context);
 });

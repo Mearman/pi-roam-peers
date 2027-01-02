@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "node:test";
@@ -34,4 +34,18 @@ it("R1: joins overlapping writes, settles every committed count and keeps a priv
 	assert.deepEqual(await readMark(file), writes.at(-1));
 	assert.equal((await stat(file)).mode & 0o777, 0o600);
 	assert.equal(writer.writes, 2);
+});
+
+it("R1: reports a failed mark flush and writes the latest count when retried", async (t) => {
+	const dir = await mkdtemp(join(tmpdir(), "peers-mark-"));
+	t.after(() => rm(dir, { recursive: true, force: true }));
+	const parent = join(dir, "marks");
+	const file = join(parent, "incoming.mark");
+	const writer = new MarkFile(file);
+
+	await assert.rejects(writer.settled({ name: "store", count: 1 }), { code: "ENOENT" });
+	await mkdir(parent);
+	const latest = { name: "store", count: 2 };
+	await writer.settled(latest);
+	assert.deepEqual(await readMark(file), latest);
 });

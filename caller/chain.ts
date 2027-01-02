@@ -314,6 +314,7 @@ async function readTranscript(
 	previous: SavedTranscript | undefined,
 	maxInputs: number,
 	ctx: Ctx<PiRoamPrincipal>,
+	firstInputOnly = false,
 ) {
 	if (previous !== undefined && previous.inputs.length > maxInputs) evidenceLimit();
 	const things = await ctx.get(Things, {});
@@ -342,7 +343,7 @@ async function readTranscript(
 			const reader = withTicks(await ctx.get(AgentConversation, { session, conversation }), "read");
 			if (reader === undefined) return undefined;
 			let upTo = positions.get(conversation) ?? 0;
-			for (;;) {
+			pages: for (;;) {
 				const page = await reader.entries({ ...afterEntry(upTo), limit: 100, order: "ascending" }, ctx);
 				for (const raw of page.items) {
 					const { id, input } = transcriptInput(raw);
@@ -350,6 +351,7 @@ async function readTranscript(
 					if (input !== undefined) {
 						inputs.set(id, input);
 						if (inputs.size > maxInputs) evidenceLimit();
+						if (firstInputOnly) break pages;
 					}
 				}
 				if (!page.more) break;
@@ -526,7 +528,10 @@ function childOutcome(task: CallerTask): Static<typeof ChildStatus>["outcome"] {
 }
 
 /** Lists sessions with a reported conversation, including helpers that have never asked for a link. */
-export async function sessionsWithTranscripts(ctx: Ctx<PiRoamPrincipal>): Promise<SessionId[]> {
+export async function sessionsWithTranscripts(
+	ctx: Ctx<PiRoamPrincipal>,
+	includeUnreported = false,
+): Promise<SessionId[]> {
 	const things = await ctx.get(Things, {});
 	const pending: WorkspaceId[] = [await things.pi({}, ctx)];
 	const sessions: SessionId[] = [];
@@ -535,10 +540,36 @@ export async function sessionsWithTranscripts(ctx: Ctx<PiRoamPrincipal>): Promis
 		const { rows } = await until(place.children, () => true, ctx);
 		for (const row of rows) {
 			if (row.kind !== SessionWorkspace.name) pending.push(row.workspace);
-			else if (row.presence.kind === "present" && row.presence.summary !== null) {
+			else if (row.presence.kind === "present" && (includeUnreported || row.presence.summary !== null)) {
 				sessions.push(sessionOf(row.workspace));
 			}
 		}
 	}
 	return sessions;
+}
+
+/** Classifies restored helpers from their first input without updating the transcript cache before startup. */
+export async function restoredHelpers(
+	roots: ReadonlySet<SessionId>,
+	recorded: readonly SessionId[],
+	origins: ReadonlyMap<SessionId, TaskOrigin>,
+	ctx: Ctx<PiRoamPrincipal>,
+): Promise<SessionId[]> {
+	// A helper that never asked for onward work can have a transcript but no reach row.
+	const candidates = new Set([...recorded, ...(await sessionsWithTranscripts(ctx, true))]);
+	const pending = new Set(candidates);
+	const evidence = new Map<SessionId, { present: boolean; inputs: readonly Input[] }>();
+	for (const session of pending) {
+		if (origins.has(session)) continue;
+		const transcript = await readTranscript(session, undefined, Infinity, ctx, true);
+		const input = transcript?.saved.inputs[0]?.input;
+		evidence.set(session, { present: transcript !== undefined, inputs: input === undefined ? [] : [input] });
+		if (input?.writer !== undefined) pending.add(input.writer);
+	}
+	const rootOf = helperRoots(evidence, { origin: (session) => origins.get(session) });
+	const now = Date.now();
+	return [...candidates].filter((session) => {
+		const root = rootOf(session, now);
+		return root !== undefined && root !== session && roots.has(root);
+	});
 }
