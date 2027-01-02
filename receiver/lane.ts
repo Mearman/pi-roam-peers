@@ -69,7 +69,7 @@ export function receiverLane(
 	onward: OnwardWork = noOnwardWork,
 ) {
 	const sessions = taskSessions(host, onward.open, ctx, onward.helpers);
-	type Worker = { key: Key; interrupt?: AbortController; requested: boolean };
+	type Worker = { key: Key; interrupt?: AbortController; requested: boolean; session?: SessionId };
 	const workers = new Map<string, Worker>();
 	const locks = new Map<string, Promise<void>>();
 	const address = ({ thing, task }: Key) => JSON.stringify([thing, task]);
@@ -286,6 +286,7 @@ export function receiverLane(
 				continue;
 			}
 			const target = sessionTarget(task);
+			worker.session = target.session;
 			if (named !== target.session && (await sessions.missing(target.session)) === undefined) {
 				await sessions.named(target.session, key.task);
 				named = target.session;
@@ -334,6 +335,7 @@ export function receiverLane(
 			} catch (error) {
 				if (!ctx.abortSignal?.aborted) reportError("mearman.peers: incoming task lane failed", error, ctx);
 			} finally {
+				if (worker.session !== undefined) sessions.forget(worker.session);
 				workers.delete(id);
 				if (worker.requested && !ctx.abortSignal?.aborted) wake(key);
 			}

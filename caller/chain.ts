@@ -308,15 +308,15 @@ type SavedTranscript = {
 	positions: Static<typeof Position>[];
 	inputs: Static<typeof AuthoredInput>[];
 };
+type TranscriptRow = SavedTranscript & { session: SessionId };
 
 async function readTranscript(
 	session: SessionId,
 	previous: SavedTranscript | undefined,
 	maxInputs: number,
 	ctx: Ctx<PiRoamPrincipal>,
-	firstInputOnly = false,
+	firstOnly = false,
 ) {
-	if (previous !== undefined && previous.inputs.length > maxInputs) evidenceLimit();
 	const things = await ctx.get(Things, {});
 	try {
 		const [status] = await things.archivedOf({ workspaces: [session] }, ctx);
@@ -350,14 +350,15 @@ async function readTranscript(
 					upTo = id;
 					if (input !== undefined) {
 						inputs.set(id, input);
-						if (inputs.size > maxInputs) evidenceLimit();
-						if (firstInputOnly) break pages;
+						if (firstOnly || inputs.size > maxInputs) break pages;
 					}
 				}
 				if (!page.more) break;
 			}
 			if (upTo !== positions.get(conversation)) changed = true;
 			positions.set(conversation, upTo);
+			// Commit the first excess input and its position before the caller refuses the ask.
+			if (inputs.size > maxInputs) break;
 		}
 		return {
 			changed,
@@ -412,29 +413,74 @@ function afterEntry(upTo: number) {
 /** Reads each transcript's new inputs and follows their authors. Both the cursor and the evidence survive a restart. */
 export function chainTranscripts(self: Pick<StoreSelf<PiRoamPrincipal>, "table" | "tx">) {
 	const transcripts = self.table(Transcript);
+	function save(fresh: TranscriptRow, ctx: Ctx<PiRoamPrincipal>): Promise<TranscriptRow> {
+		return self.tx(async (tx) => {
+			const known = await tx.get(transcripts, { session: fresh.session });
+			if (known === undefined) {
+				tx.put(transcripts, fresh);
+				return fresh;
+			}
+			// Either scan may have advanced a prefix while the other was reading from Pi.
+			const positions = new Map(fresh.positions.map(({ conversation, upTo }) => [conversation, upTo]));
+			for (const { conversation, upTo } of known.positions) {
+				positions.set(conversation, Math.max(upTo, positions.get(conversation) ?? 0));
+			}
+			const inputs = new Map(fresh.inputs.map(({ id, input }) => [id, input]));
+			for (const { id, input } of known.inputs) inputs.set(id, input);
+			const merged = {
+				session: fresh.session,
+				positions: Array.from(positions, ([conversation, upTo]) => ({ conversation, upTo })),
+				inputs: Array.from(inputs, ([id, input]) => ({ id, input })).sort((first, second) => first.id - second.id),
+			};
+			tx.put(transcripts, merged);
+			return merged;
+		}, ctx);
+	}
+
 	let previousScan = Promise.resolve();
-	return async (
+	const scan = async (
 		sessions: readonly SessionId[],
 		ctx: Ctx<PiRoamPrincipal>,
-		maxInputs = Infinity,
+		maxInputs: number,
 	): Promise<Evidence> => {
 		const done = Promise.withResolvers<void>();
 		const previous = previousScan;
 		previousScan = done.promise;
 		try {
 			await previous;
+			// A saved prefix can already prove that the whole author graph exceeds the budget.
+			const known = await self.tx(async (tx) => {
+				const saved = new Map<SessionId, SavedTranscript | undefined>();
+				const pending = new Set(sessions);
+				let count = 0;
+				for (const session of pending) {
+					const row = await tx.get(transcripts, { session });
+					saved.set(session, row);
+					if (row === undefined) continue;
+					count += row.inputs.length;
+					if (count > maxInputs) evidenceLimit();
+					for (const {
+						input: { writer },
+					} of row.inputs) {
+						if (writer !== undefined) pending.add(writer);
+					}
+				}
+				return saved;
+			}, ctx);
 			const evidence = new Map<SessionId, { present: boolean; inputs: readonly Input[] }>();
 			const pending = new Set(sessions);
 			let remaining = maxInputs;
 			for (const session of pending) {
-				const saved = await self.tx((tx) => tx.get(transcripts, { session }), ctx);
+				const saved = known.has(session)
+					? known.get(session)
+					: await self.tx((tx) => tx.get(transcripts, { session }), ctx);
+				if (saved !== undefined && saved.inputs.length > remaining) evidenceLimit();
 				const latest = await readTranscript(session, saved, remaining, ctx);
-				const inputs = (latest?.saved.inputs ?? saved?.inputs ?? []).map(({ input }) => input);
+				const recorded = latest?.changed === true ? await save(latest.saved, ctx) : (latest?.saved ?? saved);
+				const inputs = (recorded?.inputs ?? []).map(({ input }) => input);
 				remaining -= inputs.length;
+				if (remaining < 0) evidenceLimit();
 				evidence.set(session, { present: latest !== undefined, inputs });
-				if (latest?.changed === true) {
-					await self.tx(async (tx: Tx) => tx.put(transcripts, latest.saved), ctx);
-				}
 				for (const { writer } of inputs) {
 					if (writer !== undefined) pending.add(writer);
 				}
@@ -444,6 +490,38 @@ export function chainTranscripts(self: Pick<StoreSelf<PiRoamPrincipal>, "table" 
 			done.resolve();
 		}
 	};
+	const cached = new Map<SessionId, SavedTranscript>();
+	// Rest checks need only first inputs and never join the permission scan queue.
+	const helperEvidence = async (
+		task: SessionId,
+		sessions: readonly SessionId[],
+		ctx: Ctx<PiRoamPrincipal>,
+	): Promise<Evidence> => {
+		const evidence = new Map<SessionId, { present: boolean; inputs: readonly Input[] }>();
+		const pending = new Set(sessions);
+		for (const session of pending) {
+			if (session === task) continue;
+			const previous = cached.get(session);
+			let first = previous?.inputs[0]?.input;
+			if (first === undefined) {
+				const latest = await readTranscript(session, previous, Infinity, ctx, true);
+				if (latest === undefined) {
+					const saved = await self.tx((tx) => tx.get(transcripts, { session }), ctx);
+					first = saved?.inputs[0]?.input;
+				} else {
+					cached.set(session, latest.saved);
+					first = latest.saved.inputs[0]?.input;
+					// A removed intermediary's first author may be needed after a restart.
+					if (first?.writer !== undefined) await save(latest.saved, ctx);
+				}
+			}
+			if (first?.writer !== undefined) pending.add(first.writer);
+			// Helper roots only use each session's first input and the receiver's recorded task origins.
+			evidence.set(session, { present: true, inputs: first === undefined ? [] : [first] });
+		}
+		return evidence;
+	};
+	return { scan, helperEvidence };
 }
 
 const HandedOn = peersPlugin.table("chain-handed-on", {
@@ -530,18 +608,28 @@ function childOutcome(task: CallerTask): Static<typeof ChildStatus>["outcome"] {
 /** Lists sessions with a reported conversation, including helpers that have never asked for a link. */
 export async function sessionsWithTranscripts(
 	ctx: Ctx<PiRoamPrincipal>,
-	includeUnreported = false,
+	{ task, includeUnreported }: { task?: SessionId; includeUnreported?: boolean },
 ): Promise<SessionId[]> {
 	const things = await ctx.get(Things, {});
 	const pending: WorkspaceId[] = [await things.pi({}, ctx)];
 	const sessions: SessionId[] = [];
+	// Pi Roam 1.12 allocates UUIDv7 workspace ids. Equal timestamps can straddle creation or a restart.
+	const created = /^([0-9a-f]{8}-[0-9a-f]{4})-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
+	const taskTime = task === undefined ? undefined : created.exec(task)?.[1];
 	for (const workspace of pending) {
 		const place = await ctx.get(Workspace, { workspace });
 		const { rows } = await until(place.children, () => true, ctx);
 		for (const row of rows) {
-			if (row.kind !== SessionWorkspace.name) pending.push(row.workspace);
-			else if (row.presence.kind === "present" && (includeUnreported || row.presence.summary !== null)) {
-				sessions.push(sessionOf(row.workspace));
+			if (row.kind !== SessionWorkspace.name) {
+				if (!row.leaf) pending.push(row.workspace);
+				continue;
+			}
+			if (row.presence.kind === "present" && (includeUnreported === true || row.presence.summary !== null)) {
+				const candidate = sessionOf(row.workspace);
+				if (candidate === task) continue;
+				const made = created.exec(candidate)?.[1];
+				if (made !== undefined && taskTime !== undefined && made < taskTime) continue;
+				sessions.push(candidate);
 			}
 		}
 	}
@@ -556,7 +644,7 @@ export async function restoredHelpers(
 	ctx: Ctx<PiRoamPrincipal>,
 ): Promise<SessionId[]> {
 	// A helper that never asked for onward work can have a transcript but no reach row.
-	const candidates = new Set([...recorded, ...(await sessionsWithTranscripts(ctx, true))]);
+	const candidates = new Set([...recorded, ...(await sessionsWithTranscripts(ctx, { includeUnreported: true }))]);
 	const pending = new Set(candidates);
 	const evidence = new Map<SessionId, { present: boolean; inputs: readonly Input[] }>();
 	for (const session of pending) {

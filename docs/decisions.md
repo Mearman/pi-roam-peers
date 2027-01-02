@@ -58,6 +58,8 @@ Refusing everything at expiry would leave a caller unable to stop or read what i
 
 A new agent start or follow-up is refused with `not_allowed` if its session and the sessions that wrote to it have more than 10,000 transcript inputs in total, or if recording all report ancestry would examine more than 100,000 task-to-recipient transfers. The input limit covers one link's full allowance of starts and follow-ups. The second limit bounds the work of recording each origin when many tasks reach the same sessions. Refusing the ask keeps an incomplete history from granting onward work (C1 to C3, Q7). Stops and retries of recorded asks can proceed without a new ancestry check. Reopen when Pi provides bounded provenance queries or legitimate delegation reaches these limits.
 
+The scan saves the first input beyond the budget and its position before refusing. A later ask whose saved author graph already exceeds the limit is refused before any Pi entry pages are read.
+
 ## Tasks
 
 ### One session per task
@@ -89,6 +91,10 @@ Otherwise the agent's next answer to the caller could repeat what that person wr
 ### One input in the session at a time
 
 Pi keeps a plugin's waiting input through a Stop and runs it next, so an input queued behind a run would start after the task was stopped. The receiver therefore keeps follow-ups in its own records and places one only when the session is idle. It also makes each answer belong to one input. The cost is that a follow-up cannot reach an agent in the middle of its work.
+
+### Takeover checks follow the task transcript
+
+The receiver keeps the task's last checked entry and its known helpers while the lane owns the task (Q7, T5, T21). It discovers helpers when it needs to classify a new writer, settle a task or stop its helpers. It reads only the first input of candidate sessions and caches that evidence separately from the queue that checks onward asks. Candidate sessions can have been made at or after the task's session, using the creation timestamps in Pi Roam 1.12's workspace ids where available. Following an input's writer still consults its own first input and the recorded task origins. Reopen when Pi exposes a session maker, an indexed creation query or reverse transcript provenance to server plugins.
 
 ### Receiver input bodies live apart from their state
 

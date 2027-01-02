@@ -1,8 +1,20 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { PluginError, type SessionId } from "@earendil-works/pi-roam/v1";
-import { ids } from "@earendil-works/pi-roam/v1/testing";
 import {
+	BACKGROUND_CONTEXT,
+	defineFacet,
+	method,
+	PluginError,
+	type SessionId,
+	ThingsList,
+	Workspace,
+} from "@earendil-works/pi-roam/v1";
+import { INPUT_ENTRY } from "@earendil-works/pi-roam/v1/harness";
+import { Things } from "@earendil-works/pi-roam/v1/server";
+import { AgentConversation, AgentKind } from "@earendil-works/pi-roam/v1/sessions";
+import { ids, testServer } from "@earendil-works/pi-roam/v1/testing";
+import {
+	chainTranscripts,
 	type Evidence,
 	type Facts,
 	inspectChain,
@@ -13,6 +25,7 @@ import {
 } from "../caller/chain.ts";
 import { startTask, step } from "../core/caller-task.ts";
 import { MAX_LINKS_CROSSED } from "../core/limits.ts";
+import { peersPlugin } from "../plugin.ts";
 
 const task = ids.session("task");
 const helper = ids.session("helper");
@@ -26,6 +39,73 @@ const gone = ids.session("gone");
 const thing = ids.thing("incoming");
 const at = 10;
 const now = 50;
+
+it("C1 Q7: a second over-budget ask reads no transcript pages", async (t) => {
+	const conversation = ids.conversation("1");
+	const watchable = (value: unknown) => ({ watch: async () => ({ value, stop: async () => {} }) });
+	let pages = 0;
+	const entries = Array.from({ length: MAX_CHAIN_INPUTS + 1 }, (_, index) => ({
+		id: index + 1,
+		kind: INPUT_ENTRY,
+		data: { author: { kind: "person", person: ids.person("writer"), name: "Writer" } },
+		model: [{ timestamp: index + 1 }],
+	}));
+	const references = new Map<unknown, unknown>([
+		[Things, { archivedOf: async () => [{ archived: false }] }],
+		[
+			Workspace,
+			{
+				granted: new Set(["present"]),
+				activity: watchable({ summary: { main: conversation, run: "idle", busy: 0, answeredAt: 0 } }),
+			},
+		],
+		[ThingsList, { list: watchable({ rows: [{ from: null, thing }] }) }],
+		[AgentKind.contract, { conversations: watchable({ rows: [] }) }],
+		[
+			AgentConversation,
+			{
+				granted: new Set(["read"]),
+				entries: async ({ minEntry, limit }: { minEntry: number; limit: number }) => {
+					pages++;
+					return {
+						items: entries.slice(minEntry - 1, minEntry - 1 + limit),
+						more: minEntry - 1 + limit < entries.length,
+					};
+				},
+			},
+		],
+	]);
+	const probe = peersPlugin.local("transcript-probe", { version: 1, params: {}, members: { ask: method() } });
+	const facet = defineFacet((host) => {
+		host.serve(probe, (_params, self) => {
+			const { scan } = chainTranscripts(self);
+			return {
+				ask: async (ctx) => {
+					const get = t.mock.method(ctx, "get", async (contract: unknown) => {
+						assert.ok(references.has(contract), "unexpected Pi reference");
+						return references.get(contract);
+					});
+					try {
+						await scan([task], ctx, MAX_CHAIN_INPUTS);
+						return null;
+					} finally {
+						get.mock.restore();
+					}
+				},
+			};
+		});
+	});
+	const server = await testServer({ facets: [{ name: peersPlugin.name, facet }] }, BACKGROUND_CONTEXT);
+	t.after(() => server.close(BACKGROUND_CONTEXT));
+	await server.host.root(async (ctx) => {
+		const { ask } = await ctx.get(probe, {});
+		await assert.rejects(ask(ctx), { code: "not_allowed" });
+		const first = pages;
+		assert.ok(first > 1);
+		await assert.rejects(ask(ctx), { code: "not_allowed" });
+		assert.equal(pages, first);
+	}, BACKGROUND_CONTEXT);
+});
 
 function from(writer: typeof task, at: number) {
 	return { kind: "agent", writer, at } as const;
