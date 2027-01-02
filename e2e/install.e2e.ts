@@ -18,6 +18,17 @@ import { type PiServer, startServer } from "./server.ts";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 const WAIT_MS = 30_000;
+const READER_FILES = [
+	"CHANGELOG.md",
+	"LICENSE",
+	"README.md",
+	"docs/limits.md",
+	"docs/local-network.md",
+	"docs/radius.md",
+	"docs/tailnet.md",
+	"docs/using.md",
+];
+const FACET_SOURCE = /^(?:(?:caller|core|discovery|page|receiver|tools)\/)?[a-z][a-z0-9.-]*\.tsx?$/;
 const run = promisify(execFile);
 
 async function pack(t: TestContext) {
@@ -32,9 +43,10 @@ async function pack(t: TestContext) {
 	assert.ok(typeof packed === "object" && packed !== null && "files" in packed && Array.isArray(packed.files));
 	const paths = packed.files.map((file: unknown) => {
 		assert.ok(typeof file === "object" && file !== null && "path" in file && typeof file.path === "string");
-		assert.match(
-			file.path,
-			/^(?:[a-z-]+\.tsx?|plugin\.json|package\.json|README\.md|CHANGELOG\.md|LICENSE|(?:caller|core|discovery|page|receiver|tools)\/[a-z-]+\.tsx?|docs\/(?:limits|local-network|radius|tailnet|using)\.md)$/,
+		assert.doesNotMatch(file.path, /\.(?:test|spec|e2e)\.tsx?$/, `a test was packed: ${file.path}`);
+		assert.ok(
+			FACET_SOURCE.test(file.path) || ["package.json", "plugin.json", ...READER_FILES].includes(file.path),
+			`unexpected file in the tarball: ${file.path}`,
 		);
 		return file.path;
 	});
@@ -45,9 +57,7 @@ async function pack(t: TestContext) {
 		"server.ts",
 		"web.tsx",
 		"worker.ts",
-		"CHANGELOG.md",
-		"README.md",
-		"LICENSE",
+		...READER_FILES,
 	]) {
 		assert.ok(paths.includes(required), `the package includes ${required}`);
 	}
