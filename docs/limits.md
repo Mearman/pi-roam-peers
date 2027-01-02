@@ -12,6 +12,8 @@ Link limits control which work a receiving Pi accepts. Choose the receiving proj
 
 The `incoming.mark` and `outgoing.mark` files in Pi's data directory record how far Linked Pis had committed. Leave them out of store backups and keep the current files in place when restoring Pi's stores. Linked Pis detects older records at startup and ends the links in the restored stores.
 
+A power loss or operating-system crash can also leave a Pi Roam 1.12 store behind its mark if SQLite loses a recent commit. Linked Pis treats that as a restore and ends every link in the affected store. Review the restore notice in **Inbox** and any work still running on the receiver before forming the links again. This remains possible until Pi gives plugins a commit that is durable on return.
+
 ## Restoring a whole machine
 
 Restoring a whole-machine snapshot can roll back the link records and their marks together. Work performed since the snapshot can run again, be refused or be dropped. A revoked link can come back and an agent can ask again for work it already requested.

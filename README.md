@@ -35,6 +35,34 @@ Work in both directions takes two links. [Agent tools](docs/using.md#agent-tools
 
 See [Using Linked Pis](docs/using.md) to change or end a link, [Radius](docs/radius.md) for its relay limits, and [Link limits and recovery](docs/limits.md) before restoring a Pi.
 
+## Release
+
+The owner sets up GitHub and npm before enabling npm releases.
+
+1. In GitHub **Settings → Environments**, create `npm`. Under **Deployment branches and tags**, choose **Selected branches and tags** and add a **Tag** rule for `v*`. Add `Mearman` as a required reviewer, leave **Prevent self-review** off so the owner can approve their own release, and clear **Allow administrators to bypass configured protection rules**. [GitHub deployment protection rules](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments) ([archived copy](https://web.archive.org/web/20261220133456/https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments)).
+2. Restrict creation, updates and deletion of `v*` tags to repository administrators by creating this active tag ruleset. [GitHub rulesets API](https://docs.github.com/en/rest/repos/rules#create-a-repository-ruleset) ([archived copy](https://web.archive.org/web/20261126024006/https://docs.github.com/en/rest/repos/rules)).
+
+   ```sh
+   gh api --method POST repos/Mearman/pi-roam-peers/rulesets --input - <<'JSON'
+   {
+     "name": "Release tags",
+     "target": "tag",
+     "enforcement": "active",
+     "bypass_actors": [
+       {"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}
+     ],
+     "conditions": {"ref_name": {"include": ["refs/tags/v*"], "exclude": []}},
+     "rules": [{"type": "creation"}, {"type": "update"}, {"type": "deletion"}]
+   }
+   JSON
+   ```
+
+3. If `pi-roam-peers` does not exist on npm yet, create it with a one-time interactive publish from a clean checkout of the intended release commit on `main`. With Node 26.15.1, run `node .github/scripts/runtime-shrinkwrap.ts` and then `npm publish --access public --ignore-scripts --registry=https://registry.npmjs.org` and complete npm's 2FA prompt. [npm first-publish guide](https://docs.npmjs.com/creating-and-publishing-unscoped-public-packages/) ([archived copy](https://web.archive.org/web/20261205082343/https://docs.npmjs.com/creating-and-publishing-unscoped-public-packages/)).
+4. In npm's settings for `pi-roam-peers`, add a **GitHub Actions** trusted publisher. Set **Organisation or user** to `Mearman`, **Repository** to `pi-roam-peers`, **Workflow filename** to `release.yml` and **Environment name** to `npm`. Enable **Allow npm publish** and leave **Allow npm dist-tag** off. Under **Publishing access**, choose **Require two-factor authentication and disallow tokens**. Complete the first automated publish within two days of adding the trusted publisher. [npm trusted publishing settings](https://docs.npmjs.com/trusted-publishers/) ([archived copy](https://web.archive.org/web/20261217133330/https://docs.npmjs.com/trusted-publishers/)).
+5. In GitHub **Settings → Secrets and variables → Actions → Variables**, set the repository variable `NPM_TRUSTED_PUBLISHING` to `true`.
+
+For a release, put matching versions in `package.json` and `plugin.json` and add the corresponding `CHANGELOG.md` entry. Once that commit is on `main` and contains the release workflow described here, push its matching `v<version>` tag. The workflow checks the commit and runs CI before creating the GitHub release. Approve the `npm` deployment to publish the package with a runtime shrinkwrap.
+
 ## Licence
 
 [MIT](LICENSE).

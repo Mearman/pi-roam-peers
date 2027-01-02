@@ -1,23 +1,26 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { cp, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { it, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { PI_WORKSPACE, until, Workspace, withAbortSignal } from "@earendil-works/pi-roam/v1";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
+import { writeRuntimeShrinkwrap } from "../.github/scripts/runtime-shrinkwrap.ts";
 import { DEFAULT_LIMITS, IncomingKind, OutgoingKind } from "../contract.ts";
 import manifest from "../package.json" with { type: "json" };
+import lock from "../package-lock.json" with { type: "json" };
 import { scriptedModel } from "./model.ts";
 import { asOwner } from "./owner.ts";
 import { type PiServer, startServer } from "./server.ts";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 const WAIT_MS = 30_000;
+const CODEC = "node_modules/@leichtgewicht/ip-codec";
 const READER_FILES = [
 	"CHANGELOG.md",
 	"LICENSE",
@@ -34,8 +37,14 @@ const run = promisify(execFile);
 async function pack(t: TestContext) {
 	const folder = await mkdtemp(join(tmpdir(), "peers-pack-"));
 	t.after(() => rm(folder, { recursive: true, force: true }));
+	const source = join(folder, "source");
+	await cp(ROOT, source, {
+		recursive: true,
+		filter: (path) => ![".git", ".e2e", "node_modules", "npm-shrinkwrap.json"].includes(basename(path)),
+	});
+	await writeRuntimeShrinkwrap(source);
 	const { stdout } = await run("npm", ["pack", "--ignore-scripts", "--json", "--pack-destination", folder], {
-		cwd: ROOT,
+		cwd: source,
 	});
 	const result: unknown = JSON.parse(stdout);
 	assert.ok(Array.isArray(result) && result.length === 1);
@@ -45,7 +54,8 @@ async function pack(t: TestContext) {
 		assert.ok(typeof file === "object" && file !== null && "path" in file && typeof file.path === "string");
 		assert.doesNotMatch(file.path, /\.(?:test|spec|e2e)\.tsx?$/, `a test was packed: ${file.path}`);
 		assert.ok(
-			FACET_SOURCE.test(file.path) || ["package.json", "plugin.json", ...READER_FILES].includes(file.path),
+			FACET_SOURCE.test(file.path) ||
+				["npm-shrinkwrap.json", "package.json", "plugin.json", ...READER_FILES].includes(file.path),
 			`unexpected file in the tarball: ${file.path}`,
 		);
 		return file.path;
@@ -53,6 +63,7 @@ async function pack(t: TestContext) {
 	for (const required of [
 		"plugin.json",
 		"package.json",
+		"npm-shrinkwrap.json",
 		"plugin.ts",
 		"server.ts",
 		"web.tsx",
@@ -108,13 +119,14 @@ function project(server: PiServer, name: string) {
 }
 
 it("F1, L1, S4: a Git commit install and an npm tarball install can form a link", async (t) => {
-	const { stdout } = await run("git", ["rev-parse", "HEAD"], { cwd: ROOT });
+	const commit =
+		process.env.PEERS_GIT_INSTALL_COMMIT ?? (await run("git", ["rev-parse", "HEAD"], { cwd: ROOT })).stdout.trim();
 	const registry = await tarballRegistry(t, await pack(t));
 	const model = await scriptedModel();
 	t.after(() => model.close());
 	const [git, npm] = await Promise.allSettled(
 		[
-			{ name: "install-git", source: `git:github.com/Mearman/pi-roam-peers@${stdout.trim()}` },
+			{ name: "install-git", source: `git:github.com/Mearman/pi-roam-peers@${commit}` },
 			{ name: "install-npm", source: `npm:${manifest.name}@${manifest.version}`, registry: registry.origin },
 		].map(async ({ name, ...install }) => {
 			const server = await startServer({ name, model, install });
@@ -129,6 +141,16 @@ it("F1, L1, S4: a Git commit install and an npm tarball install can form a link"
 	if (npm.status === "rejected") throw npm.reason;
 	assert.ok(registry.downloads() > 0, "Pi fetched the freshly packed tarball");
 	const [caller, receiver] = [git.value, npm.value];
+	const sourceRoot = join(receiver.dir, "plugin-sources");
+	const sources = (await readdir(sourceRoot, { withFileTypes: true })).filter(
+		(entry) => entry.isSymbolicLink() && !entry.name.startsWith("."),
+	);
+	const [source] = sources;
+	assert.ok(sources.length === 1 && source !== undefined, "Pi activated one managed plugin source");
+	const codecPath = join(sourceRoot, source.name, CODEC, "package.json");
+	const codec: unknown = JSON.parse(await readFile(codecPath, "utf8"));
+	assert.ok(typeof codec === "object" && codec !== null && "version" in codec);
+	assert.equal(codec.version, lock.packages[CODEC].version, "Pi installed the locked npm codec version");
 	const [calling, receiving] = await Promise.all([project(caller, "Calling"), project(receiver, "Receiving")]);
 
 	const { thing: incoming, code } = await asOwner(receiver, async (ctx) => {

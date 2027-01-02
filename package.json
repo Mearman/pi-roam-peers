@@ -24,6 +24,7 @@
 		"docs/using.md",
 		"messages.ts",
 		"notices.ts",
+		"npm-shrinkwrap.json",
 		"page/",
 		"plugin.json",
 		"plugin.ts",
