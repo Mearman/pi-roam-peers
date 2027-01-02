@@ -136,6 +136,18 @@ Pi Roam 1.12.0 pins `ws` 8.23.2, which has two advisories fixed in 8.23.4. The p
 
 R1 has a server end every link it holds when its records were put back. The receiver's links and the caller's live in two stores, and Pi runs no transaction across two stores. Each store keeps its own mark and ends its own links in one transaction of its own. That is enough, because every link is held by exactly one store, and both checks run before anything is sent, answered or placed.
 
+### Losing a store commit counts as a restore
+
+Pi Roam 1.12 configures SQLite with WAL and `synchronous=NORMAL`. A commit can return before it survives power loss or an operating-system crash. If the store comes back behind its mark, R1 ends every link in that store because Linked Pis may already have acted on the lost records. Reopen when Pi gives plugins a commit that is durable on return. [SQLite's synchronous setting](https://sqlite.org/pragma.html#pragma_synchronous) ([archived copy](https://web.archive.org/web/20261221204220/https://www.sqlite.org/pragma.html#pragma_synchronous)).
+
+### Releases run from tagged commits on main
+
+The release workflow checks ancestry against `origin/main` before running CI or creating a release. The GitHub `npm` environment gates the job that receives an OIDC token, and npm's trusted-publisher configuration binds the token to that environment and `release.yml`. The `v*` tag ruleset restricts who can trigger the tag's copy of the workflow. Pull request CI checks the merge commit, including the npm tarball, and passes the pull request head to the Git install alone. [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/) ([archived copy](https://web.archive.org/web/20261217133330/https://docs.npmjs.com/trusted-publishers/)).
+
+### The npm tarball carries the runtime lock
+
+Pi Roam 1.12 unpacks the tarball before running npm in the plugin directory. npm omits `package-lock.json` from the published tarball and reads `npm-shrinkwrap.json` as the root lock after extraction. Release packaging generates that file from the development lock's runtime entries, preserving their versions and integrity hashes. The install test checks that the tarball contains the shrinkwrap and Pi installs the codec version from the source lock. [npm shrinkwrap file reference](https://docs.npmjs.com/cli/v11/configuring-npm/npm-shrinkwrap-json/) ([archived copy](https://web.archive.org/web/20251116023119/https://docs.npmjs.com/cli/v11/configuring-npm/npm-shrinkwrap-json/)).
+
 ### Every changed table definition gets a new version
 
 Keep the definition of every existing table version and add an `evolveTable` step for each change. A changed JSON column schema also takes a new column version and a cell migration. The [definition snapshot test](../test/table-versions.test.ts) checks Pi's fingerprint for each version. Update the snapshot by adding the new version and test a restart with rows written under the previous definition. [Pi Roam's stored data guide](https://github.com/earendil-works/pi/blob/v1.12.0/apps/roam/docs/data.md)
