@@ -22,6 +22,8 @@ export class SourceUnavailable extends Error {
 export type Source = {
 	readonly name: string;
 	readonly title: string;
+	/** Maximum address suggestions to show after ranking by greeting outcome. */
+	readonly maxCandidates?: number;
 	search(ctx: { readonly signal: AbortSignal }): AsyncIterable<Candidate>;
 };
 

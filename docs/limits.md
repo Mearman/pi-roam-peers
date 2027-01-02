@@ -8,6 +8,10 @@ Link limits control which work a receiving Pi accepts. Choose the receiving proj
 - A proxy, relay or connection can delay or drop a request, including a stop. If a stop has not been confirmed and the work must end now, ask the receiver's operator to stop the session there.
 - If someone takes a stored link key, they can read traffic for that link that they previously recorded and act as the caller until the receiver revokes the link. If they can also answer at the receiver's address, they can impersonate the receiver. Revoke the link on the receiving Pi and close it on the calling Pi.
 
+## Finding peers on the local network
+
+A sustained flood of valid-looking announcements can crowd out a real peer. If the peer does not appear in the search, enter its address directly.
+
 ## Restoring Pi's stores
 
 The `incoming.mark` and `outgoing.mark` files in Pi's data directory record how far Linked Pis had committed. Leave them out of store backups and keep the current files in place when restoring Pi's stores. Linked Pis detects older records at startup and ends the links in the restored stores.

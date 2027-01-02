@@ -3,6 +3,7 @@ import { fork } from "node:child_process";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { it } from "node:test";
+import { setImmediate } from "node:timers/promises";
 import { decode, encode } from "dns-packet";
 import { announceLan, lanOrigin, lanSource, multicastSocket, type OpenMulticast } from "../discovery/mdns.ts";
 import { searchPeers } from "../discovery/search.ts";
@@ -34,6 +35,23 @@ function scripted() {
 
 function question(name = service) {
 	return encode({ type: "query", questions: [{ type: "PTR", name }] });
+}
+
+function replyFor(origin: string, instance: string) {
+	const url = new URL(origin);
+	return encode({
+		type: "response",
+		answers: [{ type: "PTR", name: service, data: instance, ttl: 120 }],
+		additionals: [
+			{ type: "SRV", name: instance, data: { port: Number(url.port || "443"), target: url.hostname }, ttl: 120 },
+			{
+				type: "TXT",
+				name: instance,
+				data: [Buffer.from(`origin=${origin}`), Buffer.from("name=Suggested Pi")],
+				ttl: 120,
+			},
+		],
+	});
 }
 
 function compressAnswerOwner(reply: Buffer, jumps: number): Buffer {
@@ -190,6 +208,63 @@ it("D3: only the first configured HTTPS host can be announced", async () => {
 	await announceLan({ ...announcement, origin: "http://localhost:8080" }, new AbortController().signal, socket.open);
 	assert.equal(socket.closed(), true);
 	assert.deepEqual(socket.sent, []);
+});
+
+it("D2 D4: a LAN browser neither lists nor greets localhost names or IP literals", async (t) => {
+	const origins = [
+		"https://localhost",
+		"https://pi.localhost",
+		"https://127.0.0.1:8443",
+		"https://10.0.0.1", // fleet-ident-ok: synthetic address specified in the regression case.
+		"https://192.0.2.1",
+		"https://[::1]",
+		"https://[::ffff:a00:1]",
+	];
+	const fetch = t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 404 }));
+	const socket = scripted();
+	const search = searchPeers([lanSource(socket.open, time)]);
+	await socket.ready;
+	for (const [index, origin] of origins.entries()) socket.receive(replyFor(origin, `peer-${index}.${service}`));
+	const result = await search;
+	assert.deepEqual(
+		{ addresses: result.candidates.map(({ address }) => address), greetings: fetch.mock.callCount() },
+		{ addresses: [], greetings: 0 },
+	);
+	for (const origin of origins) assert.equal(lanOrigin([{ kind: "host", origin }]), "", origin);
+});
+
+it("D4: an answering LAN peer makes the list after 32 silent announcements", async (t) => {
+	const answering = "https://answering.example";
+	let active = 0;
+	let peak = 0;
+	const fetch = t.mock.method(globalThis, "fetch", async (url: string) => {
+		active++;
+		peak = Math.max(peak, active);
+		await setImmediate();
+		active--;
+		return new URL(url).origin === answering
+			? Response.json({ name: "Answering Pi", versions: [1] })
+			: new Response(null, { status: 404 });
+	});
+	const socket = scripted();
+	const search = searchPeers([lanSource(socket.open, time)]);
+	await socket.ready;
+	for (let index = 0; index < 32; index++) {
+		socket.receive(replyFor(`https://silent-${index}.example`, `silent-${index}.${service}`));
+	}
+	socket.receive(replyFor("https://silent-0.example", `duplicate.${service}`));
+	socket.receive(replyFor(answering, `answering.${service}`));
+	const result = await search;
+	assert.deepEqual(
+		{
+			greetings: fetch.mock.callCount(),
+			peak,
+			entries: result.candidates.length,
+			first: result.candidates[0]?.name,
+		},
+		{ greetings: 33, peak: 8, entries: 32, first: "Answering Pi" },
+	);
+	assert.deepEqual(result.failures, []);
 });
 
 it("D5: a multicast failure leaves the other discovery sources available", async (t) => {

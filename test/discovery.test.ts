@@ -60,8 +60,8 @@ it("D2 D4 D5: only anonymous greetings are tried, unverified replies sort first,
 	];
 	const result = await searchPeers(sources);
 	assert.deepEqual(
-		paths,
-		["silent", "hello", "redirect", "large", "wrong"].map((kind) => `${kind} GET ${HELLO_PATH}`),
+		paths.sort(),
+		["hello", "large", "redirect", "silent", "wrong"].map((kind) => `${kind} GET ${HELLO_PATH}`),
 	);
 	assert.deepEqual(result.failures, [{ source: "broken", title: "Broken source", reason: "failed" }]);
 	assert.deepEqual(

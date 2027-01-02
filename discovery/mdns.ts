@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { createSocket } from "node:dgram";
 import { once } from "node:events";
+import { isIP } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import {
 	type Context,
@@ -26,6 +27,8 @@ const SEARCH_MS = 2 * REPLY_INTERVAL_MS;
 const TTL = 120;
 const MAX_DATAGRAM = 1_500;
 const MAX_RECORDS = 32;
+const MAX_ORIGINS = 48;
+const MAX_RESULTS = 32;
 const MAX_JUMPS = 16;
 const DNS_HEADER = 12;
 const IN = 1;
@@ -187,9 +190,12 @@ function httpsOrigin(text: string): URL | undefined {
 	if (text.length > MAX_NAME_LENGTH || !URL.canParse(text)) return undefined;
 	const url = new URL(text);
 	const domain = /^(?:[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?\.)*[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?$/;
-	return url.protocol === "https:" && url.origin === text && domain.test(url.hostname) && url.port !== "0"
-		? url
-		: undefined;
+	if (url.protocol !== "https:" || url.origin !== text || url.port === "0") return undefined;
+	// The domain format excludes bracketed IPv6 literals. URL canonicalises IPv4 before the literal check.
+	const { hostname } = url;
+	if (!domain.test(hostname) || isIP(hostname) || hostname === "localhost" || hostname.endsWith(".localhost"))
+		return undefined;
+	return url;
 }
 
 /** The first configured HTTPS host Pi publishes, if its origin fits the search result contract. */
@@ -209,25 +215,52 @@ function instanceOf(name: string): boolean {
 }
 
 type Seen = { ptr?: number; srv?: Extract<Record, { type: typeof SRV }>; txt?: Extract<Record, { type: typeof TXT }> };
+type LanCandidate = Extract<Candidate, { readonly address: string }>;
+type Browse = {
+	readonly incomplete: Map<string, Seen>;
+	readonly complete: Map<string, { records: Seen; entry: LanCandidate }>;
+	readonly origins: Set<string>;
+};
 
-function remember(packet: Buffer, seen: Map<string, Seen>): void {
+function remember(packet: Buffer, { incomplete, complete, origins }: Browse): void {
 	const message = readDatagram(packet);
 	if (!message?.response) return;
+	const updates = new Map<string, Seen>();
 	for (const record of message.records) {
 		if (record.type === PTR && record.owner !== SERVICE) continue;
 		const instance = record.type === PTR ? record.instance : record.owner;
 		if (!instanceOf(instance) || ownInstances.has(instance)) continue;
-		const details = seen.get(instance);
-		if (details === undefined && (seen.size >= MAX_RECORDS || record.ttl === 0)) continue;
+		const details = updates.get(instance) ?? incomplete.get(instance) ?? complete.get(instance)?.records;
+		if (details === undefined && record.ttl === 0) continue;
 		const found = details ?? {};
 		if (record.type === PTR) found.ptr = record.ttl;
 		else if (record.type === SRV) found.srv = record;
 		else found.txt = record;
-		seen.set(instance, found);
+		updates.set(instance, found);
+	}
+	for (const [instance, records] of updates) {
+		const previous = complete.get(instance)?.entry.address;
+		const entry = candidate(records);
+		if (previous !== undefined && previous !== entry?.address) {
+			complete.delete(instance);
+			origins.delete(previous);
+		}
+		incomplete.delete(instance);
+		if (entry === undefined) {
+			incomplete.set(instance, records);
+		} else if (entry.address === previous || (complete.size < MAX_ORIGINS && !origins.has(entry.address))) {
+			complete.set(instance, { records, entry });
+			origins.add(entry.address);
+		}
+	}
+	// An unfinished announcement cannot take a slot away from a valid origin.
+	for (const instance of incomplete.keys()) {
+		if (incomplete.size <= MAX_RECORDS) break;
+		incomplete.delete(instance);
 	}
 }
 
-function candidate({ ptr, srv, txt }: Seen): Extract<Candidate, { readonly address: string }> | undefined {
+function candidate({ ptr, srv, txt }: Seen): LanCandidate | undefined {
 	if (!ptr || !srv?.ttl || !txt?.ttl) return undefined;
 	const { origin, name } = txt.details;
 	if (!origin || !name) return undefined;
@@ -241,10 +274,11 @@ export function lanSource(open = multicastSocket(), duration = SEARCH_MS): Sourc
 	return {
 		name: SOURCE,
 		title: "Local network",
+		maxCandidates: MAX_RESULTS,
 		async *search({ signal }) {
 			signal.throwIfAborted();
-			const seen = new Map<string, Seen>();
-			const socket = await open((packet) => remember(packet, seen));
+			const browse: Browse = { incomplete: new Map(), complete: new Map(), origins: new Set() };
+			const socket = await open((packet) => remember(packet, browse));
 			const wait = new AbortController();
 			const listening = AbortSignal.any([signal, wait.signal]);
 			const questionFor = async (ms: number) => {
@@ -262,12 +296,8 @@ export function lanSource(open = multicastSocket(), duration = SEARCH_MS): Sourc
 				wait.abort();
 				await socket.close();
 			}
-			const origins = new Set<string>();
-			for (const found of seen.values()) {
+			for (const { entry } of browse.complete.values()) {
 				signal.throwIfAborted();
-				const entry = candidate(found);
-				if (entry === undefined || origins.has(entry.address)) continue;
-				origins.add(entry.address);
 				yield entry;
 			}
 		},

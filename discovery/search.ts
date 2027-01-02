@@ -9,6 +9,7 @@ import { type Source, SourceUnavailable } from "./sources.ts";
 const SEARCH_MS = 15_000;
 const GREETING_MS = 2_000;
 const GREETING_BYTES = 2 * 1024;
+const GREETING_CONCURRENCY = 8;
 const Greeting = compile(obj({ name: str({ minLength: 1 }), versions: VersionsSchema }));
 
 // Remove line separators and directional controls as well as control characters, so claims stay on their own line.
@@ -76,50 +77,69 @@ export async function searchPeers(sources: readonly Source[], visit?: AbortSigna
 			const candidates: SearchResults["candidates"] = [];
 			const listed = new Map<string, SearchResults["listed"][number]>();
 			const seen = new Set<string>();
+			const pending: SearchResults["candidates"] = [];
+			const greetBatch = async () => {
+				await Promise.all(
+					pending.splice(0).map(async (found) => {
+						const name = await greet(found.address, signal);
+						signal.throwIfAborted();
+						if (name !== undefined) {
+							found.name = name;
+							found.greeted = true;
+						}
+					}),
+				);
+			};
 			const scan = async () => {
-				for await (const candidate of source.search({ signal })) {
-					signal.throwIfAborted();
-					if ("id" in candidate) {
-						const id = text(candidate.id);
-						if (!listed.has(id)) listed.set(id, { source: nameOfSource, title, name: text(candidate.name), id });
-						continue;
+				try {
+					for await (const candidate of source.search({ signal })) {
+						signal.throwIfAborted();
+						if ("id" in candidate) {
+							const id = text(candidate.id);
+							if (!listed.has(id))
+								listed.set(id, { source: nameOfSource, title, name: text(candidate.name), id });
+							continue;
+						}
+						const address = originOf(candidate.address);
+						if (address === undefined || seen.has(address)) continue;
+						seen.add(address);
+						const found = {
+							source: nameOfSource,
+							title,
+							address,
+							name: text(candidate.name),
+							greeted: false,
+						};
+						candidates.push(found);
+						pending.push(found);
+						if (pending.length === GREETING_CONCURRENCY) await greetBatch();
 					}
-					const address = originOf(candidate.address);
-					if (address === undefined || seen.has(address)) continue;
-					seen.add(address);
-					const found = {
-						source: nameOfSource,
-						title,
-						address,
-						name: text(candidate.name),
-						greeted: false,
-					};
-					candidates.push(found);
-					const name = await greet(address, signal);
-					signal.throwIfAborted();
-					if (name !== undefined) {
-						found.name = name;
-						found.greeted = true;
-					}
+				} finally {
+					if (!signal.aborted && pending.length > 0) await greetBatch();
 				}
 			};
+			const failures: SearchResults["failures"] = [];
 			try {
 				await awaitWithContext(scan(), context);
-				return { candidates, listed: [...listed.values()], failures: [] };
 			} catch (error) {
 				visit?.throwIfAborted();
 				const reason = timeout.aborted ? "timed-out" : error instanceof SourceUnavailable ? error.reason : "failed";
-				return {
-					candidates: [...candidates],
-					listed: [...listed.values()],
-					failures: [{ source: nameOfSource, title, reason }],
-				} satisfies SearchResults;
+				failures.push({ source: nameOfSource, title, reason });
 			}
+			return {
+				candidates: candidates.sort(greetedFirst).slice(0, source.maxCandidates),
+				listed: [...listed.values()],
+				failures,
+			};
 		}),
 	);
 	return {
-		candidates: results.flatMap(({ candidates }) => candidates).sort((a, b) => Number(b.greeted) - Number(a.greeted)),
+		candidates: results.flatMap(({ candidates }) => candidates).sort(greetedFirst),
 		listed: results.flatMap(({ listed }) => listed),
 		failures: results.flatMap(({ failures }) => failures),
 	};
+}
+
+function greetedFirst(a: SearchResults["candidates"][number], b: SearchResults["candidates"][number]): number {
+	return Number(b.greeted) - Number(a.greeted);
 }

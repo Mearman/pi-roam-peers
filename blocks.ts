@@ -1,9 +1,9 @@
 /**
  * Wraps untrusted `text` in an XML-style block with a trusted `tag` and origin `notice`.
  *
- * In `text`, each less-than sign, including its fullwidth and small forms, becomes `&lt;`.
+ * In `text`, ASCII, fullwidth and small less-than signs and U+226E become `&lt;`.
  */
 export function markedBlock(tag: string, notice: string, text: string): string {
-	// A reader that removes format characters or normalises compatibility forms still needs a literal bracket to see a marker.
-	return `<${tag}>\n${notice}\n${text.replace(/[<\uFF1C\uFE64]/g, "&lt;")}\n</${tag}>`;
+	// Decomposition and removal of combining marks can expose the bracket in U+226E.
+	return `<${tag}>\n${notice}\n${text.replace(/[<\u226E\uFF1C\uFE64]/g, "&lt;")}\n</${tag}>`;
 }
