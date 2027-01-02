@@ -53,6 +53,7 @@ type Takeover = { kind: "taken-over"; reason: "written" | "stopped" | "archived"
 type SessionWork = (session: SessionId, ctx: Context) => number | Promise<number>;
 type Helpers = (session: SessionId, ctx: Context) => readonly SessionId[] | Promise<readonly SessionId[]>;
 type Transcript = NonNullable<ReturnType<typeof sessionTranscript>>;
+type Writing = { upTo: number; written: boolean; helpers: ReadonlySet<SessionId> };
 
 /** The input's outcome in the lane. Pi's diagnostic text stays in its own server log. */
 export type RestLook = "after-first-look" | "after-session-look";
@@ -63,7 +64,7 @@ export type SessionOutcome =
 	| Takeover
 	| { kind: "error"; reason: "no-model" | "error" };
 
-/** The lane's session operations using server holds. `open` counts onward work. W20 supplies the session's transitive `helpers` once it tracks their ancestry. */
+/** The lane's session operations using server holds. `open` counts onward work and `helpers` resolves transitive helpers. */
 export function taskSessions(
 	host: Host<PiRoamPrincipal>,
 	open: SessionWork,
@@ -71,6 +72,15 @@ export function taskSessions(
 	helpers: Helpers = () => [],
 ) {
 	const stoppedHere = new Set<SessionId>();
+	const writing = new Map<SessionId, { conversation: ConversationKey; progress: Writing }>();
+
+	function position({ session, conversation }: Target): Writing {
+		const previous = writing.get(session);
+		if (previous?.conversation === conversation) return previous.progress;
+		const progress: Writing = { upTo: 0, written: false, helpers: new Set() };
+		writing.set(session, { conversation, progress });
+		return progress;
+	}
 
 	async function stopHelpers(sessions: readonly SessionId[], ctx: ServerContext): Promise<void> {
 		for (const session of sessions) {
@@ -80,6 +90,11 @@ export function taskSessions(
 	}
 
 	return {
+		/** Releases the transcript position when the lane releases its worker. */
+		forget: (session: SessionId): void => {
+			writing.delete(session);
+		},
+
 		/** Makes a shared session with the place's defaults and a temporary recovery suffix. */
 		make: (args: {
 			place: WorkspaceId;
@@ -175,7 +190,13 @@ export function taskSessions(
 		wrote: (session: SessionId, conversation: ConversationKey, since: EpochMs): Promise<boolean> =>
 			host.root(async (ctx) => {
 				const reader = sessionTranscript(await ctx.get(AgentConversation, { session, conversation }));
-				return wroteSince(reader, since, await helpers(session, ctx), ctx);
+				return wroteSince(
+					reader,
+					since,
+					{ upTo: 0, written: false, helpers: new Set() },
+					() => helpers(session, ctx),
+					ctx,
+				);
 			}, context),
 
 		/** Detects an ended session or a takeover since this dedicated session was made. */
@@ -186,7 +207,7 @@ export function taskSessions(
 						const current = row();
 						if (current === undefined) return ended(target.session, ctx);
 						const reader = sessionTranscript(await ctx.get(AgentConversation, target));
-						if (await wroteSince(reader, NO_TIME, await helpers(target.session, ctx), ctx)) {
+						if (await wroteSince(reader, NO_TIME, position(target), () => helpers(target.session, ctx), ctx)) {
 							return { kind: "taken-over", reason: "written" };
 						}
 						if (rowSummary(current)?.run === "stopped" && !stoppedHere.has(target.session)) {
@@ -213,33 +234,47 @@ export function taskSessions(
 					const control = await ctx.get(SessionControl, { session });
 					const reader = sessionTranscript(await ctx.get(AgentConversation, { session, conversation }));
 					const things = await ctx.get(Things, {});
+					const progress = position(args);
+					const wrote = () => wroteSince(reader, NO_TIME, progress, () => helpers(session, ctx), ctx);
+					let waitingFor: SessionId[] = [];
+					async function busyHelpers(sessions: readonly SessionId[]): Promise<SessionId[]> {
+						if (sessions.length === 0) return [];
+						const facts = await things.factsOf({ rows: [...sessions] }, ctx);
+						const busy = new Set(
+							facts
+								.filter(({ summary }) => summary === null || !isResting(sessionSummary(summary)))
+								.map(({ row }) => row),
+						);
+						return sessions.filter((id) => busy.has(id));
+					}
 					for (;;) {
 						if (!(await unchanged())) return { kind: "changed" };
 						const outstanding = await open(session, ctx);
 						await looked?.("after-first-look");
 						const current = row();
 						if (current === undefined) return ended(session, ctx);
-						const ownHelpers = await helpers(session, ctx);
-						if (await wroteSince(reader, NO_TIME, ownHelpers, ctx)) {
+						if (await wrote()) {
 							return { kind: "taken-over", reason: "written" };
 						}
 						const summary = rowSummary(current);
 						if (summary !== undefined && isResting(summary)) {
-							const helperRows =
-								ownHelpers.length === 0 ? [] : await things.factsOf({ rows: [...ownHelpers] }, ctx);
 							// Pi can still show the old idle row after `send` commits. The worker's run and queue expose the work before its row report arrives.
 							const first = await control.answer({ conversation, entries: ANSWER_ENTRIES }, ctx);
 							const docs = await workerDocs(reader, ctx);
 							if (first.state === "idle" && workerAtRest(docs, summary)) {
-								if (await wroteSince(reader, NO_TIME, ownHelpers, ctx))
-									return { kind: "taken-over", reason: "written" };
+								if (await wrote()) return { kind: "taken-over", reason: "written" };
 								// Pi's Stop report has no author. Only the receiver's own call is known here.
 								if (summary.run === "stopped" && !stoppedHere.has(session))
 									return { kind: "taken-over", reason: "stopped" };
-								if (
-									helperRows.every(({ summary }) => summary !== null && isResting(sessionSummary(summary))) &&
-									outstanding === 0
-								) {
+								if (outstanding === 0) {
+									waitingFor = await busyHelpers(waitingFor);
+									if (waitingFor.length === 0) {
+										const ownHelpers = await helpers(session, ctx);
+										progress.helpers = new Set(ownHelpers);
+										waitingFor = await busyHelpers(ownHelpers);
+									}
+								}
+								if (outstanding === 0 && waitingFor.length === 0) {
 									await looked?.("after-session-look");
 									if (!(await unchanged())) return { kind: "changed" };
 									if ((await open(session, ctx)) !== 0) continue;
@@ -250,8 +285,7 @@ export function taskSessions(
 										last.state === "idle" &&
 										(answer === undefined || answer.at <= summary.answeredAt)
 									) {
-										if (await wroteSince(reader, NO_TIME, ownHelpers, ctx))
-											return { kind: "taken-over", reason: "written" };
+										if (await wrote()) return { kind: "taken-over", reason: "written" };
 										if (summary.run === "failed") {
 											reportError("mearman.peers: task session failed", docs.live?.runFailure, ctx);
 											return { kind: "error", reason: summary.reason === "no_model" ? "no-model" : "error" };
@@ -440,29 +474,35 @@ type TranscriptEntry = Pick<EntryRecord, "id" | "kind" | "data"> & {
 async function wroteSince(
 	reader: Transcript,
 	since: EpochMs,
-	helpers: readonly SessionId[],
+	progress: Writing,
+	helpers: () => readonly SessionId[] | Promise<readonly SessionId[]>,
 	ctx: Context,
 ): Promise<boolean> {
-	let maxEntry: EntryRecord["id"] | undefined;
+	if (progress.written) return true;
 	for (;;) {
 		const page = await reader.entries(
-			{ ...(maxEntry === undefined ? {} : { maxEntry }), limit: ANSWER_ENTRIES },
+			// Durable's inclusive minimum starts just after the last entry checked.
+			{ minEntry: (progress.upTo + 1) as EntryRecord["id"], order: "ascending", limit: ANSWER_ENTRIES },
 			ctx,
 		);
 		// AgentConversation describes these as Durable entries with their images replaced. The fields used here are unchanged.
 		const entries = page.items as readonly TranscriptEntry[];
-		for (const entry of entries.toReversed()) {
+		for (const entry of entries) {
 			const author = inputAuthor(entry);
 			const at = entry.model?.[0]?.timestamp;
-			if (at === undefined) continue;
-			if (at < since) return false;
-			if (author?.kind === "person" || (author?.kind === "agent" && !helpers.includes(author.session))) return true;
+			if (at !== undefined && at >= since) {
+				if (author?.kind === "agent" && !progress.helpers.has(author.session)) {
+					progress.helpers = new Set(await helpers());
+					progress.written = !progress.helpers.has(author.session);
+				} else if (author?.kind === "person") {
+					progress.written = true;
+				}
+			}
+			progress.upTo = entry.id;
+			if (progress.written) return true;
 		}
 		if (!page.more) return false;
-		const first = entries[0];
-		if (first === undefined) throw new Error("Pi returned an empty transcript page with more entries");
-		// `maxEntry` is inclusive. Durable's entry ids are positive integers and can have gaps between conversations.
-		maxEntry = (first.id - 1) as EntryRecord["id"];
+		if (entries.length === 0) throw new Error("Pi returned an empty transcript page with more entries");
 	}
 }
 

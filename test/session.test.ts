@@ -171,6 +171,29 @@ it("T5: waits for onward work after the model has answered", async () => {
 	assert.deepEqual(await resting, { kind: "answer", text: "Answer after onward work" });
 });
 
+it("Q7 T5 T21: busy rest checks do not reread unrelated sessions on every look", async () => {
+	const { session, conversation, sessions } = await task(["The answer"]);
+	const since = await sessions.newest(session, conversation);
+	await sessions.place({ session, conversation, input: randomUUID(), text: "Work", from: LINK });
+	const unrelated = 12;
+	const looks = 4;
+	let reads = 0;
+	let checks = 0;
+	const tracking = taskSessions(
+		server.host,
+		() => 1,
+		context,
+		() => {
+			reads += unrelated;
+			return [];
+		},
+	);
+	assert.deepEqual(await tracking.rest({ session, conversation, since }, context, async () => checks++ < looks), {
+		kind: "changed",
+	});
+	assert.ok(reads <= unrelated, `${reads} unrelated session reads across ${looks} looks`);
+});
+
 it("T5: reports a model error without its diagnostic text", async () => {
 	// The scripted provider rejects a tool response whose arguments are malformed JSON.
 	const invalidResponse = callAnswer("codemode", {}).slice(0, -1);

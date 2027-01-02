@@ -341,7 +341,7 @@ export function serveOutgoingStore(
 		const table = self.table(Links);
 		const mark = markTransactions(self, "outgoing", ready);
 		const tasks = taskTables(self);
-		const scan = chainTranscripts(self);
+		const { scan, helperEvidence } = chainTranscripts(self);
 		const children = chainChildren(self, tasks);
 		const runtime = self.registry(ServerRuntime);
 
@@ -674,17 +674,16 @@ export function serveOutgoingStore(
 			onwardHelpers: (session, ctx) =>
 				runtime.value.host.root(async (root) => {
 					const receiver = await root.get(IncomingStore, {});
-					const sessions = await sessionsWithTranscripts(root);
-					const evidence = await scan([session, ...sessions], root);
+					const sessions = await sessionsWithTranscripts(root, { task: session });
+					if (sessions.length === 0) return [];
+					const evidence = await helperEvidence(session, sessions, root);
 					let helpers: SessionId[] = [];
 					await mark.read(async (tx) => {
 						tx.check((read) => {
 							const facts = receiverFacts(read, receiver);
 							const now = Date.now();
 							const rootOf = helperRoots(evidence, facts);
-							helpers = sessions.filter(
-								(candidate) => candidate !== session && rootOf(candidate, now) === session,
-							);
+							helpers = sessions.filter((candidate) => rootOf(candidate, now) === session);
 						});
 					}, root);
 					return helpers;
