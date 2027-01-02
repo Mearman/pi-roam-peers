@@ -9,6 +9,7 @@ exports[`R1: records the definition of every peer table at every version 1`] = `
   "mearman.peers.incoming-inputs@2": "3cde83ef66d51cb8",
   "mearman.peers.incoming-inputs@3": "42f9b4badf48eedb",
   "mearman.peers.incoming-links@1": "27b432c7ebc3d224",
+  "mearman.peers.incoming-links@2": "116ea89695548c39",
   "mearman.peers.incoming-reports@1": "f323d6e3201d9bc0",
   "mearman.peers.incoming-tallies@1": "b4c07ec03b8615d1",
   "mearman.peers.incoming-tasks@1": "a2f820a9313716d6",

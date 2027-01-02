@@ -64,6 +64,19 @@ const progress = {
 	},
 };
 const outgoingLink = { thing: outgoingThing, place, agentsMayUse: true, progress, after: { number: 1, id: reportId } };
+const incomingExpiry = Date.now() + DEFAULT_LIFE_DAYS * 24 * 60 * 60 * 1000;
+const incomingLink = {
+	id: "AAAAAAAAAAAAAAAAAAAAAA",
+	key: "receiver-key",
+	version: 1,
+	person: ids.person("offerer"),
+	claimedName: asker,
+	expiresAt: incomingExpiry,
+	revision: 1,
+	expired: false,
+	callerTold: false,
+	lastAskedAt: 1,
+};
 const report = { kind: "accepted", id: reportId, number: 1, task, at: 1 };
 const incomingTask = { thing: incomingThing, task };
 const outgoingTask = { thing: outgoingThing, task };
@@ -76,10 +89,11 @@ const incomingRows: Rows = {
 		thing: incomingThing,
 		place,
 		offerId: "",
-		linkId: "",
+		linkId: incomingLink.id,
 		deadline: Number.MAX_SAFE_INTEGER,
 		limits: DEFAULT_LIMITS,
 		lifeDays: DEFAULT_LIFE_DAYS,
+		link: incomingLink,
 	},
 	"incoming-tallies@1": { thing: incomingThing, ids: 1, unfinished: 0, reports: 1 },
 	"incoming-tasks@3": {
@@ -198,6 +212,14 @@ it("R1: restarts on the current plugin and keeps rows from every pre-restore tab
 	}, context);
 	assert.deepEqual(current.errors, []);
 	await current.stop(context);
+	const legacyLink = before[`${incoming.name}:mearman.peers.incoming-links`]?.[0];
+	assert.ok(legacyLink);
+	assert.equal(legacyLink.$v, 1);
+	assert.equal(legacyLink.deadline, Number.MAX_SAFE_INTEGER);
+	legacyLink.$v = 2;
+	legacyLink.deadline = incomingExpiry;
+	legacyLink.expiryRevision = null;
+
 	const inputTable = `${incoming.name}:mearman.peers.incoming-inputs`;
 	const { [inputTable]: _oldInputs, ...beforeOtherTables } = before;
 	const { [inputTable]: migratedInputs, ...afterOtherTables } = storedRows(current.dataDir);
