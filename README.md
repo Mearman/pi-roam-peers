@@ -2,6 +2,8 @@
 
 Linked Pis connects two Pi Roam servers in one direction. The calling Pi can hand work to a place on the receiving Pi, follow its progress and stop it within the permissions set by that place's administrator.
 
+Both sides run a full Pi Roam server with this plugin installed, because the receiving server checks the link's permissions, keeps its records and runs the delegated session. To run your own agents' tools on more of your machines, you do not need this plugin: one Pi Roam server reaches them through [pi-env](https://www.npmjs.com/package/@earendil-works/pi-env), over SSH or as Radius environment machines, and those machines need no Pi Roam server. Use Linked Pis when the other machine runs its own Pi Roam server, with its own owner, sessions, storage or permissions.
+
 ## Install
 
 Linked Pis requires Node.js 26.15.1 or later and Pi Roam 1.12 or later in the 1.x series.
